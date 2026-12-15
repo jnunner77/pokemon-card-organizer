@@ -4261,7 +4261,7 @@ document.addEventListener("click", e => {
   const cp = t.closest("[data-copy]"); if(cp && cp.dataset.copy!==S.sel){ openCard(cp.dataset.copy); return; }
   if(t.closest("#btnSwap")){ const c = selCard(); if(c){ if(!discardOk()) return; S.swap = {id:c.id}; if(PV.open || SV.open){ closeViews(); render(); } closeDrawer(); renderMain(); } return; }
   const ar = t.closest("#arrList .arrrow"); if(ar && !t.closest("button,.arrhandle")) return arrTap(+ar.dataset.i);
-  if(t.closest("#vPages,#vList,#vArrange,[data-binder],#btnAdd,#btnFind,#btnPricing,#btnSelling") && S.view==="arrange" && arrDirty() && !t.closest("#vArrange")){
+  if(t.closest("#vPages,#vList,#vArrange,[data-binder],#btnAdd,#btnAddSealed,#btnFind,#btnPricing,#btnSelling") && S.view==="arrange" && arrDirty() && !t.closest("#vArrange")){
     if(!confirm("Leave without saving the new order?")) return;
     ARR = null;
   }

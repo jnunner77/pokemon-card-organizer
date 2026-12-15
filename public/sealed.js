@@ -12,9 +12,6 @@
     { value: "other", label: "Other" },
   ];
 
-  /* The fields that only a card has: hidden for a sealed item. */
-  const CARD_ONLY = ["setCode", "number", "rarity", "variant", "condition", "grader", "grade", "artist"];
-
   const isSealed = c => !!c && c.kind === "sealed";
   const typeLabel = t => (TYPES.find(x => x.value === t) || TYPES[TYPES.length - 1]).label;
 
@@ -80,5 +77,5 @@
     return out;
   }
 
-  root.BinderSealed = { TYPES, CARD_ONLY, isSealed, typeLabel, typeOf, ref, parseRef, pricingFor, newItems };
+  root.BinderSealed = { TYPES, isSealed, typeLabel, typeOf, ref, parseRef, pricingFor, newItems };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 type Item = Record<string, unknown>;
 interface Sealed {
   TYPES: { value: string; label: string }[];
-  CARD_ONLY: string[];
   isSealed(c?: Item): boolean;
   typeLabel(t?: string): string;
   typeOf(text: unknown): string | null;
@@ -36,8 +35,7 @@ describe('sealed product types', () => {
     expect(S.typeOf(undefined)).toBeNull();
   });
 
-  it('know which fields only cards have, and what is sealed', () => {
-    expect(S.CARD_ONLY).toEqual(['setCode', 'number', 'rarity', 'variant', 'condition', 'grader', 'grade', 'artist']);
+  it('know what is sealed', () => {
     expect(S.isSealed({ kind: 'sealed' })).toBe(true);
     expect(S.isSealed({ kind: 'card' })).toBe(false);
     expect(S.isSealed({})).toBe(false);

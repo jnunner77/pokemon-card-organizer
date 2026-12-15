@@ -1121,7 +1121,11 @@ export class PriceUpdater {
     const source = lang === 'english' ? this.tcgcsv : lang === 'japanese' ? this.tcgcsvJapanese : undefined;
     const productId = card.pricing?.source === 'tcgplayer' ? card.pricing.id : null;
     const groupId = card.pricing?.groupId;
-    if (!source || !productId || !groupId) {
+    if (!source) {
+      this.patchLink(id, { error: `TCGplayer's ${lang === 'japanese' ? 'Japanese ' : ''}catalog isn't used on this server, so this item isn't priced.`, checkedAt });
+      return 'skipped';
+    }
+    if (!productId || !groupId) {
       this.patchLink(id, { error: 'Not linked to a TCGplayer product: add it with Add sealed to price it.', checkedAt });
       return 'skipped';
     }

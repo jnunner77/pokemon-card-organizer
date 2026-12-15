@@ -124,6 +124,14 @@ describe('the daily update for sealed items', () => {
     expect(store.get('cards', 'down')!.prices).toEqual([]);
   });
 
+  it('says the catalog is not used, not that the item is unlinked, when its language has no catalog', async () => {
+    store.set('cards', 'j', { ...box, language: 'Japanese' });
+    const n = net();
+    const noJa = new PriceUpdater({ store, assets, fetcher: n.fetcher, now: () => new Date('2026-10-03T15:00:00Z'), delayMs: 0, timeZone: 'America/Vancouver', tcgcsv: new TcgCsv({ fetcher: n.fetcher, gapMs: 0 }) });
+    expect(await noJa.updateCard('j')).toBe('skipped');
+    expect(store.get('cards', 'j')!.pricing).toMatchObject({ id: '111', groupId: 1, error: "TCGplayer's Japanese catalog isn't used on this server, so this item isn't priced." });
+  });
+
   it("keeps the product it was added with, and won't be given another", async () => {
     store.set('cards', 's', box);
     const u = updater(net());
