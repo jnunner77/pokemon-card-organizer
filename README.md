@@ -1169,7 +1169,8 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   is now (`cards/price-entries.ts`, with `public/priceops.js` working out what the page changed),
   sorting a binder (`ledger/arrange.ts`), moving cards (`ledger/place.ts`), when two cards are the
   same card (`cards/identity.ts`) and so may share a pocket (`ledger/pockets.ts`), and recording or
-  undoing a trade with a dealer (`ledger/trade.ts`), deleting a binder with its cards (`ledger/delete-binder.ts`); photos (`photos/`:
+  undoing a trade with a dealer (`ledger/trade.ts`), deleting a binder with its cards
+  (`ledger/delete-binder.ts`); photos (`photos/`:
   a picture's type from its bytes, ids, the trash that keeps a deleted photo while any copy of the
   ledger refers to it) and backups (`backups/`: retention, the copies' names and kinds, the full
   backup format and what makes one restorable); people and sign-in (`accounts/`: roles, usernames,
@@ -1188,7 +1189,9 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   and both sides, the lowest free number of 1 to 10, at most 10 open, and a version that rises
   with every change). No Node APIs; time is passed in.
 - `src/application/`: one use case per action (`ledger/`: save, merge or delete a document, change
-  price entries, sort a binder, delete a binder with its cards (`POST /api/binders/:id/delete`; `DELETE /api/docs/binders/:id` answers 409 while the binder still holds cards), move cards, read the ledger; `photos/`: upload, delete, show;
+  price entries, sort a binder, delete a binder with its cards (`POST /api/binders/:id/delete`;
+  `DELETE /api/docs/binders/:id` answers 409 while the binder still holds cards), move cards, read
+  the ledger; `photos/`: upload, delete, show;
   `backups/`: download and restore a full backup, list, snapshot, download, restore and delete kept
   copies, change retention, the hourly housekeeping; `accounts/`: sign in, change your password,
   set up the first administrator, sign out, `IdentifyCaller` (who is behind a session cookie or API

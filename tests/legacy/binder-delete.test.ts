@@ -4,19 +4,19 @@ import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 // public/binder-delete.js is a plain browser script; load it the way the page does.
-type Say = { count: number; plain: boolean; question: string; button: string };
+type Say = { question: string; button: string };
 const sandbox = { window: {} as { BinderDelete: { confirmation: (name: string, cards: { placeholder?: boolean }[]) => Say } } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/binder-delete.js'), 'utf8'), sandbox);
 const { confirmation } = sandbox.window.BinderDelete;
 
 describe('confirming a binder deletion', () => {
   it('asks only once for an empty binder', () => {
-    expect(confirmation('IR', [])).toEqual({ count: 0, plain: true, question: 'Delete IR?', button: 'Delete' });
+    expect(confirmation('IR', [])).toEqual({ question: 'Delete IR?', button: 'Delete' });
   });
 
   it('says one card in the singular, with no placeholder note without placeholders', () => {
     const r = confirmation('IR', [{}]);
-    expect(r).toMatchObject({ count: 1, plain: false, button: 'Delete 1 card' });
+    expect(r).toMatchObject({ button: 'Delete 1 card' });
     expect(r.question).toMatch(/^Delete IR and its 1 card\? Their price history and photos go too; sold and traded cards stay in Sales\. This can't be undone\.$/);
   });
 
