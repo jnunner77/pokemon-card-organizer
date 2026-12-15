@@ -1238,6 +1238,7 @@ export class PriceUpdater {
   async linkSealed(id: string, choice: { id: string; title: string; set: string } | null): Promise<{ outcome: CardOutcome; items: number }> {
     const card = this.store.get('cards', id) as Card | undefined;
     if (!card || !isSealed(card)) throw new SourceError('No such sealed item');
+    if (card.status === 'sold' || card.status === 'traded') throw new SourceError("A sold or traded item isn't priced, so its PriceCharting product can't be changed.");
     const at = this.now().toISOString();
     const pair: Pair | null = choice ? { source: 'pricecharting', id: choice.id, url: pcUrl(choice.id), title: choice.title, set: choice.set, linkedBy: 'user', linkedAt: at, checkedAt: null, error: null } : null;
     const same = (c: Card) => c.pricing?.source === 'tcgplayer' && c.pricing.id === card.pricing?.id && c.pricing.groupId === card.pricing?.groupId;

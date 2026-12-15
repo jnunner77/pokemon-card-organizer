@@ -2161,7 +2161,7 @@ function autoInfo(c){
     ${pcLine}
     ${last?`<p class="hint" style="margin:4px 0 0">Latest ${esc(money(last.amount))} on ${esc(last.date)}${esc(quoteText(last))}.${both} Updated every day; the last 30 days are kept.</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
     ${p?.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
-    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button>${pcReady()&&what?`<button class="btn sm" type="button" data-pr="pick">${pc?"Change":"Choose"} PriceCharting product</button>`:""}${pc?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use PriceCharting</button>`:""}</div>`;
+    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button>${pcReady()&&what&&held(c)?`<button class="btn sm" type="button" data-pr="pick">${pc?"Change":"Choose"} PriceCharting product</button>`:""}${pc&&held(c)?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use PriceCharting</button>`:""}</div>`;
   }
   if(isLinked(p)) return `${productLine(p)}${pairInfo(p)}
     ${last?`<p class="hint" style="margin:4px 0 0">${latestLine(c, last)}</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}

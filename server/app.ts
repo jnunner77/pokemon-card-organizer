@@ -341,6 +341,7 @@ export function createExpressApp(o: AppOptions) {
     const c = choice.data;
     if (isSealed(card)) {
       // A sealed item keeps its TCGplayer product; only its PriceCharting product can be chosen or dropped.
+      if (card.status === 'sold' || card.status === 'traded') throw new HttpError(400, "A sold or traded item isn't priced, so its PriceCharting product can't be changed.");
       const sealedLink = card.pricing as { source?: string; id?: string; groupId?: number } | null | undefined;
       if ('pair' in c && c.pair === 'off') {
         const done = await needUpdater().linkSealed(id, null);

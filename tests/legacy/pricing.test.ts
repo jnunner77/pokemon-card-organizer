@@ -1253,6 +1253,9 @@ describe('pricing over HTTP', () => {
     for (const bad of [{ source: 'tcgplayer', id: '5' }, { source: 'off' }, { source: 'auto' }, { pair: 'auto' }]) {
       await request(app).post('/api/pricing/link/box').send(bad).expect(400);
     }
+    store.set('cards', 'gone', { ...box, status: 'sold' });
+    await request(app).post('/api/pricing/link/gone').send({ source: 'pricecharting', id: '11' }).expect(400);
+    expect(store.get('cards', 'gone')!.pricing).toEqual(pricing);
     await request(app).post('/api/pricing/link/loose').send({ source: 'pricecharting', id: '11' }).expect(400);
     expect(store.get('cards', 'box')!.pricing).toMatchObject({ source: 'tcgplayer', id: '111', groupId: 1 });
     const off = await request(app).post('/api/pricing/link/box').send({ pair: 'off' }).expect(200);

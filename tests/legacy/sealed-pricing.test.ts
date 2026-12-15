@@ -280,6 +280,8 @@ describe('the daily update for sealed items', () => {
       expect((store.get('cards', 'a')!.pricing as { pair?: unknown }).pair).toBeNull();
       expect(store.get('cards', 'b')!.pricing).toMatchObject({ id: '111', groupId: 1, pair: null });
       await expect(u.linkSealed('nope', null)).rejects.toThrow();
+      await expect(u.linkSealed('sold', { id: '7001', title: 'x', set: 'y' })).rejects.toThrow(/sold or traded/);
+      expect((store.get('cards', 'sold')!.pricing as { pair?: unknown }).pair).toBeUndefined();
     });
 
     it("takes PriceCharting's data out when purged, repricing from TCGplayer alone", async () => {
