@@ -15,11 +15,13 @@ export interface Failure {
   readonly message: string;
   /** Seconds before trying again is worth it (a lock or a rate limit), sent as Retry-After. */
   readonly retryAfter?: number;
+  /** Facts the page needs beyond the message, like a binder's card count now; sent as fields of the body. */
+  readonly details?: Readonly<Record<string, string | number | boolean | null>>;
 }
 
 export function sendFailure(res: ServerResponse, f: Failure): void {
   if (f.retryAfter) res.setHeader('Retry-After', String(f.retryAfter));
-  sendJson(res, f.status, { error: f.message, code: f.code });
+  sendJson(res, f.status, { ...f.details, error: f.message, code: f.code });
 }
 
 export function sendNoContent(res: ServerResponse): void {

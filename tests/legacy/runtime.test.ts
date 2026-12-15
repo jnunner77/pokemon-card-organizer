@@ -26,6 +26,14 @@ describe('the page\'s API calls', () => {
     expect(e?.retryAfter).toBe(3);
   });
 
+  it('carries other plain fields of an error answer, but never replaces its code or message', async () => {
+    const e = await rejection(load({ status: 409, body: { error: 'Changed', code: 'conflict', cards: 2, list: [1] } }));
+    expect(e?.code).toBe('conflict');
+    expect(e?.message).toBe('Changed');
+    expect((e as { cards?: number }).cards).toBe(2);
+    expect(e && 'list' in e).toBe(false);
+  });
+
   it('leaves it unset without a usable Retry-After', async () => {
     for (const headers of [{}, { 'Retry-After': 'soon' }, { 'Retry-After': '0' }] as Record<string, string>[]) {
       const e = await rejection(load({ status: 429, headers, body: { error: 'Too many changes' } }));

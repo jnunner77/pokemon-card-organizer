@@ -709,6 +709,17 @@ next time its settings are saved (a sort fixes it too, since it moves every card
 come back as they were for a 9-pocket binder; one that started at 12 or 16 pockets may need its gaps
 checked.
 
+## Delete a binder
+
+A binder's or display case's settings (tap its tab again) always offer **Delete binder** (or
+**Delete display case**), whether or not it holds cards. For an empty one it asks once. For one with
+cards it asks *Delete IR and its 12 cards (3 placeholders)?*, and says their price history and
+photos go too, that sold and traded cards stay in Sales, and that it can't be undone; *Keep* backs
+out. Confirming deletes the binder and every card in it as one change (all of it or none), and
+other open pages drop them too. Photos only those cards used are deleted with them. If a card was
+added to the binder or moved out of it after the confirmation appeared, nothing is deleted: it says
+the binder changed and asks again with the new count. People with view-only access can't delete.
+
 ## Arrange a binder by hand
 
 *Arrange* (next to *Pages* and *List*) lists every pocket of the binder in order, page by page,
@@ -790,8 +801,9 @@ counts pockets (with the number of cards after it when they differ).
 
 A **display case** is storage with no pages or pockets, like the case you take to card shows. Make
 one with *+ New binder* and choose *Display case* as its type (a binder or case can change type
-while it's empty). Its tab has an outlined swatch, and it works like a binder everywhere else: List
-view, filters, totals, Find (*Show in case*), quick sell, Pricing and Selling.
+while it's empty, and either can be deleted with its cards, see [Delete a binder](#delete-a-binder)).
+Its tab has an outlined swatch, and it works like a binder everywhere else: List view, filters,
+totals, Find (*Show in case*), quick sell, Pricing and Selling.
 
 - **Its cards** show together as one grid, by price (high to low), name, set and number, or newest
   release (*Show by*). There are no empty pockets: *+ Add card* at the end of the grid adds one.
@@ -1158,7 +1170,8 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   is now (`cards/price-entries.ts`, with `public/priceops.js` working out what the page changed),
   sorting a binder (`ledger/arrange.ts`), moving cards (`ledger/place.ts`), when two cards are the
   same card (`cards/identity.ts`) and so may share a pocket (`ledger/pockets.ts`), and recording or
-  undoing a trade with a dealer (`ledger/trade.ts`); photos (`photos/`:
+  undoing a trade with a dealer (`ledger/trade.ts`), deleting a binder with its cards
+  (`ledger/delete-binder.ts`); photos (`photos/`:
   a picture's type from its bytes, ids, the trash that keeps a deleted photo while any copy of the
   ledger refers to it) and backups (`backups/`: retention, the copies' names and kinds, the full
   backup format and what makes one restorable); people and sign-in (`accounts/`: roles, usernames,
@@ -1177,7 +1190,9 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   and both sides, the lowest free number of 1 to 10, at most 10 open, and a version that rises
   with every change). No Node APIs; time is passed in.
 - `src/application/`: one use case per action (`ledger/`: save, merge or delete a document, change
-  price entries, sort a binder, move cards, read the ledger; `photos/`: upload, delete, show;
+  price entries, sort a binder, delete a binder with its cards (`POST /api/binders/:id/delete`;
+  `DELETE /api/docs/binders/:id` answers 409 while the binder still holds cards; its 409 for a
+  changed binder includes `cards`, the number it holds now), move cards, read the ledger; `photos/`: upload, delete, show;
   `backups/`: download and restore a full backup, list, snapshot, download, restore and delete kept
   copies, change retention, the hourly housekeeping; `accounts/`: sign in, change your password,
   set up the first administrator, sign out, `IdentifyCaller` (who is behind a session cookie or API

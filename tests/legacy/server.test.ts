@@ -236,6 +236,32 @@ describe('sorting a binder', () => {
   });
 });
 
+describe('deleting a binder with its cards', () => {
+  const setUp = () => {
+    store.set('binders', 'b1', { name: 'IR', pockets: 9, order: 1 });
+    store.set('binders', 'b2', { name: 'Other', pockets: 9, order: 2 });
+    store.set('cards', 'x', card({ page: 1, slot: 1 }));
+    store.set('cards', 'ph', card({ name: 'Pikachu', number: '58/102', placeholder: true, page: 1, slot: 2 }));
+    store.set('cards', 'elsewhere', card({ binderId: 'b2', page: 1, slot: 1 }));
+    store.set('cards', 'sold', card({ status: 'sold', binderId: null, page: null, slot: null }));
+  };
+
+  it('refuses a plain delete or a wrong count, and deletes the binder and its cards otherwise', async () => {
+    setUp();
+    await request(app).delete('/api/docs/binders/b1').expect(409);
+    const changed = await request(app).post('/api/binders/b1/delete').send({ cards: 1 }).expect(409);
+    expect(changed.body.cards).toBe(2);
+    await request(app).post('/api/binders/b1/delete').send({}).expect(400);
+    expect(store.get('binders', 'b1')).toBeTruthy();
+    expect(store.get('cards', 'x')).toBeTruthy();
+    const r = await request(app).post('/api/binders/b1/delete').send({ cards: 2 }).expect(200);
+    expect(r.body.deleted.sort()).toEqual(['ph', 'x']);
+    const data = (await request(app).get('/api/data').expect(200)).body;
+    expect(data.binders.map((b: { id: string }) => b.id)).toEqual(['b2']);
+    expect(data.cards.map((c: { id: string }) => c.id).sort()).toEqual(['elsewhere', 'sold']);
+  });
+});
+
 describe("a card's owner", () => {
   it('keeps Megan, Justin, Maiya, Both or blank, and refuses anything else', async () => {
     for (const owner of ['Megan', 'Justin', 'Maiya', 'Both', '']) {

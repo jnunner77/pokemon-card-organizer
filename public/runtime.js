@@ -5,7 +5,8 @@
  * barely changed:
  *
  *   db         collection(name).onSnapshot / .doc(id).set, doc(path).update / .delete / .onSnapshot,
- *              trade(body) / undoTrade(id) for a trade with a dealer, all its cards at once
+ *              trade(body) / undoTrade(id) for a trade with a dealer, all its cards at once,
+ *              deleteBinder(id, cards) to delete a binder with its cards
  *   assets     upload(blob) -> {id}, delete(id); photos are served at blob/<id>
  *   downloads  save({filename, data}) saves a file in the browser
  *
@@ -41,7 +42,9 @@
       try { info = await res.json(); } catch (_) {}
       const code = info.code || (res.status === 413 ? "too_large" : res.status === 429 ? "rate_limited" : res.status >= 500 ? "unavailable" : "invalid_argument");
       const ra = Number(res.headers.get("Retry-After"));
-      throw Object.assign(fail(code, info.error || res.statusText), ra > 0 ? { retryAfter: ra } : {});
+      // Other scalar fields of the answer (like a binder's card count) ride along on the error.
+      const extra = Object.fromEntries(Object.entries(info).filter(([k, v]) => k !== "error" && k !== "code" && (v === null || ["string", "number", "boolean"].includes(typeof v))));
+      throw Object.assign(fail(code, info.error || res.statusText), extra, ra > 0 ? { retryAfter: ra } : {});
     }
     return res.status === 204 ? null : res.json();
   }
@@ -174,6 +177,8 @@
   const traded = r => { for (const { id, ...d } of r.cards || []) apply("cards", id, d); for (const id of r.deleted || []) apply("cards", id, null); };
   const db = {
     async trade(body) { traded(await call("POST", "api/trades", body)); },
+    // A binder deleted with its cards (the page says how many it holds; the server refuses if that changed).
+    async deleteBinder(id, cards) { const r = await call("POST", `api/binders/${encodeURIComponent(id)}/delete`, { cards }); for (const cid of r.deleted || []) apply("cards", cid, null); apply("binders", id, null); return r; },
     async undoTrade(id) { traded(await call("DELETE", `api/trades/${encodeURIComponent(id)}`)); },
     collection(col) {
       if (!COLS.includes(col)) throw fail("invalid_argument", "Unknown collection " + col);

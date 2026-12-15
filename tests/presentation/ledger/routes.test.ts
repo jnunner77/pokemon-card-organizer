@@ -22,6 +22,7 @@ async function setUp(over: Partial<LedgerRouteDeps> = {}) {
     deleteDocument: record(ok(undefined)),
     changePriceEntries: record(ok({ id: 'c1' })),
     arrangeBinder: record(ok({ moved: 1, cards: 2, layoutSaved: null })),
+    deleteBinder: record(ok({ deleted: ['c1'] })),
     placeCards: record(err({ code: 'POCKET_HOLDS_ANOTHER_CARD', name: 'Charizard' } as const)),
     recordTrade: record(ok({ cards: [{ id: 'c1' }], deleted: [] })),
     undoTrade: record(err({ code: 'TRADE_NOT_FOUND' } as const)),
@@ -110,6 +111,34 @@ describe('ledger routes', () => {
     ]);
     const missing = await fetch(`${base}/binders/bad%20id/arrange`, as('editor', json({ moves: [] })));
     assert.deepEqual([missing.status, await missing.json()], [404, { error: 'That binder no longer exists.', code: 'not_found' }]);
+  });
+
+  it('deletes a binder with its cards for an editor, passing who and how many cards', async () => {
+    const { base, asked } = await setUp();
+    assert.equal((await fetch(`${base}/binders/b1/delete`, as('viewer', json({ cards: 2 })))).status, 403);
+    assert.deepEqual(asked, []);
+    const r = await fetch(`${base}/binders/b1/delete`, as('editor', json({ cards: 2 })));
+    assert.deepEqual([r.status, await r.json()], [200, { deleted: ['c1'] }]);
+    assert.deepEqual(asked, [{ actor: 'justin', binderId: 'b1', expectedCards: 2 }]);
+    const bad = await fetch(`${base}/binders/b1/delete`, as('editor', json({ cards: 'all' })));
+    assert.deepEqual([bad.status, await bad.json()], [400, { error: 'Send how many cards the binder holds: { "cards": n }.', code: 'invalid_argument' }]);
+    assert.equal(asked.length, 1);
+  });
+
+  it('answers 409 when the binder changed, or a plain delete would leave cards behind', async () => {
+    const { base } = await setUp({
+      deleteBinder: { execute: async () => err({ code: 'BINDER_CHANGED', cards: 3 } as const) },
+      deleteDocument: { execute: async () => err({ code: 'BINDER_HOLDS_CARDS', cards: 3 } as const) },
+    });
+    const changed = await fetch(`${base}/binders/b1/delete`, as('editor', json({ cards: 2 })));
+    assert.equal(changed.status, 409);
+    const body = await changed.json() as { error: string; cards: number; code: string };
+    assert.deepEqual(Object.keys(body).sort(), ['cards', 'code', 'error']);
+    assert.deepEqual([body.cards, body.code], [3, 'conflict']);
+    assert.match(body.error, /binder changed meanwhile/);
+    const plain = await fetch(`${base}/docs/binders/b1`, as('editor', { method: 'DELETE' }));
+    assert.equal(plain.status, 409);
+    assert.match((await plain.json() as { error: string }).error, /still holds 3 cards/);
   });
 
   it('deletes with no content', async () => {
