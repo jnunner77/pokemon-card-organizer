@@ -2620,18 +2620,22 @@ async function deleteCard(){
     toast(`Deleted ${c.name||"card"}`); closeDrawer();
   }
 }
+/** Delete the photos of cards just deleted, except ones another remaining card still uses. */
+async function dropPhotos(gone){
+  if(!S.assets) return;
+  const goneIds = gone.map(c=>c.id);
+  const left = S.cards.filter(c=>!goneIds.includes(c.id));
+  const imgs = [...new Set(gone.filter(c=>c.imageId).map(c=>c.imageId))].filter(img=>!left.some(c=>c.imageId===img));
+  for(const img of imgs){ try{ await delAsset(img); }catch(e){} }
+  for(const c of gone) if(c.officialImageId){ try{ await delAsset(c.officialImageId); }catch(e){} }
+}
 async function deletePicked(){
   const ids = [...(S.pick||[])]; if(!ids.length) return;
   if(!S.db){ toast("Saving isn't available in this view."); return; }
   const gone = S.cards.filter(c=>ids.includes(c.id));
   const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).delete()));
   const okIds = ids.filter((_,i)=>res[i].status==="fulfilled"), failed = ids.length-okIds.length;
-  if(S.assets){
-    const left = S.cards.filter(c=>!okIds.includes(c.id));
-    const imgs = [...new Set(gone.filter(c=>okIds.includes(c.id) && c.imageId).map(c=>c.imageId))].filter(img=>!left.some(c=>c.imageId===img));
-    for(const img of imgs){ try{ await delAsset(img); }catch(e){} }
-    for(const c of gone) if(okIds.includes(c.id) && c.officialImageId){ try{ await delAsset(c.officialImageId); }catch(e){} }
-  }
+  await dropPhotos(gone.filter(c=>okIds.includes(c.id)));
   if(failed){ const err = res.find(r=>r.status==="rejected")?.reason; console.error(err);
     S.pick = new Set(ids.filter(id=>!okIds.includes(id))); S.pickConfirm=false; S.kb=null; renderMain();
     toast(okIds.length ? `Deleted ${okIds.length}. ${failed} couldn't be deleted.` : (err?.code==="invalid_argument"||err?.code==="not_granted" ? "Those cards weren't deleted. You may only have view access." : "Couldn't delete. Check your connection and try again."));
@@ -2800,11 +2804,24 @@ function binderModal(id){
     $("#b_guestWhat").textContent = what();
     const ow = {"":"Justin", Both:"Megan and Justin"}[$("#b_owner").value] ?? $("#b_owner").value;
     $("#b_ownerHint").textContent = `Cards you add to it start as ${ow}'s${isNew?"":"; the cards already in it keep their owner"}.`;
-    $("#bDelZone").innerHTML = isNew ? "" : count ? `<span class="hint">Move or delete its ${count} cards to remove this ${what()}.</span>` : `<button class="btn sm danger" type="button" id="bDel">Delete ${what()}</button>`;
+    $("#bDelZone").innerHTML = isNew ? "" : `<button class="btn sm danger" type="button" id="bDel">Delete ${what()}</button>`;
     const del = $("#bDel");
-    if(del) del.onclick = () => {
-      $("#bDelZone").innerHTML = `<span class="confirm">Delete ${esc(b.name)}? <button class="btn sm danger solid" type="button" id="bDelYes">Delete</button></span>`;
-      $("#bDelYes").onclick = async () => { if(await guard(()=> S.db.doc("binders/"+id).delete())){ closeModal(); S.binderId = sortedBinders().find(x=>x.id!==id)?.id || null; persistNav(); toast(`${kind==="case"?"Display case":"Binder"} deleted`); render(); } };
+    if(del) del.onclick = confirmDel;
+  };
+  // Asks first, counting the cards that go with it now; if the server says the binder changed, asks again with the new count.
+  const confirmDel = () => {
+    const gone = cardsIn(id), n = gone.length, ph = gone.filter(c=>c.placeholder).length, s = n===1 ? "" : "s";
+    const zone = $("#bDelZone");
+    zone.innerHTML = n ? `<span class="confirm">Delete ${esc(b.name)} and its ${n} card${s}${ph ? ` (${ph} placeholder${ph===1?"":"s"})` : ""}? Their price history and photos go too; sold and traded cards stay in Sales. This can't be undone. <button class="btn sm danger solid" type="button" id="bDelYes">Delete ${n} card${s}</button><button class="btn sm" type="button" id="bDelNo">Keep</button></span>`
+      : `<span class="confirm">Delete ${esc(b.name)}? <button class="btn sm danger solid" type="button" id="bDelYes">Delete</button><button class="btn sm" type="button" id="bDelNo">Keep</button></span>`;
+    $("#bDelNo").onclick = () => sync();
+    $("#bDelYes").onclick = async () => {
+      let r;
+      if(await guard(async ()=>{ r = await S.db.deleteBinder(id, n); })){
+        await dropPhotos(gone.filter(c=>(r?.deleted||[]).includes(c.id)));
+        closeModal(); S.binderId = sortedBinders().find(x=>x.id!==id)?.id || null; persistNav();
+        toast(n ? `${kind==="case"?"Display case":"Binder"} deleted with its ${n} card${s}` : `${kind==="case"?"Display case":"Binder"} deleted`); render();
+      } else confirmDel();
     };
   };
   $("#b_owner").onchange = () => sync();

@@ -5,7 +5,8 @@
  * barely changed:
  *
  *   db         collection(name).onSnapshot / .doc(id).set, doc(path).update / .delete / .onSnapshot,
- *              trade(body) / undoTrade(id) for a trade with a dealer, all its cards at once
+ *              trade(body) / undoTrade(id) for a trade with a dealer, all its cards at once,
+ *              deleteBinder(id, cards) to delete a binder with its cards
  *   assets     upload(blob) -> {id}, delete(id); photos are served at blob/<id>
  *   downloads  save({filename, data}) saves a file in the browser
  *
@@ -174,6 +175,8 @@
   const traded = r => { for (const { id, ...d } of r.cards || []) apply("cards", id, d); for (const id of r.deleted || []) apply("cards", id, null); };
   const db = {
     async trade(body) { traded(await call("POST", "api/trades", body)); },
+    // A binder deleted with its cards (the page says how many it holds; the server refuses if that changed).
+    async deleteBinder(id, cards) { const r = await call("POST", `api/binders/${encodeURIComponent(id)}/delete`, { cards }); for (const cid of r.deleted || []) apply("cards", cid, null); apply("binders", id, null); return r; },
     async undoTrade(id) { traded(await call("DELETE", `api/trades/${encodeURIComponent(id)}`)); },
     collection(col) {
       if (!COLS.includes(col)) throw fail("invalid_argument", "Unknown collection " + col);
