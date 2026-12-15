@@ -16,7 +16,6 @@ import { type Candidate, type Fetcher, ProductGone, type Quote, Refused, SourceE
 
 const PC = 'https://www.pricecharting.com';
 
-/** A product's page, for "view" links (the address PriceCharting asks apps to link to). */
 /** PriceCharting's products that can be a sealed item: those without a card number, boxes, ETBs, packs and tins first. */
 export function sealedCandidates(list: readonly PcProduct[], limit = 12): PcProduct[] {
   const rank = (p: PcProduct) => (sealedTypeOf(p.title) === 'other' ? 1 : 0);
@@ -28,6 +27,7 @@ export function sealedCandidates(list: readonly PcProduct[], limit = 12): PcProd
     .slice(0, limit);
 }
 
+/** A product's page, for "view" links (the address PriceCharting asks apps to link to). */
 export const pcUrl = (id: string) => `${PC}/game/${encodeURIComponent(id)}`;
 
 /** One of PriceCharting's prices for a graded card: its key in the API, label, and the grade it is for. */
