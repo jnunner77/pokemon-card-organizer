@@ -984,8 +984,8 @@ when you've rearranged the binder and want to keep the new layout instead.
 - **CSV import and export**, with a template, per-row checks and a "rows to fix" file. Rows for
   the same card in one pocket go in together as copies. A row whose Status is Sold or Traded isn't
   put in a binder: the preview says it goes to the Sales tab when the row has a Sold for price,
-  and under Not in a binder otherwise. The *Kind*, *Sealed type*, *TCGplayer product* and *PriceCharting product*
-  columns carry sealed product (see [Sealed product](#sealed-product)).
+  and under Not in a binder otherwise. The *Kind*, *Sealed type*, *TCGplayer product* and
+  *PriceCharting product* columns carry sealed product (see [Sealed product](#sealed-product)).
 - **Full backups** with photos: *Settings → Download full backup* / *Restore from backup*.
   The server also keeps the ledger as it was at the start of each of the last 14 days.
 - **Live updates** between every open tab and device.
