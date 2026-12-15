@@ -801,8 +801,9 @@ counts pockets (with the number of cards after it when they differ).
 
 A **display case** is storage with no pages or pockets, like the case you take to card shows. Make
 one with *+ New binder* and choose *Display case* as its type (a binder or case can change type
-while it's empty, and either can be deleted with its cards, see [Delete a binder](#delete-a-binder)). Its tab has an outlined swatch, and it works like a binder everywhere else: List
-view, filters, totals, Find (*Show in case*), quick sell, Pricing and Selling.
+while it's empty, and either can be deleted with its cards, see [Delete a binder](#delete-a-binder)).
+Its tab has an outlined swatch, and it works like a binder everywhere else: List view, filters,
+totals, Find (*Show in case*), quick sell, Pricing and Selling.
 
 - **Its cards** show together as one grid, by price (high to low), name, set and number, or newest
   release (*Show by*). There are no empty pockets: *+ Add card* at the end of the grid adds one.
