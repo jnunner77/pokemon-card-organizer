@@ -853,7 +853,8 @@ when you've rearranged the binder and want to keep the new layout instead.
   watchlist entries are listed apart. Arrow keys and Enter (Shift+Enter for full screen) work too.
 - **Look up any card** (*Find a card* → **Any card**, or *Look up … in any card* under your own
   matches): any Pokémon card, yours or not, from the TCGdex card database (or, with **Japanese** chosen beside the search box, TCGplayer's Japanese catalog), by its name with its set
-  or number to narrow it ("charizard base set 4", "pikachu 58/102", "SWSH050"). Choose one to see
+  or number to narrow it ("charizard base set 4", "pikachu 58/102", "SWSH050"), or, in English, by the set code and number printed on it ("SCR 141", or
+  TCGdex's set id, "sv07 141" or "SV7 141"; the Trade dealer's side finds cards the same way). Choose one to see
   its picture, set, number, rarity and illustrator at once, with **Add** and **Watch price** ready;
   what it's worth today in CAD fills in a moment later (a printing chosen meanwhile stays), worked out as
   the daily update would price it (see *How a card's daily price is worked out*), for each of its

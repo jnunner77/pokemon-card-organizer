@@ -24,11 +24,11 @@ export const MAX_HITS = 48;
 /** Most searches by runs of two or more words one query makes; each word on its own is tried too (each a TCGdex request, remembered for an hour). */
 const MAX_TRIES = 6;
 /** Words that name no card or set ("pokemon card"): left out when other words come with them. */
-const FILLER_WORDS = new Set(['pokemon', 'card', 'cards', 'tcg']);
+export const FILLER_WORDS = new Set(['pokemon', 'card', 'cards', 'tcg']);
 /** Words that say which printing, not which card: left out of the search ("pikachu base set holo"); the card view lists every printing. */
-const PRINTING_WORDS = new Set(['holo', 'holofoil', 'foil', 'reverse', 'rev', 'rh', 'non', 'nonholo', 'normal', 'regular', 'unlimited', '1st', 'first', 'edition', 'ed', 'shadowless', 'stamp', 'stamped', 'pattern']);
+export const PRINTING_WORDS = new Set(['holo', 'holofoil', 'foil', 'reverse', 'rev', 'rh', 'non', 'nonholo', 'normal', 'regular', 'unlimited', '1st', 'first', 'edition', 'ed', 'shadowless', 'stamp', 'stamped', 'pattern']);
 /** A card number as typed: "4", "4/102", "SWSH050", "TG10", "GG01/GG70". */
-const NUMBER = /^[a-z]{0,6}\d+[a-z]?(?:\/[a-z]{0,6}\d+)?$/i;
+export const NUMBER = /^[a-z]{0,6}\d+[a-z]?(?:\/[a-z]{0,6}\d+)?$/i;
 
 /** One search of the card database: cards with a name (a run of the query's words), or with a number. */
 export interface SearchTry {
@@ -80,6 +80,11 @@ export function searchPlan(query: string): SearchPlan | null {
   return { numbers, tries };
 }
 
+/** A card as a search result, with its set's name and size when the set is known. */
+export function hitOf(c: TcgdexBrief, set: TcgdexSetBrief | undefined): LookupHit {
+  return { id: c.id, name: c.name, number: c.localId, total: set?.cardCount?.official || null, set: set?.name ?? setOfCard(c), thumb: thumbOf(c) };
+}
+
 /**
  * The cards one search found that fit the query, best first; null when none does (the next search
  * is tried). Each of the query's other words has to be in the card's set name or name, and each
@@ -113,10 +118,7 @@ export function searchHits(list: readonly TcgdexBrief[], t: SearchTry, numbers: 
     (exact.includes(c) ? 0 : 4) + (norm(c.name) === wanted ? 0 : norm(c.name).startsWith(wanted) ? 1 : 2) - (restKey && norm(setOf(c)?.name) === restKey ? 0.5 : 0);
   const order = (c: TcgdexBrief) => setById.get(setOfCard(c))?.order ?? -1;
   const sorted = [...found].sort((a, b) => rank(a) - rank(b) || order(b) - order(a) || a.localId.localeCompare(b.localId, undefined, { numeric: true }));
-  const hits = sorted.slice(0, MAX_HITS).map((c): LookupHit => {
-    const set = setOf(c);
-    return { id: c.id, name: c.name, number: c.localId, total: set?.cardCount?.official || null, set: set?.name ?? setOfCard(c), thumb: thumbOf(c) };
-  });
+  const hits = sorted.slice(0, MAX_HITS).map((c) => hitOf(c, setOf(c)));
   return { hits, more: found.length > MAX_HITS };
 }
 
