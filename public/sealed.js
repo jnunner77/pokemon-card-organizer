@@ -48,6 +48,33 @@
     };
   }
 
+  /* What to search PriceCharting for: the item's name, its set when the name doesn't already have it, and "Japanese" for Japanese items. */
+  const fold = t => String(t == null ? "" : t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  function pcQuery(c) {
+    const name = String(c.name || "").trim(), set = String(c.set || "").trim();
+    const parts = [set && !fold(name).includes(fold(set)) ? set : "", name, c.language === "Japanese" ? "Japanese" : ""];
+    return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  /* A sealed item's PriceCharting product (kept as its pricing pair) as one cell: its id. */
+  const pcRef = p => (p && p.pair && p.pair.source === "pricecharting" && p.pair.id && !p.pair.off ? String(p.pair.id) : "");
+
+  function parsePcRef(text) {
+    const m = /^\s*(\d{1,12})\s*$/.exec(String(text == null ? "" : text));
+    return m ? m[1] : null;
+  }
+
+  /* The pair for an id typed in a CSV: the first update fills in its name. */
+  const pcPairFor = (id, at) => ({
+    source: "pricecharting",
+    id: String(id),
+    url: "https://www.pricecharting.com/game/" + encodeURIComponent(id),
+    title: "",
+    set: "",
+    linkedBy: "user",
+    linkedAt: at,
+  });
+
   /* `count` (1-10) new sealed items, one per row, each with its own paid entry. `product`: {productId, name, url};
      `set`: {id, set, released}; `lang`: "en" or "ja"; `paid`: CAD per item or null. */
   function newItems(o) {
@@ -77,5 +104,5 @@
     return out;
   }
 
-  root.BinderSealed = { TYPES, isSealed, typeLabel, typeOf, ref, parseRef, pricingFor, newItems };
+  root.BinderSealed = { TYPES, isSealed, typeLabel, typeOf, ref, parseRef, pricingFor, newItems, pcQuery, pcRef, parsePcRef, pcPairFor };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -834,17 +834,34 @@ beside your cards, with what you paid and what they're worth now.
   in the Table; the *Sealed type* column there (off until turned on under *Columns*) can be edited.
   Its language is set when it's added.
 - **Prices:** every day the server prices each item at TCGplayer's market price for its product
-  (US dollars, converted to CAD like cards). It never matches by name or asks TCGdex, PriceCharting
-  or the graders, so there is nothing to "choose" for it; *Update now* in its details asks again.
-  An item whose product has no market price yet shows "no price yet" and is priced once it has one.
+  (US dollars, converted to CAD like cards). It never matches by name or asks TCGdex or the
+  graders; *Update now* in its details asks again. An item whose product has no market price yet
+  shows "no price yet" and is priced once it has one.
+- **PriceCharting too:** product names differ between the two sites, so nothing is matched
+  automatically. In the item's details, under *Automatic price*, *Choose PriceCharting product*
+  searches PriceCharting (pre-filled with the item's name, its set when the name doesn't include
+  it, and "Japanese" for Japanese items) and lists only products without a card number, with
+  boxes, ETBs, packs and tins first. Pick one and it's saved on every held item with the same
+  TCGplayer product (sold and traded items are left alone), and the item is priced straight away.
+  From then on the daily update and *Update now* log one price combining TCGplayer's and
+  PriceCharting's by the price method set under Administration → Prices (blend, highest or
+  PriceCharting first), as for cards; each source's price is kept in the entry and shown in the
+  latest-price line. If PriceCharting isn't set up, is paused or failing, no longer has the
+  product or has no price for it, the item is priced from TCGplayer alone and says why under its
+  PriceCharting product; if TCGplayer has no price, PriceCharting's alone is used. *Change
+  PriceCharting product* picks another, and *Don't use PriceCharting* stops using it. Without a
+  PriceCharting token (Administration → Prices) the details say it isn't set up and there's
+  nothing to choose. Purging PriceCharting's data removes these products and its prices from
+  sealed items' entries, and *Fix past daily prices* re-prices sealed entries by the method.
 - **Totals, selling and trading:** sealed items count in the binder and collection value and paid
   totals, and can be sold (*Quick sell*), listed, traded or moved like cards.
 - **Left alone:** sealed items aren't in *Cards to check*, auto-fill, *Fill in missing details*,
   master sets or the Google fill-in (it searches for the picture and price with "pokemon sealed").
 - **CSV:** export and import have *Kind* (`sealed`, or blank for a card), *Sealed type* and
-  *TCGplayer product* (the set and product ids, like `23651/565606`) columns. A sealed row with
-  its product is priced from the next update; one without it isn't priced.
-- **Not yet:** PriceCharting prices for sealed product, and opening a sealed item into its cards.
+  *TCGplayer product* (the set and product ids, like `23651/565606`) and *PriceCharting product*
+  (its id, like `7012345`) columns. A sealed row with its product is priced from the next update;
+  one without it isn't priced.
+- **Not yet:** opening a sealed item into its cards.
 
 ## Sort a binder by release date or price, and back
 
@@ -967,8 +984,8 @@ when you've rearranged the binder and want to keep the new layout instead.
 - **CSV import and export**, with a template, per-row checks and a "rows to fix" file. Rows for
   the same card in one pocket go in together as copies. A row whose Status is Sold or Traded isn't
   put in a binder: the preview says it goes to the Sales tab when the row has a Sold for price,
-  and under Not in a binder otherwise. The *Kind*, *Sealed type* and *TCGplayer product* columns
-  carry sealed product (see [Sealed product](#sealed-product)).
+  and under Not in a binder otherwise. The *Kind*, *Sealed type*, *TCGplayer product* and *PriceCharting product*
+  columns carry sealed product (see [Sealed product](#sealed-product)).
 - **Full backups** with photos: *Settings → Download full backup* / *Restore from backup*.
   The server also keeps the ledger as it was at the start of each of the last 14 days.
 - **Live updates** between every open tab and device.

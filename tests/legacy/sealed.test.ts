@@ -14,6 +14,10 @@ interface Sealed {
   parseRef(text: unknown): { groupId: number; productId: number } | null;
   pricingFor(p: Item, at: string): Item;
   newItems(o: Item): Item[];
+  pcQuery(c: Item): string;
+  pcRef(p?: Item): string;
+  parsePcRef(text: unknown): string | null;
+  pcPairFor(id: string, at: string): Item;
 }
 const sandbox = { window: {} as { BinderSealed: Sealed } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/sealed.js'), 'utf8'), sandbox);
@@ -99,5 +103,30 @@ describe('new sealed items', () => {
     expect(S.newItems({ ...base, count: 0 })).toHaveLength(1);
     expect(S.newItems({ ...base, count: 99 })).toHaveLength(10);
     expect(S.newItems({ ...base, count: 'x' })).toHaveLength(1);
+  });
+});
+
+describe("a sealed item's PriceCharting product", () => {
+  it("searches by name, adding the set when the name lacks it, and Japanese for Japanese items", () => {
+    expect(S.pcQuery({ name: 'Surging Sparks Booster Box', set: 'Surging Sparks' })).toBe('Surging Sparks Booster Box');
+    expect(S.pcQuery({ name: 'Booster Box', set: 'Surging Sparks' })).toBe('Surging Sparks Booster Box');
+    expect(S.pcQuery({ name: 'Booster  Box', set: 'Stellar Miracle', language: 'Japanese' })).toBe('Stellar Miracle Booster Box Japanese');
+    expect(S.pcQuery({ name: 'Elite Trainer Box' })).toBe('Elite Trainer Box');
+  });
+
+  it('is one id in a CSV cell, read back', () => {
+    expect(S.pcRef({})).toBe('');
+    expect(S.pcRef({ pair: { source: 'pricecharting', id: '7001', off: true } })).toBe('');
+    expect(S.pcRef({ pair: { source: 'tcgplayer', id: '7001' } })).toBe('');
+    expect(S.pcRef({ pair: { source: 'pricecharting', id: '7001' } })).toBe('7001');
+    expect(S.parsePcRef('7001')).toBe('7001');
+    expect(S.parsePcRef(' 7001 ')).toBe('7001');
+    for (const bad of ['', 'abc', '12a', '1234567890123', '1/2', null]) expect(S.parsePcRef(bad), String(bad)).toBeNull();
+  });
+
+  it('makes the pair for an id, named by the first update', () => {
+    expect(S.pcPairFor('7001', '2026-10-03T00:00:00Z')).toEqual({
+      source: 'pricecharting', id: '7001', url: 'https://www.pricecharting.com/game/7001', title: '', set: '', linkedBy: 'user', linkedAt: '2026-10-03T00:00:00Z',
+    });
   });
 });
