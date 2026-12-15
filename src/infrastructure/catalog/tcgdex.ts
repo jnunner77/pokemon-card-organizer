@@ -11,6 +11,7 @@ export const tcgdexPaths = {
   set: (id: string) => `/sets/${encodeURIComponent(id)}`,
   sets: () => '/sets',
   setsNamed: (name: string) => `/sets?name=${encodeURIComponent(name)}`,
+  setsWithCode: (code: string) => `/sets?abbreviation.official=${encodeURIComponent(`eq:${code}`)}`,
   pocketSets: () => '/series/tcgp',
 };
 
@@ -75,6 +76,10 @@ export class TcgdexCardDatabase implements CardDatabase {
 
   async setsNamed(name: string): Promise<readonly TcgdexSetBrief[]> {
     return list<TcgdexSetBrief>(await this.#json(tcgdexPaths.setsNamed(name)));
+  }
+
+  async setsWithCode(code: string): Promise<readonly TcgdexSetBrief[]> {
+    return list<TcgdexSetBrief>(await this.#json(tcgdexPaths.setsWithCode(code)));
   }
 
   async pocketSets(): Promise<ReadonlySet<string>> {

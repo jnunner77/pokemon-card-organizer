@@ -37,6 +37,8 @@ export interface CardDatabase {
   sets(): Promise<readonly TcgdexSetBrief[]>;
   /** The sets whose name has these words. */
   setsNamed(name: string): Promise<readonly TcgdexSetBrief[]>;
+  /** The sets whose official code (the abbreviation printed on the card, "SCR") is exactly this; none when no set has it. */
+  setsWithCode(code: string): Promise<readonly TcgdexSetBrief[]>;
   /** TCG Pocket's sets (its series tcgp), asked once a day; none when it doesn't answer. */
   pocketSets(): Promise<ReadonlySet<string>>;
 }

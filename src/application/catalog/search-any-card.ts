@@ -1,5 +1,7 @@
-import { type LookupHit, printingsOf, type SearchTry, searchHits, searchPlan } from '#domain/catalog/any-card.ts';
+import { type LookupHit, printingsOf, type SearchPlan, type SearchTry, searchHits, searchPlan } from '#domain/catalog/any-card.ts';
 import { japaneseHit, searchJapanese } from '#domain/catalog/japanese.ts';
+import { codeHits, codeSets, type SetCodeQuery, setCodeQuery, withCodeHits } from '#domain/catalog/set-code-search.ts';
+import type { TcgdexBrief, TcgdexSetBrief } from '#domain/catalog/tcgdex.ts';
 import { err, ok, type Result } from '#shared/result.ts';
 import type { CatalogDeps } from './deps.ts';
 import { type CardDatabaseUnavailable, type JapaneseUnavailable, notReady, unavailable } from './errors.ts';
@@ -35,28 +37,53 @@ export class SearchAnyCard {
       return ok({ hits: (found?.entries ?? []).map(japaneseHit), more: found?.more ?? false });
     }
     const plan = searchPlan(input.query);
-    if (!plan) return ok({ hits: [], more: false });
+    const codeQuery = setCodeQuery(input.query);
+    if (!plan && !codeQuery) return ok({ hits: [], more: false });
     const db = this.#deps.database;
     try {
       const ask = (t: SearchTry) => (t.by === 'name' ? db.cardsNamed(t.value) : db.cardsNumbered(t.value));
-      // The first search goes out alongside the set lists rather than after them.
-      const first = plan.tries[0];
-      const [sets, pocket, firstList] = await Promise.all([db.sets(), db.pocketSets(), first ? ask(first) : Promise.resolve([])]);
-      for (const [i, t] of plan.tries.entries()) {
-        const list = i === 0 ? firstList : await ask(t);
-        const found = searchHits(list, t, plan.numbers, sets, pocket);
-        if (found) {
-          const top = found.hits[0];
-          if (top) {
-            this.#warm();
-            this.#warmTop(top.id);
-          }
-          return ok(found);
-        }
+      // The first search and the set codes' lookups go out alongside the set lists rather than after them.
+      const first = plan?.tries[0];
+      const [sets, pocket, firstList, answers] = await Promise.all([
+        db.sets(),
+        db.pocketSets(),
+        first ? ask(first) : Promise.resolve([]),
+        Promise.all((codeQuery?.codes ?? []).map((c) => db.setsWithCode(c).catch(() => []))),
+      ]);
+      const [normal, code] = await Promise.all([plan ? this.#byName(plan, sets, pocket, firstList) : Promise.resolve(null), codeQuery ? this.#byCode(codeQuery, answers, sets, pocket) : Promise.resolve(null)]);
+      const merged = withCodeHits(code?.found ?? null, normal, code?.used ?? []);
+      const top = merged.hits[0];
+      if (top) {
+        this.#warm();
+        this.#warmTop(top.id);
       }
-      return ok({ hits: [], more: false });
+      return ok(merged);
     } catch (error) {
       return err(unavailable(error));
+    }
+  }
+
+  /** The cards the query's name searches find, each tried in turn until one finds cards; null when none does. Errors reach the caller. */
+  async #byName(plan: SearchPlan, sets: readonly TcgdexSetBrief[], pocket: ReadonlySet<string>, firstList: readonly TcgdexBrief[]): Promise<{ readonly hits: LookupHit[]; readonly more: boolean } | null> {
+    const db = this.#deps.database;
+    const ask = (t: SearchTry) => (t.by === 'name' ? db.cardsNamed(t.value) : db.cardsNumbered(t.value));
+    for (const [i, t] of plan.tries.entries()) {
+      const list = i === 0 ? firstList : await ask(t);
+      const found = searchHits(list, t, plan.numbers, sets, pocket);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  /** The cards the query's set codes and set ids pick; null when it picks none or the card database fails (the name search answers alone). */
+  async #byCode(q: SetCodeQuery, answers: readonly (readonly TcgdexSetBrief[])[], sets: readonly TcgdexSetBrief[], pocket: ReadonlySet<string>): Promise<{ readonly found: { readonly hits: LookupHit[]; readonly more: boolean }; readonly used: readonly string[] } | null> {
+    try {
+      const picked = codeSets(q, answers, sets, pocket);
+      if (!picked) return null;
+      const found = await Promise.all(picked.setIds.map((id) => this.#deps.database.set(id)));
+      return { found: codeHits(found, picked.numbers, picked.words, sets), used: picked.used };
+    } catch {
+      return null;
     }
   }
 

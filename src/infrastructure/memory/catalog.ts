@@ -49,6 +49,10 @@ export class MemoryCardDatabase implements CardDatabase {
     return list<TcgdexSetBrief>(this.#answer(tcgdexPaths.setsNamed(name)));
   }
 
+  async setsWithCode(code: string): Promise<readonly TcgdexSetBrief[]> {
+    return list<TcgdexSetBrief>(this.#answer(tcgdexPaths.setsWithCode(code)));
+  }
+
   async pocketSets(): Promise<ReadonlySet<string>> {
     try {
       const serie = this.#answer(tcgdexPaths.pocketSets()) as { sets?: unknown } | null;

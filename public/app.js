@@ -4516,7 +4516,7 @@ const cardNo = window.BinderLookup.cardNo;
 function anyRender(){
   const list = $("#findList"), note = $("#findNote"), q = FIND.q.trim(), n = FIND.res.length, a = FIND.any;
   note.classList.toggle("err", !!a.error && !a.busy);
-  note.textContent = !q ? "Look up any Pokémon card, yours or not: type its name, and its set or number to narrow it (charizard base set 4, pikachu 58/102). You'll see its picture and today's prices; nothing is added to your ledger."
+  note.textContent = !q ? "Look up any Pokémon card, yours or not: type its name, and its set or number to narrow it (charizard base set 4, pikachu 58/102), or the set code and number printed on the card (SCR 141). You'll see its picture and today's prices; nothing is added to your ledger."
     : a.busy && !n ? "Looking it up…"
     : a.error ? a.error
     : !n ? `No ${FL.v==="ja" ? "Japanese " : ""}card named “${q}” in ${FL.v==="ja" ? "TCGplayer's Japanese catalog" : "the card database"}. Check the spelling, or try just the Pokémon's name.`
