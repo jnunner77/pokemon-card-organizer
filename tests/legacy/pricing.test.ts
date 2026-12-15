@@ -1232,6 +1232,34 @@ describe('pricing over HTTP', () => {
     await request(createApp({ store, assets })).post('/api/pricing/run').expect(503);
   });
 
+  it("chooses a sealed item's PriceCharting product, and nothing else about it", async () => {
+    const found = [
+      { id: '10', 'product-name': 'Pikachu #5', 'console-name': 'Pokemon Surging Sparks', 'loose-price': 100 },
+      { id: '11', 'product-name': 'Surging Sparks Booster Box', 'console-name': 'Pokemon Surging Sparks', 'loose-price': 14000 },
+    ];
+    const net = fakeNet({ 'api/products?q=': () => Response.json({ status: 'success', products: found }) });
+    const { app } = setup(net, { token: 'a'.repeat(40) });
+    const pricing = { source: 'tcgplayer', id: '111', groupId: 1, linkedBy: 'user' };
+    const box = { name: 'Surging Sparks Booster Box', kind: 'sealed', sealedType: 'booster-box', language: 'English', status: 'binder', prices: [], pricing };
+    store.set('cards', 'box', box);
+    store.set('cards', 'box2', box);
+    store.set('cards', 'loose', { ...box, pricing: undefined });
+    const s = await request(app).get('/api/pricing/search?card=box&q=surging').expect(200);
+    expect(s.body.candidates.map((c: Candidate) => c.id)).toEqual(['11']);
+    const ok = await request(app).post('/api/pricing/link/box').send({ source: 'pricecharting', id: '11', title: 'Surging Sparks Booster Box', set: 'Pokemon Surging Sparks' }).expect(200);
+    expect(ok.body).toMatchObject({ items: 2, card: { pricing: { source: 'tcgplayer', id: '111', groupId: 1, pair: { source: 'pricecharting', id: '11', linkedBy: 'user' } } } });
+    expect(store.get('cards', 'box2')!.pricing).toMatchObject({ pair: { id: '11' } });
+    await request(app).post('/api/pricing/link/box').send({ source: 'pricecharting', id: 'abc' }).expect(400);
+    for (const bad of [{ source: 'tcgplayer', id: '5' }, { source: 'off' }, { source: 'auto' }, { pair: 'auto' }]) {
+      await request(app).post('/api/pricing/link/box').send(bad).expect(400);
+    }
+    await request(app).post('/api/pricing/link/loose').send({ source: 'pricecharting', id: '11' }).expect(400);
+    expect(store.get('cards', 'box')!.pricing).toMatchObject({ source: 'tcgplayer', id: '111', groupId: 1 });
+    const off = await request(app).post('/api/pricing/link/box').send({ pair: 'off' }).expect(200);
+    expect(off.body.card.pricing.pair).toBeNull();
+    expect(store.get('cards', 'box2')!.pricing).toMatchObject({ pair: null });
+  });
+
   it("keeps PriceCharting's token in its own file, checked with PriceCharting first, and never shows it", async () => {
     const good = '0123456789abcdef0123456789abcdef01234567';
     const net = fakeNet({ 'products?q=charizard': () => (net.tokens.at(-1) === good ? Response.json({ status: 'success', products: [] }) : refusedToken()) });

@@ -1,3 +1,4 @@
+import { sealedTypeOf } from '#domain/catalog/sealed-products.ts';
 import fs from 'node:fs';
 import type { ServerLog as Logger } from '#application/logging.ts';
 import { quietLogger } from '#infrastructure/logging/logger.ts';
@@ -16,6 +17,17 @@ import { type Candidate, type Fetcher, ProductGone, type Quote, Refused, SourceE
 const PC = 'https://www.pricecharting.com';
 
 /** A product's page, for "view" links (the address PriceCharting asks apps to link to). */
+/** PriceCharting's products that can be a sealed item: those without a card number, boxes, ETBs, packs and tins first. */
+export function sealedCandidates(list: readonly PcProduct[], limit = 12): PcProduct[] {
+  const rank = (p: PcProduct) => (sealedTypeOf(p.title) === 'other' ? 1 : 0);
+  return list
+    .filter((p) => !p.number)
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i)
+    .map((x) => x.p)
+    .slice(0, limit);
+}
+
 export const pcUrl = (id: string) => `${PC}/game/${encodeURIComponent(id)}`;
 
 /** One of PriceCharting's prices for a graded card: its key in the API, label, and the grade it is for. */

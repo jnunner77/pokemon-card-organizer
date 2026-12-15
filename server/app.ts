@@ -9,6 +9,7 @@ import type { Identity } from '#application/accounts/identity.ts';
 import type { IdentifyGuest } from '#application/guests/identify-guest.ts';
 import type { SignedInGuest } from '#application/guests/state.ts';
 import { atLeast, type Role } from '#domain/accounts/role.ts';
+import { isSealed } from '#domain/cards/sealed.ts';
 import type { OpenTradeNews } from '#application/open-trades/ports.ts';
 import type { ServerLog } from '#application/logging.ts';
 import type { TakeSnapshot } from '#application/backups/take-snapshot.ts';
@@ -338,6 +339,19 @@ export function createExpressApp(o: AppOptions) {
     const choice = linkSchema.safeParse(req.body);
     if (!choice.success) throw new HttpError(400, choice.error.issues[0].message);
     const c = choice.data;
+    if (isSealed(card)) {
+      // A sealed item keeps its TCGplayer product; only its PriceCharting product can be chosen or dropped.
+      const sealedLink = card.pricing as { source?: string; id?: string; groupId?: number } | null | undefined;
+      if ('pair' in c && c.pair === 'off') {
+        const done = await needUpdater().linkSealed(id, null);
+        return void res.json({ ...done, card: { id, ...store.get('cards', id) } });
+      }
+      if (!('id' in c) || c.source !== 'pricecharting') throw new HttpError(400, 'A sealed item keeps the TCGplayer product it was added with; only its PriceCharting product can be chosen.');
+      if (!/^\d{1,12}$/.test(c.id)) throw new HttpError(400, 'Not a PriceCharting product id.');
+      if (!(sealedLink?.source === 'tcgplayer' && sealedLink.id && sealedLink.groupId)) throw new HttpError(400, 'Not linked to a TCGplayer product: add it with Add sealed first.');
+      const done = await needUpdater().linkSealed(id, { id: c.id, title: c.title ?? '', set: c.set ?? '' });
+      return void res.json({ ...done, card: { id, ...store.get('cards', id) } });
+    }
     const linked = card.pricing as { source?: string; id?: string } | null | undefined;
     if ('pair' in c && !((linked?.source === 'pricecharting' || linked?.source === 'tcgplayer') && linked.id)) throw new HttpError(400, 'Match the card on one price site first.');
     const outcome = await needUpdater().link(id, 'id' in c ? { source: c.source, id: c.id, url: c.url ?? '', title: c.title ?? '', set: c.set ?? '' } : c);
