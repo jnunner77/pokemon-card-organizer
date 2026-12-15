@@ -1165,7 +1165,12 @@ export class PriceUpdater {
     }
     const pcUsd = pcProduct?.usd ?? null;
     if (tcgFailed && pcUsd == null) {
-      this.patchLink(id, { error: tcgError, checkedAt, ...(pcLink ? { pair: { ...pcLink, checkedAt, error: pcError } } : {}) });
+      // Re-read the card: a PriceCharting product removed or changed meanwhile isn't put back.
+      const now = this.store.get('cards', id) as Card | undefined;
+      if (!now || !isSealed(now) || now.pricing?.id !== productId) return 'skipped';
+      const np = now.pricing?.pair;
+      const keep = pcLink && np && np.source === 'pricecharting' && np.id === pcLink.id && !np.off ? { pair: { ...np, checkedAt, error: pcError } } : {};
+      this.patchLink(id, { error: tcgError, checkedAt, ...keep });
       return 'failed';
     }
     const image = this.run?.scope === 'prices' || !source ? null : await this.fetchImage(card, [tcgImage(productId, 1000)]);

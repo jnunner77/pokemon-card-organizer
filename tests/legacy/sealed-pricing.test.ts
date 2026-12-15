@@ -240,6 +240,21 @@ describe('the daily update for sealed items', () => {
       expect(c.pricing).toMatchObject({ error: 'TCGplayer has no market price for this product today.' });
     });
 
+    it('does not put back a PriceCharting product removed while a failing update was running', async () => {
+      store.set('cards', 's', withPc());
+      const n = net({ down: true, pc: 'down' });
+      const inner = n.fetcher;
+      const fetcher: Fetcher = async (input, init) => {
+        if (String(input).includes('pricecharting.com')) {
+          const c = store.get('cards', 's')!;
+          store.update('cards', 's', { pricing: { ...(c.pricing as object), pair: null } });
+        }
+        return inner(input, init);
+      };
+      expect(await updater({ ...n, fetcher }).updateCard('s')).toBe('failed');
+      expect((store.get('cards', 's')!.pricing as { pair?: unknown }).pair).toBeNull();
+    });
+
     it('fails when neither site answers', async () => {
       store.set('cards', 's', withPc());
       expect(await updater(net({ down: true, pc: 'down' })).updateCard('s')).toBe('failed');
