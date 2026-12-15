@@ -21,18 +21,19 @@
   const COLUMNS = [
     { k: "name", h: "Card", edit: "text", max: 200, required: true, filter: "text", always: true },
     { k: "set", h: "Set", edit: "text", max: 200, suggest: true, filter: "pick" },
-    { k: "setCode", h: "Set code", edit: "text", max: 40, suggest: true, filter: "pick", mono: true },
-    { k: "number", h: "Number", edit: "text", max: 40, filter: "text", mono: true },
-    { k: "rarity", h: "Rarity", edit: "text", max: 100, suggest: true, filter: "pick" },
-    { k: "variant", h: "Variant / stamp", edit: "text", max: 200, suggest: true, filter: "pick" },
+    { k: "setCode", h: "Set code", cardOnly: true, edit: "text", max: 40, suggest: true, filter: "pick", mono: true },
+    { k: "number", h: "Number", cardOnly: true, edit: "text", max: 40, filter: "text", mono: true },
+    { k: "rarity", h: "Rarity", cardOnly: true, edit: "text", max: 100, suggest: true, filter: "pick" },
+    { k: "variant", h: "Variant / stamp", cardOnly: true, edit: "text", max: 200, suggest: true, filter: "pick" },
     { k: "language", h: "Language", edit: "select", def: "English", filter: "pick" },
-    { k: "condition", h: "Condition", edit: "select", def: "Near Mint", filter: "pick" },
-    { k: "grader", h: "Graded by", edit: "select", def: "Raw", filter: "pick" },
-    { k: "grade", h: "Grade", edit: "text", max: 20, filter: "pick", mono: true },
-    { k: "artist", h: "Illustrator", edit: "text", max: 200, suggest: true, filter: "pick" },
+    { k: "condition", h: "Condition", cardOnly: true, edit: "select", def: "Near Mint", filter: "pick" },
+    { k: "grader", h: "Graded by", cardOnly: true, edit: "select", def: "Raw", filter: "pick" },
+    { k: "grade", h: "Grade", cardOnly: true, edit: "text", max: 20, filter: "pick", mono: true },
+    { k: "artist", h: "Illustrator", cardOnly: true, edit: "text", max: 200, suggest: true, filter: "pick" },
     { k: "status", h: "Status", edit: "select", def: "binder", filter: "pick" },
     { k: "owner", h: "Owner", edit: "select", def: "", filter: "pick" },
     { k: "placeholder", h: "Placeholder", edit: "bool", filter: "pick" },
+    { k: "sealedType", h: "Sealed type", edit: "select", def: "other", filter: "pick", optional: true, sealedOnly: true },
     { k: "notes", h: "Notes", edit: "long", max: 10000, filter: "text" },
     { k: "location", h: "Location", filter: "pick", get: (c, x) => x.location(c), group: (c, x) => x.binder(c), sort: (c, x) => x.locKey(c) },
     { k: "released", h: "Released", filter: "pick", mono: true, group: c => (/^\d{4}/.test(c.released || "") ? c.released.slice(0, 4) : "") },
@@ -55,9 +56,16 @@
     return COLUMNS.filter(c => c.always || (c.k in pref ? !!pref[c.k] : !c.optional));
   }
 
+  /* does the column mean anything for this row? A sealed item has no set code, number, grade…; a card has no sealed type */
+  function applies(c, col) {
+    const sealed = c.kind === "sealed";
+    return !(col.cardOnly && sealed) && !(col.sealedOnly && !sealed);
+  }
+
   /* the cell's value: what's stored (or the drawer's default), or what the page works out */
   function raw(c, col, ctx) {
     if (col.get) return col.get(c, ctx);
+    if (!applies(c, col)) return col.edit === "bool" ? false : "";
     if (col.edit === "bool") return !!c[col.k];
     const v = c[col.k];
     return v == null || v === "" ? (col.def ?? "") : v;
@@ -189,5 +197,5 @@
     return now !== value;
   }
 
-  root.BinderTable = { COLUMNS, BY, BLANK, FILLED, norm, cmp, visible, raw, label, group, choices, numTest, pickOf, filterOf, active, matches, count, levels, sort, parse, changed };
+  root.BinderTable = { COLUMNS, BY, BLANK, FILLED, norm, cmp, visible, applies, raw, label, group, choices, numTest, pickOf, filterOf, active, matches, count, levels, sort, parse, changed };
 })(typeof window !== "undefined" ? window : globalThis);

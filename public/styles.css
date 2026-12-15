@@ -1104,6 +1104,14 @@ html.tblopen,html.tblopen body{overflow:hidden}
 .mslist .hint{flex:none;text-align:right}
 .hint.err{color:var(--bad)}
 @media (max-width:640px){.mslist li{flex-direction:column;gap:0}.mslist .hint{text-align:left}}
+/* Add sealed: the products found in a set */
+.slfind{display:flex;gap:8px}.slfind input{flex:1;min-width:0}
+.sealres{list-style:none;margin:8px 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-height:min(36vh,300px);overflow-y:auto}
+.sealpick{display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;align-items:center;width:100%;text-align:left;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:inherit;font:inherit;cursor:pointer}
+.sealpick[aria-pressed="true"]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.sealpick img{width:48px;height:48px;object-fit:contain;border-radius:6px;background:var(--bg,#f4f4f4)}
+.sealtxt{min-width:0;display:flex;flex-direction:column;font-size:13px}.sealtxt b{overflow-wrap:anywhere}
+@media (max-width:640px){.slform{grid-template-columns:minmax(0,1fr)!important}}
 .msx{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:13px;font-weight:600;cursor:pointer}
 .msx input{width:16px;height:16px;margin:2px 0 0;flex:none}
 .msx .hint{display:block;font-weight:400}

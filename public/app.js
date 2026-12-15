@@ -84,7 +84,7 @@ const pocketsOf = b => POCKETS[b?.pockets] ? b.pockets : 9;
 const maxPage = bid => Math.max(1, ...cardsIn(bid).map(c => c.page||1));
 const locText = c => { const b = binderById(c.binderId); return W.onWatchlist(c) && !b ? "On your watchlist" : !b ? "Not in a binder" : isCase(b) ? b.name : `${b.name} · Page ${c.page} · Pocket ${c.slot}`; };
 const locShort = c => { const b = binderById(c.binderId); return W.onWatchlist(c) && !b ? "Watchlist" : !b ? "Loose" : isCase(b) ? b.name : `${b.name.replace(/^Binder\s*/i,"B")} · p${c.page} · #${c.slot}`; };
-const metaLine = c => [c.setCode || c.set, c.number].filter(Boolean).join(" ");
+const metaLine = c => window.BinderSealed.isSealed(c) ? [c.set, window.BinderSealed.typeLabel(c.sealedType)].filter(Boolean).join(" · ") : [c.setCode || c.set, c.number].filter(Boolean).join(" ");
 /* the card Find just took you to: highlighted for a few seconds */
 const isFound = id => !!S.found && S.found.id===id && Date.now() < S.found.until;
 const isInline = id => typeof id==="string" && id.startsWith("data:");
@@ -1833,6 +1833,7 @@ function renderDrawer(force){
   if(!force && root.dataset.showing===S.sel && $("#cardForm")){ if(S.sel!=="__new") refreshParts(c); return; }
   S.priceTouched=false; S.moveTouched=false; S.watchTouched=false; S.gpTouched=false; root.dataset.showing=S.sel; resetLookup();
   const isNew = S.sel==="__new";
+  const sealed = window.BinderSealed.isSealed(c);
   const sets = [...new Set(S.cards.map(x=>x.set).filter(Boolean))].sort();
   const codes = [...new Set(S.cards.map(x=>x.setCode).filter(Boolean))].sort();
   root.innerHTML = `<div class="scrim" data-close></div>
@@ -1847,25 +1848,25 @@ function renderDrawer(force){
       ${!isNew && W.onWatchlist(c) ? watchSection(c) : ""}
       ${photoSection(c)}
       <form class="sec" id="cardForm" autocomplete="off">
-        <h3>Card details</h3>
+        <h3>${sealed?"Sealed product details":"Card details"}</h3>
         <div class="form">
-          <div class="field full"><label for="f_name">Pokémon / card name</label><input id="f_name" name="name" value="${esc(c.name)}" placeholder="e.g. Alolan Exeggutor" required></div>
+          <div class="field full"><label for="f_name">${sealed?"Product name":"Pokémon / card name"}</label><input id="f_name" name="name" value="${esc(c.name)}" placeholder="e.g. Alolan Exeggutor" required></div>
           <div class="field full"><label for="f_set">Set</label><input id="f_set" name="set" list="dl_sets" value="${esc(c.set)}" placeholder="e.g. 30th Celebration"></div>
-          <div class="field"><label for="f_setCode">Set code</label><input id="f_setCode" class="mono" name="setCode" list="dl_codes" value="${esc(c.setCode)}" placeholder="30C, MEP, SVI"></div>
+          ${sealed?`<div class="field"><label for="f_sealedType">Product type</label><select id="f_sealedType" name="sealedType">${opt(window.BinderSealed.TYPES.map(t=>[t.value,t.label]), c.sealedType||"other")}</select></div>`:`<div class="field"><label for="f_setCode">Set code</label><input id="f_setCode" class="mono" name="setCode" list="dl_codes" value="${esc(c.setCode)}" placeholder="30C, MEP, SVI"></div>
           <div class="field"><label for="f_number">Number</label><input id="f_number" class="mono" name="number" value="${esc(c.number)}" placeholder="129/128"></div>
           <div class="field full detailshint" id="detailsHint" aria-live="polite" hidden></div>
           ${isNew?"":missingDetails(c)}
           <div class="field"><label for="f_rarity">Rarity</label><input id="f_rarity" name="rarity" list="dl_rar" value="${esc(c.rarity)}"></div>
-          <div class="field"><label for="f_variant">Variant / stamp</label><input id="f_variant" name="variant" value="${esc(c.variant)}" placeholder="Reverse holo, 30th stamp…"></div>
-          <div class="field"><label for="f_language">Language</label><select id="f_language" name="language">${opt(LANGS,c.language||"English")}</select></div>
+          <div class="field"><label for="f_variant">Variant / stamp</label><input id="f_variant" name="variant" value="${esc(c.variant)}" placeholder="Reverse holo, 30th stamp…"></div>`}
+          ${sealed?`<div class="field"><label for="f_language">Language</label><select id="f_language" name="language" disabled>${opt(LANGS,c.language||"English")}</select><span class="hint">Set when it was added (its TCGplayer catalog)</span></div>`:`<div class="field"><label for="f_language">Language</label><select id="f_language" name="language">${opt(LANGS,c.language||"English")}</select></div>
           <div class="field"><label for="f_condition">Condition</label><select id="f_condition" name="condition">${opt(CONDITIONS,c.condition||"Near Mint")}</select></div>
           <div class="field"><label for="f_grader">Graded by</label><select id="f_grader" name="grader">${opt(GRADERS,c.grader||"Raw")}</select></div>
           <div class="field"><label for="f_grade">Grade</label><input id="f_grade" class="mono" name="grade" value="${esc(c.grade)}" placeholder="10, 9.5…"></div>
           <div class="field"><label for="f_artist">Illustrator</label><input id="f_artist" name="artist" value="${esc(c.artist)}"></div>
-          <div class="field"><label for="f_released">Released</label><input id="f_released" class="mono" value="${esc(c.released)}" readonly placeholder="${S.sel==="__new"?"Filled in after saving":"Not found yet"}" title="When the card's set came out, from TCGdex. Used to sort a binder by release date."></div>
+          <div class="field"><label for="f_released">Released</label><input id="f_released" class="mono" value="${esc(c.released)}" readonly placeholder="${S.sel==="__new"?"Filled in after saving":"Not found yet"}" title="When the card's set came out, from TCGdex. Used to sort a binder by release date."></div>`}
           <div class="field"><label for="f_status">Status</label><select id="f_status" name="status">${opt(STATUSES,c.status||"binder")}</select></div>
           <div class="field"><label for="f_owner">Owner</label><select id="f_owner" name="owner">${opt(OWNERS,c.owner||"")}</select></div>
-          <div class="field full"${!isNew && W.onWatchlist(c)?" hidden":""}><label class="phswitch"><input type="checkbox" id="f_placeholder" role="switch" ${c.placeholder?"checked":""}><span><b>Placeholder</b> <span class="hint">Holds this pocket for a card you don't have yet. Its price is tracked but not counted in your totals.${isNew?"":" Saves straight away."}</span></span></label></div>
+          ${sealed?"":`<div class="field full"${!isNew && W.onWatchlist(c)?" hidden":""}><label class="phswitch"><input type="checkbox" id="f_placeholder" role="switch" ${c.placeholder?"checked":""}><span><b>Placeholder</b> <span class="hint">Holds this pocket for a card you don't have yet. Its price is tracked but not counted in your totals.${isNew?"":" Saves straight away."}</span></span></label></div>`}
           <div class="field full"><label for="f_notes">Notes</label><textarea id="f_notes" name="notes" placeholder="Centering, where you pulled it, trade notes…">${esc(c.notes)}</textarea></div>
         </div>
         <datalist id="dl_sets">${sets.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>
@@ -2076,7 +2077,8 @@ function readPriceFields(pre){
 }
 function readForm(){
   const f = $("#cardForm"); const o = {};
-  ["name","set","setCode","number","rarity","variant","language","condition","grader","grade","artist","status","owner","notes"].forEach(k => { o[k] = (f.elements[k].value||"").trim(); });
+  // A sealed item's form has no set code, number, grade… : only the fields that are there are read.
+  ["name","set","setCode","number","rarity","variant","language","condition","grader","grade","artist","status","owner","notes","sealedType"].forEach(k => { const el = f.elements[k]; if(el) o[k] = (el.value||"").trim(); });
   return o;
 }
 
@@ -2087,7 +2089,7 @@ const SRC = {pricecharting:"PriceCharting", tcgplayer:"TCGplayer", cardmarket:"C
 const isLinked = p => !!p && (p.source==="pricecharting" || p.source==="tcgplayer") && !!p.id;
 const dailyPrices = c => (Array.isArray(c.prices)?c.prices:[]).filter(p=>p.auto && typeof p.amount==="number").sort((a,b)=>(a.date||"").localeCompare(b.date||""));
 const picChoice = c => !c.officialImageId
-  ? `<p class="hint" style="margin:0">The official high-resolution picture is added automatically once the card is found in the card database or on a price site.</p>`
+  ? `<p class="hint" style="margin:0">${window.BinderSealed.isSealed(c) ? "The official picture is added automatically from TCGplayer." : "The official high-resolution picture is added automatically once the card is found in the card database or on a price site."}</p>`
   : `<div class="seg" role="group" aria-label="Picture to show"><button type="button" data-pic="official" aria-pressed="${shown(c)===c.officialImageId}">Official image</button><button type="button" data-pic="photo" aria-pressed="${shown(c)!==c.officialImageId}" ${c.imageId?"":"disabled title=\"Add a photo below first\""}>Your photo</button></div>`;
 function sparkline(list){
   if(list.length < 2) return "";
@@ -2146,6 +2148,14 @@ function methodText(){
 function autoInfo(c){
   const p = c.pricing || null, daily = dailyPrices(c), last = daily[daily.length-1];
   const busy = S.priceBusy===c.id ? `<p class="hint">Working…</p>` : "";
+  // A sealed item is priced at TCGplayer's market price for the product it was added with: nothing to match.
+  if(window.BinderSealed.isSealed(c)){
+    const what = p && isLinked(p) ? `<a href="${esc(p.url||"#")}" target="_blank" rel="noopener">${esc(p.title||c.name||"its product")}</a>` : "";
+    return `${what ? `<p class="autoline">TCGplayer market price for ${what}${p.checkedAt?` · checked ${esc(String(p.checkedAt).slice(0,10))}`:""}</p>` : `<p class="autoerr">Not linked to a TCGplayer product, so it isn't priced. Add it again with Add sealed.</p>`}
+    ${last?`<p class="hint" style="margin:4px 0 0">Latest ${esc(money(last.amount))} on ${esc(last.date)}${esc(quoteText(last))}. Updated every day; the last 30 days are kept.</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
+    ${p?.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
+    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button></div>`;
+  }
   if(isLinked(p)) return `${productLine(p)}${pairInfo(p)}
     ${last?`<p class="hint" style="margin:4px 0 0">${latestLine(c, last)}</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
     ${p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
@@ -2936,6 +2946,109 @@ function masterSetModal(color){
   loadSets(); sync();
   setTimeout(()=>q.focus(), 30);
 }
+/* ---------- add sealed product ----------
+   Search TCGplayer's catalog (src/application/catalog/search-sealed-products.ts) by set and name, pick the
+   product, and add it (one row per item) to a display case, "Sealed" by default. Each item is a card
+   document (public/sealed.js) priced every day at TCGplayer's market price for its product. */
+function sealedModal(){
+  const SL = window.BinderSealed;
+  const M = {sets:null, set:null, res:null, pick:null, busy:false, setsFor:null};
+  const cases = S.binders.filter(isCase);
+  const here = isCase(curBinder()) ? curBinder() : null;
+  const caseId0 = (cases.find(b=>/^sealed$/i.test(b.name||"")) || here || cases[0] || null)?.id || "__new";
+  $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="slTitle">
+    <h2 id="slTitle">Add sealed product</h2>
+    <p class="lead">Booster boxes, Elite Trainer Boxes, packs and tins, found in TCGplayer's catalog and priced at its market price every day.</p>
+    <div class="form slform" style="grid-template-columns:1fr 1fr">
+      <div class="field"><label for="sl_lang">Language</label><select id="sl_lang"><option value="en">English</option><option value="ja">Japanese</option></select></div>
+      <div class="field"><label for="sl_set">Set</label><input id="sl_set" maxlength="120" list="sl_sets" placeholder="e.g. Surging Sparks" autocomplete="off" autocapitalize="words"><datalist id="sl_sets"></datalist></div>
+      <div class="field full"><label for="sl_q">Name <span class="hint">(optional words, like booster box)</span></label><div class="slfind"><input id="sl_q" maxlength="80" placeholder="e.g. booster box" autocomplete="off" enterkeyhint="search"><button class="btn" type="button" id="slFind">Find</button></div></div>
+    </div>
+    <div id="slOut" aria-live="polite"></div>
+    <div id="slMake" hidden>
+      <div class="form slform" style="grid-template-columns:1fr 1fr">
+        <div class="field full"><b id="slPicked"></b></div>
+        <div class="field"><label for="sl_type">Type</label><select id="sl_type">${opt(SL.TYPES.map(t=>[t.value,t.label]),"other")}</select></div>
+        <div class="field"><label for="sl_count">How many</label><input id="sl_count" type="number" inputmode="numeric" min="1" max="10" value="1"></div>
+        <div class="field"><label for="sl_paid">Paid (CAD) per item</label><input id="sl_paid" class="mono" inputmode="decimal" placeholder="e.g. 119.99" autocomplete="off"></div>
+        <div class="field"><label for="sl_date">Paid on</label><input id="sl_date" type="date" value="${today()}"></div>
+        <div class="field"><label for="sl_owner">Owner</label><select id="sl_owner">${opt(OWNERS, newCardOwner(caseId0==="__new"?null:caseId0))}</select></div>
+        <div class="field"><label for="sl_case">Put in</label><select id="sl_case">${cases.map(b=>`<option value="${esc(b.id)}" ${b.id===caseId0?"selected":""}>${esc(b.name)}</option>`).join("")}<option value="__new" ${caseId0==="__new"?"selected":""}>New display case: Sealed</option></select></div>
+      </div>
+    </div>
+    <div class="mfoot"><button class="btn" type="button" data-mclose>Cancel</button><button class="btn primary" type="button" id="slAdd" hidden></button></div>
+  </div></div>`;
+  const lang = $("#sl_lang"), setIn = $("#sl_set"), qIn = $("#sl_q"), out = $("#slOut");
+  const say = (html, err) => { out.innerHTML = html ? `<p class="hint${err?" err":""}">${html}</p>` : ""; };
+  const count = () => Math.max(1, Math.min(10, Math.floor(+$("#sl_count").value) || 1));
+  const sync = () => {
+    $("#slFind").disabled = M.busy;
+    const add = $("#slAdd"); add.hidden = !M.pick;
+    $("#slMake").hidden = !M.pick;
+    if(M.pick){ const n = count(); add.disabled = M.busy; add.textContent = M.busy ? "Adding…" : n===1 ? "Add 1 item" : `Add ${n} items`; }
+  };
+  const loadSets = async () => {
+    const l = lang.value; M.sets = null; M.set = null; M.setsFor = l; $("#sl_sets").innerHTML = "";
+    try{ const r = await window.ledgerApi.call("GET", `api/sealed/sets?lang=${l}`); if(M.setsFor!==l) return; M.sets = r.sets || []; }
+    catch(err){ if(M.setsFor===l) say(esc(err?.message || "TCGplayer's sets didn't load. Try again."), true); return; }
+    $("#sl_sets").innerHTML = M.sets.map(x=>`<option value="${esc(x.name)}">${esc([x.code, x.released?.slice(0,4)].filter(Boolean).join(" · "))}</option>`).join("");
+  };
+  const setNamed = () => {
+    const v = setIn.value.trim().toLowerCase(); if(!v || !M.sets) return null;
+    return M.sets.find(x=>x.name.toLowerCase()===v) || M.sets.find(x=>x.set.toLowerCase()===v) || null;
+  };
+  const results = r => {
+    M.res = r.products;
+    if(!r.products.length){ out.innerHTML = `<p class="hint">No sealed products in ${esc(r.set.set)} match that. Try fewer words.</p>`; return; }
+    out.innerHTML = `<ul class="sealres">${r.products.map((p,i)=>`<li><button type="button" class="sealpick" data-sp="${i}" aria-pressed="false"><img src="${esc(p.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="sealtxt"><b>${esc(p.name)}</b><span class="hint">${esc(SL.typeLabel(p.type))} · ${p.usd!=null?`US$${p.usd.toFixed(2)}`:"no price yet"}</span></span></button></li>`).join("")}</ul>${r.more?`<p class="hint">Showing the first ${r.products.length}. Add words to the name to narrow it.</p>`:""}`;
+  };
+  const find = async () => {
+    if(M.busy) return;
+    const set = setNamed();
+    if(!set){ M.pick = null; sync(); return say(M.sets ? "Pick a set from the list." : "TCGplayer's sets haven't loaded yet. Try again in a moment.", true); }
+    M.set = set; M.pick = null; M.busy = true; sync(); say("Looking in TCGplayer's catalog…");
+    try{
+      const r = await window.ledgerApi.call("GET", `api/sealed/products?lang=${lang.value}&set=${set.id}&q=${encodeURIComponent(qIn.value.trim())}`);
+      M.busy = false; M.set = r.set; results(r);
+    }catch(err){ M.busy = false; say(esc(err?.message || "That didn't work. Try again."), true); }
+    sync();
+  };
+  const make = async () => {
+    if(!M.pick || M.busy) return;
+    const p = M.pick, n = count(), paidText = $("#sl_paid").value.trim().replace(/[$,\s]/g,"");
+    const paid = paidText==="" ? null : Number(paidText);
+    if(paid!==null && (!Number.isFinite(paid) || paid<0 || paid>100000000)) return toast("Paid is a number of dollars, like 119.99.");
+    const owner = $("#sl_owner").value, at = nowISO();
+    M.busy = true; sync();
+    let caseId = $("#sl_case").value;
+    if(caseId==="__new"){
+      caseId = rid();
+      if(!await guard(()=> S.db.collection("binders").doc(caseId).set({name:"Sealed", color:BINDER_COLORS[S.binders.length % BINDER_COLORS.length], kind:"case", owner, order:Math.max(0,...S.binders.map(x=>x.order||0))+1, createdAt:at}))){ M.busy = false; return sync(); }
+    }
+    const docs = SL.newItems({product:p, set:M.set, lang:lang.value, type:$("#sl_type").value, paid, date:$("#sl_date").value || today(), owner, binderId:caseId, count:n, at, rid});
+    let added = 0;
+    for(const d of docs) if(await guard(()=> S.db.collection("cards").doc(rid()).set(d))) added++;
+    M.busy = false;
+    if(!added) return sync();
+    toast(added===n ? `Added ${n===1?"":n+" × "}${p.name} to ${binderById(caseId)?.name || "Sealed"}. Looking up its price and picture…` : `${added} of ${n} added. Try the rest again.`);
+    closeModal(); S.binderId = caseId; S.page = 1; persistNav(); render();
+  };
+  out.addEventListener("click", e => {
+    const b = e.target.closest("[data-sp]"); if(!b || !M.res) return;
+    const p = M.res[+b.dataset.sp]; if(!p) return;
+    M.pick = p;
+    out.querySelectorAll("[data-sp]").forEach(x=>x.setAttribute("aria-pressed", x===b));
+    $("#slPicked").textContent = p.name; $("#sl_type").value = p.type;
+    sync(); $("#slMake").scrollIntoView({block:"nearest"});
+  });
+  lang.onchange = () => { M.pick = null; M.res = null; out.innerHTML = ""; loadSets(); sync(); };
+  setIn.addEventListener("input", () => { M.pick = null; M.res = null; out.innerHTML = ""; sync(); });
+  for(const el of [setIn, qIn]) el.addEventListener("keydown", e => { if(e.key==="Enter"){ e.preventDefault(); find(); } });
+  $("#sl_count").oninput = sync;
+  $("#slFind").onclick = find; $("#slAdd").onclick = make;
+  loadSets(); sync();
+  setTimeout(()=>setIn.focus(), 30);
+}
 /* ---------- cards to check ----------
    What the nightly check against TCGdex (src/application/catalog/fill-card-details.ts) found wrong with a card, plus cards
    without a certain price match. The same rules as status.txt (src/domain/cards/attention.ts, detailsProblem). */
@@ -2950,6 +3063,7 @@ const CHECK_KINDS = [
   {k:"disagree", h:"Price sources disagree"}
 ];
 function cardChecks(c){
+  if(window.BinderSealed.isSealed(c)) return [];
   const out = [], d = c.details;
   if(d && d.v===DETAILS_VERSION && c.checksIgnored!==checkIdentity(c)){
     if(d.filedUnder && normLabel(c.set)===normLabel(d.filedUnder.as)) out.push({k:"set", title:"Filed under the wrong set", text:`Filed under ${d.filedUnder.name}, but ${c.name} ${c.number} is from ${d.set}${c.released?` (${c.released.slice(0,4)})`:""}.`});
@@ -3616,11 +3730,11 @@ function importModal(){
 
 /* ---------- CSV ---------- */
 async function exportCSV(){
-  const cols = ["Binder","Page","Pocket","Name","Set","Set code","Number","Rarity","Variant","Language","Condition","Graded by","Grade","Illustrator","Status","Owner","Placeholder","Value (CAD)","Value basis","Paid (CAD)","Sold for (CAD)","Price entries","Notes"];
+  const cols = ["Binder","Page","Pocket","Name","Set","Set code","Number","Rarity","Variant","Language","Condition","Graded by","Grade","Illustrator","Status","Owner","Placeholder","Value (CAD)","Value basis","Paid (CAD)","Sold for (CAD)","Price entries","Notes","Kind","Sealed type","TCGplayer product"];
   const q = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; };
   const rows = ledgerCards().sort((a,b)=> SORTS.loc(a)<SORTS.loc(b)?-1:1).map(c => {
     const lp = latestOf(c,["comp","market"]);
-    return [binderById(c.binderId)?.name||"", c.page||"", c.slot||"", c.name, c.set, c.setCode, c.number, c.rarity, c.variant, c.language, c.condition, c.grader, c.grade, c.artist, (STATUSES.find(s=>s[0]===(c.status||"binder"))||[,""])[1], c.owner||"", c.placeholder?"yes":"", valueOf(c)?.toFixed(2)??"", lp?`${lp.type} ${lp.date} ${lp.where||""}`.trim():"", paidOf(c)?.toFixed(2)??"", soldOf(c)?.toFixed(2)??"", prices(c).map(p=>`${p.date} ${p.type} ${p.amount} ${p.currency}${p.where?" @"+p.where:""}`).join(" | "), c.notes].map(q).join(",");
+    return [binderById(c.binderId)?.name||"", c.page||"", c.slot||"", c.name, c.set, c.setCode, c.number, c.rarity, c.variant, c.language, c.condition, c.grader, c.grade, c.artist, (STATUSES.find(s=>s[0]===(c.status||"binder"))||[,""])[1], c.owner||"", c.placeholder?"yes":"", valueOf(c)?.toFixed(2)??"", lp?`${lp.type} ${lp.date} ${lp.where||""}`.trim():"", paidOf(c)?.toFixed(2)??"", soldOf(c)?.toFixed(2)??"", prices(c).map(p=>`${p.date} ${p.type} ${p.amount} ${p.currency}${p.where?" @"+p.where:""}`).join(" | "), c.notes, window.BinderSealed.isSealed(c)?"sealed":"", window.BinderSealed.isSealed(c)?window.BinderSealed.typeLabel(c.sealedType):"", window.BinderSealed.isSealed(c)?window.BinderSealed.ref(c.pricing):""].map(q).join(",");
   });
   const csv = [cols.join(","), ...rows].join("\n");
   if(!S.downloads) return toast("Downloads aren't available in this view.");
@@ -3646,6 +3760,9 @@ const CI_COLS = [
   {k:"grade", h:"Grade", a:["score"], d:"Number from 1 to 10, halves allowed (9.5). Only for graded cards."},
   {k:"artist", h:"Illustrator", a:["artist","illustratedby"], d:"The card's illustrator."},
   {k:"placeholder", h:"Placeholder", a:["proxy","wanted","needed","notowned"], d:"yes holds the pocket for a card you don't have yet: its price is tracked but not counted in your totals. Blank or no means you have it."},
+  {k:"kind", h:"Kind", a:["itemkind"], d:"Sealed for a sealed product (booster box, ETB…); blank for a card."},
+  {k:"sealedType", h:"Sealed type", a:["producttype"], d:"Booster box, Elite Trainer Box, Booster pack, Tin, Collection box or Other. Blank means Other."},
+  {k:"tcgProduct", h:"TCGplayer product", a:["tcgplayerid"], d:"For sealed items: the TCGplayer set and product ids as set/product, like 23821/609716, so its daily price is found. Export fills it in."},
   {k:"owner", h:"Owner", a:["ownedby","whose","belongsto"], d:"Megan, Justin, Maiya or Both (Megan and Justin). Blank means not set."},
   {k:"status", h:"Status", a:["state"], d:STATUSES.map(s=>s[1]).join(", ")+". Blank means In binder. Short forms like listed, grading and sold work."},
   {k:"paid", h:"Paid", a:["paidcad","pricepaid","cost","boughtfor"], d:"What you paid, e.g. 12.50. Logged as an “I paid” price entry."},
@@ -3759,6 +3876,24 @@ function ciValidate(P, o){
       if(/^\d{1,2}(\.5)?$/.test(gn) && +gn>=1 && +gn<=10){ d.grade = String(+gn); if(d.grader==="Raw") W("Grade is filled in but Graded by is Raw. Set Graded by to PSA, CGC, BGS, TAG or ACE."); }
       else E(`Grade “${g}” should be a number from 1 to 10, like 9 or 9.5.`);
     } else if(d.grader!=="Raw") W(`Graded by is ${d.grader} but Grade is blank.`);
+    const kindRaw = cell("kind"), typeRaw = cell("sealedType"), prodRaw = cell("tcgProduct");
+    if(norm(kindRaw)==="sealed"){
+      const SL = window.BinderSealed;
+      d.kind = "sealed";
+      d.sealedType = typeRaw ? SL.typeOf(typeRaw) : "other";
+      if(!d.sealedType){ E(`Sealed type “${typeRaw}” isn't recognised. Use ${SL.TYPES.map(t=>t.label).join(", ")}.`); d.sealedType = "other"; }
+      if(prodRaw){
+        const ref = SL.parseRef(prodRaw);
+        if(!ref) E("TCGplayer product should look like 23821/609716 (the set's id, a slash, the product's id).");
+        else d.pricing = SL.pricingFor({groupId:ref.groupId, productId:ref.productId, name:d.name, set:d.set}, nowISO());
+      }
+      // A sealed item has no condition, grade or other card-only details.
+      const cardOnly = ["setCode","number","rarity","variant","artist","grade"].some(k=>d[k]) || !!cell("condition") || d.grader!=="Raw";
+      for(const k of ["setCode","number","rarity","variant","artist","grade"]) d[k] = "";
+      d.condition = ""; d.grader = "Raw"; d.placeholder = false;
+      if(cardOnly) W("A sealed item has no set code, number, rarity, variant, condition, grade or illustrator, so those are left blank.");
+    } else if(kindRaw && norm(kindRaw)!=="card") E(`Kind “${kindRaw}” should be Sealed, or blank for a card.`);
+    else if(typeRaw || prodRaw) W(`${[typeRaw&&CI_H.sealedType, prodRaw&&CI_H.tcgProduct].filter(Boolean).join(" and ")} ignored: Kind isn't Sealed.`);
     const curRaw = cell("currency"), cur = curRaw ? CUR_SYN[norm(curRaw)] : "CAD";
     if(curRaw && !cur) E(`Currency “${curRaw}” isn't recognised. Use CAD or USD.`);
     const addP = (aK, dK, wK, type) => {
@@ -4116,7 +4251,7 @@ document.addEventListener("click", e => {
     const pcd = t.closest("#main [data-card]");
     if(pcd){ togglePick(idsOf(pcd)); if(!S.pick.size) return endPick(); return renderMain(); }
     if(t.closest("#main [data-empty],#main [data-caseadd]")) return;
-    if(t.closest("[data-binder],#btnAdd,#btnImport")){ S.pick=null; S.pickConfirm=false; }
+    if(t.closest("[data-binder],#btnAdd,#btnAddSealed,#btnImport")){ S.pick=null; S.pickConfirm=false; }
   }
   if(S.swap){
     if(t.closest("#swapCancel")){ S.swap = null; return renderMain(); }
@@ -4151,6 +4286,7 @@ document.addEventListener("click", e => {
   if(t.closest("#btnPricing")) return PV.open ? closePricing() : openPricing();
   if(t.closest("#btnSelling")) return SV.open ? closeSelling() : openSelling();
   if(t.closest("#btnAdd")) return openNew();
+  if(t.closest("#btnAddSealed")) return sealedModal();
   if(t.closest("#btnImport")) return importModal();
   if(t.closest("#btnCsvImport")) return csvImportModal();
   if(t.closest("#btnBulkBuy")) return bulkBuyModal();
@@ -5223,7 +5359,7 @@ if(!Array.isArray(TB.saved)) TB.saved = [];
 const tbSave = () => store.set("table", Object.fromEntries(TB_KEEP.map(k=>[k, TB[k]])));
 const BACK_TABLE = BACK.layer("table", () => { if(TB.open) closeTable(); });
 const tbCtx = {
-  options:{language:LANGS, condition:CONDITIONS, grader:GRADERS, status:STATUSES, owner:OWNERS},
+  options:{language:LANGS, condition:CONDITIONS, grader:GRADERS, status:STATUSES, owner:OWNERS, sealedType:window.BinderSealed.TYPES.map(t=>[t.value, t.label])},
   location: locShort, binder: c => binderById(c.binderId)?.name || "Not in a binder", locKey: SORTS.loc,
   value: valueOf, paid: paidOf, money,
   picture: c => !shown(c) ? "No picture" : shown(c)===c.officialImageId ? "Official image" : "Your photo",
@@ -5234,7 +5370,7 @@ const tbCtx = {
     return {group:"No match yet", text:"No match yet"}; }
 };
 /* column widths in px; the name column stays in place while scrolling sideways */
-const TB_W = {name:190, set:170, setCode:90, number:100, rarity:150, variant:140, language:130, condition:145, grader:100, grade:70, artist:150, status:140, owner:100, placeholder:96, notes:280, location:150, released:100, picture:56, value:96, paid:96, match:240};
+const TB_W = {sealedType:140, name:190, set:170, setCode:90, number:100, rarity:150, variant:140, language:130, condition:145, grader:100, grade:70, artist:150, status:140, owner:100, placeholder:96, notes:280, location:150, released:100, picture:56, value:96, paid:96, match:240};
 const tbW = k => k==="name" && window.matchMedia?.("(max-width:640px)").matches ? 150 : TB_W[k] || 120;
 const tbRO = () => !S.db || S.me?.user?.role==="viewer";
 const tbCols = () => TBL.visible(TB.cols);
@@ -5275,6 +5411,8 @@ function tbKeepRows(){
 
 function tbCell(c, col, ro){
   const v = TBL.raw(c, col, tbCtx), k = col.k, cls = `tk-${k}${col.mono?" mono":""}`;
+  // A card-only column for a sealed item (or the sealed type of a card) has nothing to show or edit.
+  if(!TBL.applies(c, col)) return `<td class="${cls} tro"><span class="hint">—</span></td>`;
   const a = `id="${tbCellId(c.id,k)}" data-tid="${esc(c.id)}" data-tk="${k}" aria-label="${esc(col.h)}: ${esc(c.name||"Unnamed card")}"`;
   if(col.edit==="select"){
     const list = tbCtx.options[k], known = list.some(o => String(Array.isArray(o)?o[0]:o)===String(v));
@@ -5671,7 +5809,7 @@ function tbDraw(rebuild){
 /* save one cell */
 async function tbCommit(el){
   const id = el.dataset.tid, col = TBL.BY[el.dataset.tk], c = S.cards.find(x=>x.id===id);
-  if(!c || !col?.edit || tbRO()) return;
+  if(!c || !col?.edit || tbRO() || !TBL.applies(c, col)) return;
   const put = cur => { if(col.edit==="bool") el.checked = !!cur[col.k]; else el.value = String(TBL.raw(cur, col, tbCtx) ?? ""); };
   const r = TBL.parse(col, col.edit==="bool" ? el.checked : el.value, tbCtx);
   if(r.error){ toast(r.error); put(c); return; }
