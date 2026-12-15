@@ -1,5 +1,7 @@
 import type { ArrangeBinderError } from '#application/ledger/arrange-binder.ts';
 import type { ChangePriceEntriesError } from '#application/ledger/change-price-entries.ts';
+import type { DeleteBinderError } from '#application/ledger/delete-binder.ts';
+import type { DeleteDocumentError } from '#application/ledger/delete-document.ts';
 import type { AddressError } from '#application/ledger/documents.ts';
 import type { MergeDocumentError } from '#application/ledger/merge-document.ts';
 import type { PutDocumentError } from '#application/ledger/put-document.ts';
@@ -19,7 +21,7 @@ const conflict = (message: string): Failure => ({ status: 409, code: 'conflict',
 
 const holdsAnother = (name: string | null) => `${name ?? 'Another card'} is in that pocket: a pocket only holds copies of one card.`;
 
-export function documentFailure(e: AddressError | PutDocumentError | MergeDocumentError): Failure {
+export function documentFailure(e: AddressError | DeleteDocumentError | PutDocumentError | MergeDocumentError): Failure {
   switch (e.code) {
     case 'NO_SUCH_COLLECTION':
       return notFound('No such collection');
@@ -35,6 +37,19 @@ export function documentFailure(e: AddressError | PutDocumentError | MergeDocume
       return conflict("That binder no longer exists, so the card wasn't saved.");
     case 'POCKET_HOLDS_ANOTHER_CARD':
       return conflict(holdsAnother(e.name));
+    case 'BINDER_HOLDS_CARDS':
+      return conflict(`That binder still holds ${e.cards} card${e.cards === 1 ? '' : 's'}: move them out first, or delete it with its cards (POST /api/binders/:id/delete).`);
+    default:
+      return assertNever(e);
+  }
+}
+
+export function deleteBinderFailure(e: DeleteBinderError): Failure {
+  switch (e.code) {
+    case 'INVALID_ID':
+      return badRequest(DOCUMENT_ID_RULE);
+    case 'BINDER_CHANGED':
+      return conflict('The binder changed meanwhile (a card was added, moved or removed), so nothing was deleted. Look again and try again.');
     default:
       return assertNever(e);
   }

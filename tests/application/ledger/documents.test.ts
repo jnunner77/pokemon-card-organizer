@@ -122,6 +122,18 @@ describe('DeleteDocument', () => {
     assert.deepEqual(published, [{ type: 'DocumentDeleted', collection: 'cards', id: 'c1', occurredAt: NOW }]);
     assert.deepEqual(await del.execute({ collection: 'settings', id: 'pricing' }), { ok: false, error: { code: 'SETTING_BELONGS_TO_SERVER' } });
   });
+
+  it('refuses a binder that still holds cards, and deletes an empty one', async () => {
+    const { ledger, deps, published } = setUp();
+    ledger.seed('binders', 'b1', { name: 'IR' });
+    ledger.seed('binders', 'b2', { name: 'Empty' });
+    ledger.seed('cards', 'c1', card());
+    const del = new DeleteDocument(deps);
+    assert.deepEqual(await del.execute({ collection: 'binders', id: 'b1' }), { ok: false, error: { code: 'BINDER_HOLDS_CARDS', cards: 1 } });
+    assert.deepEqual([ledger.tables.binders.size, ledger.tables.cards.size, published], [2, 1, []]);
+    assert.deepEqual(await del.execute({ collection: 'binders', id: 'b2' }), { ok: true, value: undefined });
+    assert.deepEqual([...ledger.tables.binders.keys()], ['b1']);
+  });
 });
 
 describe('ReadLedger', () => {

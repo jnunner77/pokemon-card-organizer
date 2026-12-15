@@ -47,6 +47,13 @@ export function arrangement(body: unknown): { moves: PocketMove[]; saveLayout: b
   return { moves, saveLayout: saveLayout === true };
 }
 
+/** POST /api/binders/:id/delete: { cards: n }, how many cards the page showed in the binder. */
+export function binderDeletion(body: unknown): { cards: number } | null {
+  if (!isRecord(body) || Object.keys(body).length !== 1) return null;
+  const { cards } = body;
+  return isCount(cards, 0, 1_000_000) ? { cards } : null;
+}
+
 /** A card to a binder's page and pocket, or to a display case or nowhere with a blank page and pocket. */
 const placement = (v: unknown): Placement | null => {
   if (!isRecord(v)) return null;

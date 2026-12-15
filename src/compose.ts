@@ -91,6 +91,7 @@ import { SignInGuest } from '#application/guests/sign-in-guest.ts';
 import { SignOutGuest } from '#application/guests/sign-out-guest.ts';
 import { SweepGuests } from '#application/guests/sweep-guests.ts';
 import { ArrangeBinder } from '#application/ledger/arrange-binder.ts';
+import { DeleteBinder } from '#application/ledger/delete-binder.ts';
 import { ChangePriceEntries } from '#application/ledger/change-price-entries.ts';
 import { DeleteDocument } from '#application/ledger/delete-document.ts';
 import type { LedgerDeps } from '#application/ledger/deps.ts';
@@ -208,6 +209,7 @@ export function composeLedgerRoutes(store: Store, identify: CallerResolver, acti
     deleteDocument: new DeleteDocument(deps),
     changePriceEntries: new ChangePriceEntries(deps),
     arrangeBinder: new ArrangeBinder(deps),
+    deleteBinder: new DeleteBinder(deps),
     placeCards: new PlaceCards(deps),
     recordTrade: new RecordTrade(deps),
     undoTrade: new UndoTrade(deps),
