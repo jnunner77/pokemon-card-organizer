@@ -56,8 +56,8 @@ export interface SealedProduct {
   readonly url: string;
 }
 
-const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const queryWords = (q: string): string[] => fold(q).split(/\s+/).map((w) => w.replace(/[^a-z0-9]/g, '')).filter(Boolean);
+const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const queryWords = (q: string): string[] => fold(q).split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
 
 /** A set's sealed products whose names have every word of `query` (in any order). */
 export function sealedProducts(contents: TcgGroupContents, query: string, limit = 200): { products: SealedProduct[]; more: boolean } {
@@ -65,7 +65,7 @@ export function sealedProducts(contents: TcgGroupContents, query: string, limit 
   const found = contents.products
     .filter(isSealedProduct)
     .filter((p) => {
-      const name = fold(p.name).replace(/[^a-z0-9\s]/g, '');
+      const name = fold(p.name).replace(/[^\p{L}\p{N}\s]/gu, '');
       const flat = name.replace(/\s+/g, '');
       return wanted.every((w) => name.includes(w) || flat.includes(w));
     })

@@ -113,6 +113,19 @@ describe('searching a set for sealed products', () => {
     assert.deepEqual(sealedProducts(contents, 'charizard').products, []);
   });
 
+  it('narrows by Japanese text too, folding it the same way on both sides', () => {
+    const ja = {
+      products: [product(21, '拡張パック スカーレットex'), product(22, 'ポケモンカード ハイクラスパック'), product(23, 'Booster Box')],
+      prices: [],
+    };
+    assert.deepEqual(sealedProducts(ja, '拡張パック').products.map((p) => p.productId), [21]);
+    assert.deepEqual(sealedProducts(ja, 'ハイクラス パック').products.map((p) => p.productId), [22]);
+    // The dakuten splits off and is stripped on both sides, so パック and ハック agree.
+    assert.deepEqual(sealedProducts(ja, 'ハック').products.map((p) => p.productId).sort(), [21, 22]);
+    assert.deepEqual(sealedProducts(ja, 'ポケモン').products.map((p) => p.productId), [22]);
+    assert.deepEqual(sealedProducts(ja, '存在しない').products, []);
+  });
+
   it('cuts a long list and says there is more', () => {
     const many = { products: Array.from({ length: 5 }, (_, i) => product(10 + i, `Box ${i}`)), prices: [] };
     const r = sealedProducts(many, '', 3);
