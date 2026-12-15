@@ -16,6 +16,10 @@
 
   /* The card in words: "Snorlax Lost Origin Trainer Gallery TG10/TG30 pokemon card". */
   function cardWords(c) {
+    if (c.kind === "sealed") {
+      const language = text(c.language);
+      return [text(c.name), text(c.set), language && language !== "English" ? language : "", "pokemon sealed"].filter(Boolean).join(" ").replace(/\s+/g, " ");
+    }
     const variant = text(c.variant), language = text(c.language);
     const graded = text(c.grader) && text(c.grader) !== "Raw" && text(c.grade) ? `${text(c.grader)} ${text(c.grade)}` : "";
     return [text(c.name), text(c.set) || text(c.setCode), text(c.number), PLAIN_VARIANT.test(variant) ? "" : variant, language && language !== "English" ? language : "", graded, "pokemon card"]
@@ -43,7 +47,7 @@
     return {
       picture: !c.officialImageId && !c.imageId,
       price: owned && !hasPrice(c),
-      details: DETAILS.filter(([k]) => blank(c[k])).map(d => d[1]),
+      details: c.kind === "sealed" ? [] : DETAILS.filter(([k]) => blank(c[k])).map(d => d[1]),
     };
   }
 

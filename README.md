@@ -392,6 +392,8 @@ sold or traded cards and watchlist-only cards, as in *Est. value held*).
 *Table* (above the pages, next to *Photos*) opens every card (all binders, display cases and loose
 cards) in one table, to change their details like a spreadsheet: owner, notes, name, set, set code,
 number, rarity, variant, language, condition, grader, grade, illustrator, status and placeholder.
+A sealed item (see [Sealed product](#sealed-product)) has blank cells for the card-only columns, and
+an editable *Sealed type* column that's off until you turn it on.
 
 - **Locked headers:** the header row and the card's name stay in place while you scroll down or across.
 - **Dropdowns** for owner, status, condition, language and graded by, and a tick box for placeholder;
@@ -814,6 +816,36 @@ totals, Find (*Show in case*), quick sell, Pricing and Selling.
 - A card's location is just the case's name. *Arrange*, *Sort* and *Import page photo* are for
   binders only. In a CSV import, a row naming a case goes in it, and its Page and Pocket are ignored.
 
+## Sealed product
+
+**+ Add sealed** (in the header, next to *+ Add card*) tracks the sealed product you own: booster
+boxes, Elite Trainer Boxes, booster packs, tins and collection boxes. They sit in your binder
+beside your cards, with what you paid and what they're worth now.
+
+- **Adding one:** choose the *Language* (English or Japanese), start typing the *Set* (TCGplayer's
+  sets, newest first) and optionally some words of the product's *Name* (like "booster box"), then
+  *Find*. Pick the product from the list (its picture, type and TCGplayer's current price are
+  shown), then set its *Type*, *Paid (CAD) per item* and date, the *Owner* and *How many*. They go
+  in a display case, the one called *Sealed* by default (created the first time if you don't have
+  one). Two boxes are two rows, one per item.
+- **What shows:** sealed items appear in their case, the List view and the Table with the set and
+  type, what was paid and the current value. The card-only details (set code, number, rarity,
+  variant, condition, grade, illustrator, placeholder) are hidden in the item's details and blank
+  in the Table; the *Sealed type* column there (off until turned on under *Columns*) can be edited.
+  Its language is set when it's added.
+- **Prices:** every day the server prices each item at TCGplayer's market price for its product
+  (US dollars, converted to CAD like cards). It never matches by name or asks TCGdex, PriceCharting
+  or the graders, so there is nothing to "choose" for it; *Update now* in its details asks again.
+  An item whose product has no market price yet shows "no price yet" and is priced once it has one.
+- **Totals, selling and trading:** sealed items count in the binder and collection value and paid
+  totals, and can be sold (*Quick sell*), listed, traded or moved like cards.
+- **Left alone:** sealed items aren't in *Cards to check*, auto-fill, *Fill in missing details*,
+  master sets or the Google fill-in (it searches for the picture and price with "pokemon sealed").
+- **CSV:** export and import have *Kind* (`sealed`, or blank for a card), *Sealed type* and
+  *TCGplayer product* (the set and product ids, like `23651/565606`) columns. A sealed row with
+  its product is priced from the next update; one without it isn't priced.
+- **Not yet:** PriceCharting prices for sealed product, and opening a sealed item into its cards.
+
 ## Sort a binder by release date or price, and back
 
 *Sort* (next to *Rename / edit binder*) puts every card of the binder in order, from page 1,
@@ -935,7 +967,8 @@ when you've rearranged the binder and want to keep the new layout instead.
 - **CSV import and export**, with a template, per-row checks and a "rows to fix" file. Rows for
   the same card in one pocket go in together as copies. A row whose Status is Sold or Traded isn't
   put in a binder: the preview says it goes to the Sales tab when the row has a Sold for price,
-  and under Not in a binder otherwise.
+  and under Not in a binder otherwise. The *Kind*, *Sealed type* and *TCGplayer product* columns
+  carry sealed product (see [Sealed product](#sealed-product)).
 - **Full backups** with photos: *Settings → Download full backup* / *Restore from backup*.
   The server also keeps the ledger as it was at the start of each of the last 14 days.
 - **Live updates** between every open tab and device.
@@ -1260,7 +1293,7 @@ applies the rate limits (not to signed-in administrators).
   `guest.html`/`guest.js` (the guest page).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in
   `tests/legacy/search.test.ts`); `watch.js` is the price watches and the Watchlist; `portfolio.js` and `selling.js` work out the Pricing and Selling views'
-  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/legacy/back.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/legacy/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `runtime.js` connects it to the server.
+  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/legacy/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/legacy/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/legacy/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `runtime.js` connects it to the server.
 
 Tests: `tests/<layer>/` holds the node:test tests for `src/` (the domain without fakes, use cases
 with the in-memory adapters); `tests/legacy/` holds the vitest suites from before the layers,

@@ -37,6 +37,22 @@ export function searchQuery(query: URLSearchParams): { query: string; language: 
   return q && language ? { query: q, language } : null;
 }
 
+/** GET /api/sealed/sets?lang= */
+export function sealedSetsQuery(query: URLSearchParams): { language: 'en' | 'ja' } | null {
+  const language = langQuery(query);
+  return language ? { language } : null;
+}
+
+/** GET /api/sealed/products?set=&q=&lang=: the set's TCGplayer id and up to 80 characters of the product's name. */
+export function sealedProductsQuery(query: URLSearchParams): { language: 'en' | 'ja'; setId: number; query: string } | null {
+  const set = queryText(query, 'set', 1, 10);
+  const q = queryText(query, 'q', 0, 80);
+  const language = langQuery(query);
+  if (!set || !/^\d{1,10}$/.test(set) || q === null || !language) return null;
+  const setId = Number(set);
+  return setId >= 1 ? { language, setId, query: q ?? '' } : null;
+}
+
 /** GET /api/master-sets/preview?set= */
 export const setQuery = (query: URLSearchParams): string | null => queryText(query, 'set', 1, 80) ?? null;
 

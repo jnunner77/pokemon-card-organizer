@@ -197,6 +197,22 @@ describe('filling in a stored card', () => {
   });
 });
 
+describe('sealed items', () => {
+  it("are never looked up, even when forced or a card is chosen, and can't be given a match", async () => {
+    const t = setUp();
+    t.ledger.seed('cards', 's', { name: 'Pikachu', number: '51/162', kind: 'sealed', sealedType: 'etb' });
+    const fill = filler(t);
+    assert.equal(await fill('s'), 'skipped');
+    assert.equal(await fill('s', true), 'skipped');
+    assert.equal(await fill('s', true, '30th-051'), 'skipped');
+    assert.deepEqual(t.database.asked, []);
+    assert.equal(cardOf(t.ledger, 's')['details'], undefined);
+    const choose = new ChooseMatch({ ...t.deps, fillCard: new FillCardDetails(t.deps) });
+    assert.deepEqual(await choose.execute({ cardId: 's', matchId: '30th-051' }), { ok: false, error: { code: 'NOT_A_CARD' } });
+    assert.deepEqual(t.pricing.priced, []);
+  });
+});
+
 describe('choosing a card from several matches', () => {
   const choose = (t: ReturnType<typeof setUp>) => new ChooseMatch({ ...t.deps, fillCard: new FillCardDetails(t.deps) });
 

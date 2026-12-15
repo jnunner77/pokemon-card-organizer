@@ -16,6 +16,19 @@ describe('PutDocument', () => {
     assert.deepEqual(published, [{ type: 'DocumentSaved', collection: 'cards', id: 'c1', occurredAt: NOW }]);
   });
 
+  it('saves a sealed item, and refuses one of an unknown type', async () => {
+    const { ledger, deps } = setUp();
+    ledger.seed('binders', 'b1', { name: 'Sealed', kind: 'case' });
+    const sealed = { name: 'Booster Box', kind: 'sealed', sealedType: 'booster-box', binderId: 'b1', page: null, slot: null, status: 'binder', pricing: { source: 'tcgplayer', id: '1', groupId: 23821, linkedBy: 'user' } };
+    const put = new PutDocument(deps);
+    assert.equal((await put.execute({ collection: 'cards', id: 's1', doc: sealed })).ok, true);
+    assert.deepEqual(ledger.tables.cards.get('s1'), sealed);
+    const r = await put.execute({ collection: 'cards', id: 's2', doc: { ...sealed, sealedType: 'crate' } });
+    assert.equal(r.ok, false);
+    assert.equal(!r.ok && r.error.code, 'INVALID_DOCUMENT');
+    assert.equal(ledger.tables.cards.has('s2'), false);
+  });
+
   it('refuses a new card in a pocket holding a different card, and saves nothing', async () => {
     const { ledger, deps, published } = setUp();
     ledger.seed('binders', 'b1', { name: 'IR', pockets: 9 });

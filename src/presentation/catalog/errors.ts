@@ -1,6 +1,6 @@
 import type { ChooseMatchError } from '#application/catalog/choose-match.ts';
 import type { CreateMasterSetError } from '#application/catalog/create-master-set.ts';
-import type { CardDatabaseUnavailable, JapaneseUnavailable } from '#application/catalog/errors.ts';
+import type { CardDatabaseUnavailable, JapaneseUnavailable, SealedSearchOff, TcgplayerUnavailable } from '#application/catalog/errors.ts';
 import type { ShowAnyCardError } from '#application/catalog/show-any-card.ts';
 import { assertNever } from '#shared/result.ts';
 import { badRequest } from '../http/errors.ts';
@@ -43,6 +43,8 @@ export function chooseFailure(e: ChooseMatchError): Failure {
       return NO_SUCH_CARD;
     case 'INVALID_MATCH':
       return badRequest('Give the TCGdex card id.');
+    case 'NOT_A_CARD':
+      return badRequest("A sealed item isn't in the card database.");
     case 'WRONG_LANGUAGE':
       return badRequest("That card is from another language's catalog than this card.");
     case 'JAPANESE_LOOKUPS_OFF':
@@ -80,6 +82,19 @@ export function masterSetFailure(e: CreateMasterSetError): Failure {
       return badRequest(e.message);
     case 'INVALID_ID':
       return badRequest(`Not an id: ${e.id}`);
+    default:
+      return assertNever(e);
+  }
+}
+
+export function sealedFailure(e: SealedSearchOff | TcgplayerUnavailable | { readonly code: 'NO_SUCH_SET' }): Failure {
+  switch (e.code) {
+    case 'SEALED_SEARCH_OFF':
+      return { status: 503, code: 'unavailable', message: "TCGplayer's catalog isn't used on this server." };
+    case 'TCGPLAYER_UNAVAILABLE':
+      return { status: 502, code: 'upstream_error', message: e.message };
+    case 'NO_SUCH_SET':
+      return { status: 404, code: 'not_found', message: "That set isn't in TCGplayer's catalog. Pick one from the list." };
     default:
       return assertNever(e);
   }

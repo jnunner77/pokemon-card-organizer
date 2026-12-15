@@ -26,6 +26,13 @@ describe('searching Google for what a card is missing', () => {
     expect(G.cardWords({ name: 'Mew', grader: 'PSA', grade: '' })).toBe('Mew pokemon card');
   });
 
+  it('names a sealed item by its name, set and language, and misses no card details', () => {
+    const box = { name: 'Surging Sparks Booster Box', set: 'Surging Sparks', kind: 'sealed', language: 'English', prices: [] };
+    expect(G.cardWords(box)).toBe('Surging Sparks Booster Box Surging Sparks pokemon sealed');
+    expect(G.cardWords({ ...box, language: 'Japanese' })).toBe('Surging Sparks Booster Box Surging Sparks Japanese pokemon sealed');
+    expect(G.missing(box)).toEqual({ picture: true, price: true, details: [] });
+  });
+
   it('searches Google Images for its picture, and Google for its price or details', () => {
     expect(G.imagesUrl(snorlax)).toMatch(/^https:\/\/www\.google\.com\/search\?tbm=isch&q=/);
     expect(q(G.imagesUrl(snorlax))).toBe('Snorlax Lost Origin Trainer Gallery TG10/TG30 Holo pokemon card');

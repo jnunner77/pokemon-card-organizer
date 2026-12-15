@@ -55,6 +55,23 @@ describe('new cards fill themselves in', () => {
     watch.stop();
   });
 
+  it('prices a new sealed item at once, without looking it up', async () => {
+    const t = setUp();
+    const { watch } = autofill(t);
+    watch.execute();
+    save(t, 's1', { name: 'Surging Sparks Booster Box', number: '1', kind: 'sealed', sealedType: 'booster-box', set: 'Surging Sparks', released: '2024-11-08' });
+    await watch.idle();
+    assert.deepEqual(t.pricing.priced, ['s1']);
+    assert.deepEqual(t.database.asked, []);
+    assert.equal(cardOf(t.ledger, 's1')['details'], undefined);
+    // Renamed: it's priced again and keeps the release date of its set.
+    update(t, 's1', { name: 'Surging Sparks Booster Bundle' });
+    await watch.idle();
+    assert.deepEqual(t.pricing.priced, ['s1', 's1']);
+    assert.equal(cardOf(t.ledger, 's1')['released'], '2024-11-08');
+    watch.stop();
+  });
+
   it('fills in a card that a CSV row replaced (same id, different name and number)', async () => {
     const t = setUp();
     // Matched once (to another card, standing in for Bill), with that card's release date.

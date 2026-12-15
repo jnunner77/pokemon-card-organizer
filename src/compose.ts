@@ -56,12 +56,14 @@ import type { CatalogDeps } from '#application/catalog/deps.ts';
 import { FillCardDetails } from '#application/catalog/fill-card-details.ts';
 import { FillEveryCard } from '#application/catalog/fill-every-card.ts';
 import { ListMasterSetSets } from '#application/catalog/list-master-set-sets.ts';
+import { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
 import { JapaneseCatalog } from '#application/catalog/japanese-catalog.ts';
 import { LookUpCard } from '#application/catalog/look-up-card.ts';
 import type { CardDatabase, CardPricing, JapaneseIndexStore, JobLog, TcgplayerCatalog } from '#application/catalog/ports.ts';
 import { PreviewMasterSet } from '#application/catalog/preview-master-set.ts';
 import { RefreshJapaneseCatalog } from '#application/catalog/refresh-japanese-catalog.ts';
 import { SearchAnyCard } from '#application/catalog/search-any-card.ts';
+import { SearchSealedProducts } from '#application/catalog/search-sealed-products.ts';
 import { ShowAnyCard } from '#application/catalog/show-any-card.ts';
 import { ShowAnyCardDetails } from '#application/catalog/show-any-card-details.ts';
 import { WatchNewCards } from '#application/catalog/watch-new-cards.ts';
@@ -473,6 +475,8 @@ export function createCardLookups(o: CreateCardLookupsOptions) {
     listMasterSetSets: new ListMasterSetSets(deps),
     previewMasterSet: new PreviewMasterSet(deps),
     createMasterSet: new CreateMasterSet(deps),
+    listSealedSets: new ListSealedSets(deps),
+    searchSealedProducts: new SearchSealedProducts(deps),
     /** The server is stopping: no further cards are filled in, by the watch or by Fill in missing details. */
     stop: () => {
       watchNewCards.stop();

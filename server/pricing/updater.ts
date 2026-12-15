@@ -3,6 +3,8 @@ import { MAX_PHOTO_BYTES } from '#domain/photos/photo.ts';
 import type { AdminSettingsStore as Config } from '#application/admin/ports.ts';
 import type { FillCardDetails } from '#application/catalog/fill-card-details.ts';
 import { checkIdentity } from '#domain/cards/attention.ts';
+import { isSealed } from '#domain/cards/sealed.ts';
+import { sealedMarketUsd } from '#domain/catalog/sealed-products.ts';
 import type { DetailsStatus } from '#domain/catalog/details.ts';
 import { catalogLanguage, japaneseProductOf, matchLanguage } from '#domain/catalog/japanese.ts';
 import type { ServerLog as Logger } from '#application/logging.ts';
@@ -178,6 +180,8 @@ interface Link {
   imageUrl?: string | null;
   checkedAt?: string | null;
   error?: string | null;
+  /** A sealed item's TCGplayer set (tcgcsv group), whose prices hold its product's. */
+  groupId?: number | null;
   candidates?: Candidate[] | null;
   /** The card's product on the other site; the higher of the two sites' prices is logged. */
   pair?: Pair | null;
@@ -884,6 +888,7 @@ export class PriceUpdater {
     if (!card) return 'skipped';
     if (card.pricing?.source === 'off') return 'off';
     if (card.status === 'sold' || card.status === 'traded') return 'skipped';
+    if (isSealed(card)) return this.updateSealed(id, card, rate);
     const checkedAt = this.now().toISOString();
     const cat = await this.catalogQuote(card);
     // TCGplayer's own catalog, for a TCGplayer price, product, picture or details the databases lack.
@@ -1107,6 +1112,75 @@ export class PriceUpdater {
   }
 
   /**
+   * A sealed item is priced at TCGplayer's market price for the product it was added with (its
+   * set's prices on tcgcsv.com). It's never matched, so TCGdex, PriceCharting and grades aren't asked.
+   */
+  private async updateSealed(id: string, card: Card, rate?: number): Promise<CardOutcome> {
+    const checkedAt = this.now().toISOString();
+    const lang = languageOf(card.language);
+    const source = lang === 'english' ? this.tcgcsv : lang === 'japanese' ? this.tcgcsvJapanese : undefined;
+    const productId = card.pricing?.source === 'tcgplayer' ? card.pricing.id : null;
+    const groupId = card.pricing?.groupId;
+    if (!source) {
+      this.patchLink(id, { error: `TCGplayer's ${lang === 'japanese' ? 'Japanese ' : ''}catalog isn't used on this server, so this item isn't priced.`, checkedAt });
+      return 'skipped';
+    }
+    if (!productId || !groupId) {
+      this.patchLink(id, { error: 'Not linked to a TCGplayer product: add it with Add sealed to price it.', checkedAt });
+      return 'skipped';
+    }
+    let usd: number | null;
+    try {
+      const s = await this.ask('tcgplayer', () => source.group(groupId));
+      usd = sealedMarketUsd(s.prices, Number(productId));
+    } catch (err) {
+      this.patchLink(id, { error: message(err), checkedAt });
+      return 'failed';
+    }
+    const image = this.run?.scope === 'prices' ? null : await this.fetchImage(card, [tcgImage(productId, 1000)]);
+    // Network work is done: re-read the card so nothing the person changed meanwhile is lost.
+    const fresh = this.store.get('cards', id) as Card | undefined;
+    if (!fresh || !isSealed(fresh) || fresh.pricing?.id !== productId || fresh.status === 'sold' || fresh.status === 'traded') return 'skipped';
+    const fx = rate ?? (Number(this.store.get('settings', 'main')?.usdToCad) || 1.37);
+    const date = this.today();
+    const cutoff = this.today(new Date(Date.parse(`${date}T12:00:00Z`) - this.keepDays * 86_400_000));
+    let prices = thinAutoPrices(fresh.prices ?? [], date, cutoff);
+    if (usd != null) {
+      prices = [
+        ...prices,
+        {
+          id: rid(),
+          at: checkedAt,
+          type: 'market',
+          amount: round2(usd * fx),
+          currency: 'CAD',
+          date,
+          where: 'TCGplayer',
+          note: `Daily update · TCGplayer market price US$${usd.toFixed(2)} at ${fx.toFixed(4)}`,
+          auto: true,
+          usd,
+          quotes: { tcgplayer: usd },
+        },
+      ];
+    }
+    const oldImage = fresh.officialImageId;
+    const patch: Doc = {
+      prices,
+      pricing: {
+        ...(fresh.pricing ?? { source: 'none' }),
+        checkedAt,
+        error: usd == null ? 'TCGplayer has no market price for this product today.' : null,
+        ...(image ? { imageUrl: image.url } : {}),
+      },
+      updatedAt: checkedAt,
+    };
+    if (image) patch.officialImageId = image.id;
+    this.store.update('cards', id, patch);
+    if (image && oldImage && oldImage !== image.id && !this.store.referencedImages().has(oldImage)) this.assets.remove(oldImage);
+    return usd != null ? 'updated' : 'noPrice';
+  }
+
+  /**
    * The pictures to try for a card, best first. A PriceCharting or pokemontcg.io picture the card
    * already has (from before pokemontcg.io was dropped) is kept: they're as large. Otherwise the
    * main product's, then the card's TCGplayer product's (717×1000: TCGdex has no pictures of some
@@ -1144,6 +1218,7 @@ export class PriceUpdater {
     if (!card) return 'skipped';
     if (card.pricing?.source === 'off') return 'off';
     if (card.status === 'sold' || card.status === 'traded') return 'skipped';
+    if (isSealed(card)) return this.savePicture(id, card, null, null);
     const cat = await this.catalogQuote(card);
     const tcq = await this.tcgcsvQuote(card, cat);
     return this.savePicture(id, card, cat, tcq);
@@ -1566,6 +1641,7 @@ export class PriceUpdater {
   async link(id: string, choice: { source: 'off' | 'auto' } | { pair: 'off' | 'auto' } | Pick<Candidate, 'source' | 'id' | 'url' | 'title' | 'set'>): Promise<CardOutcome> {
     const card = this.store.get('cards', id) as Card | undefined;
     if (!card) throw new SourceError('No such card');
+    if (isSealed(card)) throw new SourceError('A sealed item keeps the TCGplayer product it was added with. Add it again to change it.');
     const at = this.now().toISOString();
     if ('pair' in choice) {
       if (!isLinked(card.pricing)) throw new SourceError('Match the card on one site first');

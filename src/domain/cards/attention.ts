@@ -1,4 +1,5 @@
 import { isRecord } from '../ledger/document.ts';
+import { isSealed } from './sealed.ts';
 
 // Cards that need a person: details that look wrong, no certain price match, a matched product
 // without a price, or price sources that disagree. The same rules as Cards to check in the page
@@ -30,6 +31,7 @@ export function pricedFromProduct(c: Card): boolean {
 
 /** What's wrong with a card's details, as found by its last lookup, or null. */
 export function detailsProblem(c: Card): string | null {
+  if (isSealed(c)) return null;
   const d = c['details'];
   if (!isRecord(d) || d['v'] !== DETAILS_VERSION || c['checksIgnored'] === checkIdentity(c)) return null;
   const filed = d['filedUnder'];
@@ -54,6 +56,7 @@ const MAX_LISTED = 10;
 export function cardsNeedingAttention(cards: readonly Card[]): string[] {
   const out: string[] = [];
   for (const c of cards) {
+    if (isSealed(c)) continue;
     const label = [c['name'] || 'Unnamed card', c['setCode'] || c['set'], c['number']].filter(Boolean).join(' ');
     const problem = detailsProblem(c);
     if (problem) out.push(`${label}: ${problem} Open Cards to check in the binder.`);

@@ -1,4 +1,5 @@
 import { DETAILS_VERSION } from '../cards/attention.ts';
+import { isSealed } from '../cards/sealed.ts';
 import { type Fields, isRecord } from '../ledger/document.ts';
 import { catalogLanguage, isBlank, isoDate, norm, ownNumber, searchWord, setLabel, setSize, similarity, withoutBrackets } from './names.ts';
 import { mapRarity } from './rarity.ts';
@@ -282,7 +283,7 @@ export function outdated(card: Fields): boolean {
  * matched one is one quick fetch by its id).
  */
 export function wantsDetails(card: Fields | undefined, now: Date, force = false): boolean {
-  if (!card || isBlank(card['name']) || isBlank(card['number']) || catalogLanguage(card['language']) === null) return false;
+  if (!card || isSealed(card) || isBlank(card['name']) || isBlank(card['number']) || catalogLanguage(card['language']) === null) return false;
   if (outdated(card)) return true;
   if (!DETAIL_FIELDS.some((f) => isBlank(card[f]))) return false;
   const checkedAt = text(lastLookup(card)?.['checkedAt']);
