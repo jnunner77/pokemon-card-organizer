@@ -5414,6 +5414,7 @@ function tbCell(c, col, ro){
   // A card-only column for a sealed item (or the sealed type of a card) has nothing to show or edit.
   if(!TBL.applies(c, col)) return `<td class="${cls} tro"><span class="hint">—</span></td>`;
   const a = `id="${tbCellId(c.id,k)}" data-tid="${esc(c.id)}" data-tk="${k}" aria-label="${esc(col.h)}: ${esc(c.name||"Unnamed card")}"`;
+  if(TBL.locked(c, col)) return `<td class="${cls} tro" title="Set when it was added (its TCGplayer catalog)">${esc(TBL.label(col, v, tbCtx))}</td>`;
   if(col.edit==="select"){
     const list = tbCtx.options[k], known = list.some(o => String(Array.isArray(o)?o[0]:o)===String(v));
     return `<td class="${cls}"><select ${a} ${ro?"disabled":""}>${known?"":`<option value="${esc(v)}" selected>${esc(v)}</option>`}${opt(list, v)}</select></td>`;
@@ -5809,7 +5810,7 @@ function tbDraw(rebuild){
 /* save one cell */
 async function tbCommit(el){
   const id = el.dataset.tid, col = TBL.BY[el.dataset.tk], c = S.cards.find(x=>x.id===id);
-  if(!c || !col?.edit || tbRO() || !TBL.applies(c, col)) return;
+  if(!c || !col?.edit || tbRO() || !TBL.applies(c, col) || TBL.locked(c, col)) return;
   const put = cur => { if(col.edit==="bool") el.checked = !!cur[col.k]; else el.value = String(TBL.raw(cur, col, tbCtx) ?? ""); };
   const r = TBL.parse(col, col.edit==="bool" ? el.checked : el.value, tbCtx);
   if(r.error){ toast(r.error); put(c); return; }

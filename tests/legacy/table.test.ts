@@ -12,6 +12,7 @@ type Table = {
   BY: Record<string, Col>;
   visible: (pref?: Record<string, boolean>) => Col[];
   applies: (c: Card, col: Col) => boolean;
+  locked: (c: Card, col: Col) => boolean;
   raw: (c: Card, col: Col, ctx: unknown) => unknown;
   label: (col: Col, v: unknown, ctx: unknown) => string;
   choices: (cards: Card[], col: Col, ctx: unknown) => Choice[];
@@ -66,6 +67,14 @@ describe('table columns for sealed items', () => {
     expect(T.applies(lapras, col('sealedType'))).toBe(false);
     expect(T.raw(box, col('sealedType'), ctx)).toBe('booster-box');
     expect(T.raw(lapras, col('sealedType'), ctx)).toBe('');
+  });
+
+  it("lock a sealed item's language (shown, not edited) and no other cell", () => {
+    expect(T.locked(box, col('language'))).toBe(true);
+    expect(T.applies(box, col('language'))).toBe(true);
+    expect(T.raw({ ...box, language: 'Japanese' }, col('language'), ctx)).toBe('Japanese');
+    expect(T.locked(lapras, col('language'))).toBe(false);
+    for (const k of ['name', 'set', 'status', 'owner', 'sealedType']) expect(T.locked(box, col(k)), k).toBe(false);
   });
 
   it('keep the sealed type out of the table until it is turned on', () => {

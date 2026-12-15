@@ -25,7 +25,7 @@
     { k: "number", h: "Number", cardOnly: true, edit: "text", max: 40, filter: "text", mono: true },
     { k: "rarity", h: "Rarity", cardOnly: true, edit: "text", max: 100, suggest: true, filter: "pick" },
     { k: "variant", h: "Variant / stamp", cardOnly: true, edit: "text", max: 200, suggest: true, filter: "pick" },
-    { k: "language", h: "Language", edit: "select", def: "English", filter: "pick" },
+    { k: "language", h: "Language", edit: "select", def: "English", filter: "pick", sealedLocked: true },
     { k: "condition", h: "Condition", cardOnly: true, edit: "select", def: "Near Mint", filter: "pick" },
     { k: "grader", h: "Graded by", cardOnly: true, edit: "select", def: "Raw", filter: "pick" },
     { k: "grade", h: "Grade", cardOnly: true, edit: "text", max: 20, filter: "pick", mono: true },
@@ -60,6 +60,11 @@
   function applies(c, col) {
     const sealed = c.kind === "sealed";
     return !(col.cardOnly && sealed) && !(col.sealedOnly && !sealed);
+  }
+
+  /* shown but not editable: a sealed item's language is its TCGplayer catalog's, set when it was added */
+  function locked(c, col) {
+    return !!col.sealedLocked && c.kind === "sealed";
   }
 
   /* the cell's value: what's stored (or the drawer's default), or what the page works out */
@@ -197,5 +202,5 @@
     return now !== value;
   }
 
-  root.BinderTable = { COLUMNS, BY, BLANK, FILLED, norm, cmp, visible, applies, raw, label, group, choices, numTest, pickOf, filterOf, active, matches, count, levels, sort, parse, changed };
+  root.BinderTable = { COLUMNS, BY, BLANK, FILLED, norm, cmp, visible, applies, locked, raw, label, group, choices, numTest, pickOf, filterOf, active, matches, count, levels, sort, parse, changed };
 })(typeof window !== "undefined" ? window : globalThis);
