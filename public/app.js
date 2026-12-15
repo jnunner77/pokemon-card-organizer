@@ -2099,8 +2099,8 @@ function sparkline(list){
   return `<figure class="spark"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Daily price from ${esc(first.date)} to ${esc(last.date)}: ${esc(money(first.amount))} to ${esc(money(last.amount))}"><polyline points="${pts}"/></svg>
     <figcaption><span>${esc(first.date)}<b>${esc(money(first.amount))}</b></span><span>low ${esc(money(lo))} · high ${esc(money(hi))}</span><span>${esc(last.date)}<b>${esc(money(last.amount))}</b></span></figcaption></figure>`;
 }
-function candList(list, from){
-  if(!list || !list.length) return `<p class="hint">Nothing found. Try a different search, like the card name and number.</p>`;
+function candList(list, from, empty){
+  if(!list || !list.length) return `<p class="hint">${esc(empty || "Nothing found. Try a different search, like the card name and number.")}</p>`;
   return `<ul class="cands">${list.map((x,i)=>`<li>${x.thumb?`<img src="${esc(x.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:`<span class="thumb"></span>`}<div><b>${esc(x.title)}</b><span>${esc(x.set||"")}${x.number?` · #${esc(x.number)}`:""}</span><span>${esc(SRC[x.source]||x.source)}${x.usd!=null?` · US$${Number(x.usd).toFixed(2)}`:""}${x.url?` · <a href="${esc(x.url)}" target="_blank" rel="noopener">view</a>`:""}</span></div><button class="btn sm primary" type="button" data-cand="${from}:${i}">Use this</button></li>`).join("")}</ul>`;
 }
 const productLine = l => `<p class="autoline"><a href="${esc(l.url||"#")}" target="_blank" rel="noopener">${esc(SRC[l.source])}: ${esc(l.title||"")}${l.set?` · ${esc(l.set)}`:""}</a> <span class="chip">${l.linkedBy==="user"?"you chose this":"matched automatically"}</span></p>`;
@@ -2148,13 +2148,20 @@ function methodText(){
 function autoInfo(c){
   const p = c.pricing || null, daily = dailyPrices(c), last = daily[daily.length-1];
   const busy = S.priceBusy===c.id ? `<p class="hint">Working…</p>` : "";
-  // A sealed item is priced at TCGplayer's market price for the product it was added with: nothing to match.
+  // A sealed item is priced at TCGplayer's market price for the product it was added with, and at the
+  // PriceCharting product the person chose (its pair), combined by the price method.
   if(window.BinderSealed.isSealed(c)){
     const what = p && isLinked(p) ? `<a href="${esc(p.url||"#")}" target="_blank" rel="noopener">${esc(p.title||c.name||"its product")}</a>` : "";
+    const pc = p?.pair?.source==="pricecharting" && p.pair.id && !p.pair.off ? p.pair : null;
+    const pcLine = pc ? `${productLine(pc)}${pc.error?`<p class="hint pairline">${esc(pc.error)}</p>`:""}`
+      : pcReady() ? `<p class="hint pairline">PriceCharting: no product chosen, so only TCGplayer's price is used.</p>`
+      : `<p class="hint pairline">PriceCharting isn't set up on this server, so only TCGplayer's price is used.</p>`;
+    const both = last && Object.keys(last.quotes||{}).length>1 ? ` ${esc(methodText())}` : "";
     return `${what ? `<p class="autoline">TCGplayer market price for ${what}${p.checkedAt?` · checked ${esc(String(p.checkedAt).slice(0,10))}`:""}</p>` : `<p class="autoerr">Not linked to a TCGplayer product, so it isn't priced. Add it again with Add sealed.</p>`}
-    ${last?`<p class="hint" style="margin:4px 0 0">Latest ${esc(money(last.amount))} on ${esc(last.date)}${esc(quoteText(last))}. Updated every day; the last 30 days are kept.</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
+    ${pcLine}
+    ${last?`<p class="hint" style="margin:4px 0 0">Latest ${esc(money(last.amount))} on ${esc(last.date)}${esc(quoteText(last))}.${both} Updated every day; the last 30 days are kept.</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
     ${p?.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
-    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button></div>`;
+    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button>${pcReady()&&what&&held(c)?`<button class="btn sm" type="button" data-pr="pick">${pc?"Change":"Choose"} PriceCharting product</button>`:""}${pc&&held(c)?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use PriceCharting</button>`:""}</div>`;
   }
   if(isLinked(p)) return `${productLine(p)}${pairInfo(p)}
     ${last?`<p class="hint" style="margin:4px 0 0">${latestLine(c, last)}</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
@@ -2164,11 +2171,14 @@ function autoInfo(c){
   if(p && p.source==="none") return `${last?`<p class="hint" style="margin:0 0 4px">Latest ${esc(money(last.amount))} near mint on ${esc(last.date)}${esc(quoteText(last))}, from the card database's prices.</p>${sparkline(daily)}`:""}<p class="autoerr">${pcReady()?"No certain match on PriceCharting. If one of these is the card, choose it.":"PriceCharting isn't set up on this server, and the card database has no price for this card."}</p>${p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${candList(p.candidates||[], "stored")}${busy}<div class="links"><button class="btn sm" type="button" data-pr="pick">Search</button><button class="btn sm ghost" type="button" data-pr="off">Turn off</button></div>`;
   return `<p class="hint" style="margin:0">This card is matched to PriceCharting and to the card database's TCGplayer product at the next daily update, and priced from their prices. You can do it now.</p>${p&&p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${busy}<div class="links"><button class="btn sm primary" type="button" data-pr="refresh">Find its price now</button><button class="btn sm" type="button" data-pr="pick">Choose the match</button></div>`;
 }
-const pickerQuery = c => S.pickQ ?? [c.name, String(c.number||"").split("/")[0]].filter(Boolean).join(" ");
+const pickerQuery = c => S.pickQ ?? (window.BinderSealed.isSealed(c) ? window.BinderSealed.pcQuery(c) : [c.name, String(c.number||"").split("/")[0]].filter(Boolean).join(" "));
 function pickerHTML(c){
   const r = S.pickRes;
-  return `<div class="picker"><p class="hint" style="margin:0 0 6px">Choose the card's PriceCharting product, or the TCGplayer product the card database names for it. Its price is compared with the other one's, and the higher is used.${pcReady()?"":" PriceCharting isn't set up on this server, so only the card database's product is offered."}</p><form class="search" id="pickForm" role="search"><input id="pickQ" type="search" value="${esc(pickerQuery(c))}" aria-label="Search PriceCharting"><button class="btn sm" type="submit">Search</button></form>
-    ${r==="loading"?`<p class="hint">Searching PriceCharting…</p>`:r&&r.error?`<p class="autoerr">${esc(r.error)}</p>`:Array.isArray(r)?candList(r,"search"):""}
+  const sealed = window.BinderSealed.isSealed(c);
+  const lead = sealed ? `Choose this item's PriceCharting product. Its price is combined with TCGplayer's: ${esc(methodText())} Every item of this TCGplayer product gets it.`
+    : `Choose the card's PriceCharting product, or the TCGplayer product the card database names for it. Its price is compared with the other one's, and the higher is used.${pcReady()?"":" PriceCharting isn't set up on this server, so only the card database's product is offered."}`;
+  return `<div class="picker"><p class="hint" style="margin:0 0 6px">${lead}</p><form class="search" id="pickForm" role="search"><input id="pickQ" type="search" value="${esc(pickerQuery(c))}" aria-label="Search PriceCharting"><button class="btn sm" type="submit">Search</button></form>
+    ${r==="loading"?`<p class="hint">Searching PriceCharting…</p>`:r&&r.error?`<p class="autoerr">${esc(r.error)}</p>`:Array.isArray(r)?candList(r,"search",sealed?"Nothing found. Try the set and product type, like Surging Sparks booster box.":undefined):""}
     <button class="btn sm ghost" type="button" data-pr="cancel">Close search</button></div>`;
 }
 const autoSection = c => `<div class="sec" id="autoSec"><h3>Automatic price</h3><div id="autoInfo">${autoInfo(c)}</div><div id="pickZone">${S.pricePick===c.id?pickerHTML(c):""}</div></div>`;
@@ -2189,7 +2199,8 @@ async function priceAction(kind, c, arg){
     const r = kind==="refresh" ? await priceCall("POST", "api/pricing/refresh/"+encodeURIComponent(c.id))
       : await priceCall("POST", "api/pricing/link/"+encodeURIComponent(c.id), kind==="link" ? arg : PAIR[kind] ? {pair:PAIR[kind]} : {source:kind});
     if(kind==="link"){ S.pricePick=null; S.pickRes=null; renderPicker(); }
-    toast(kind==="auto" && r.outcome==="updated" ? "Automatic pricing is back on" : OUTCOME[r.outcome] || "Done");
+    const many = r.items>1 ? `${kind==="pairoff" ? "Removed from" : "Saved for"} ${r.items} items of this product. ` : "";
+    toast(many + (kind==="auto" && r.outcome==="updated" ? "Automatic pricing is back on" : OUTCOME[r.outcome] || "Done"));
   }catch(_){}
   finally{ S.priceBusy=null; renderAutoInfo(); }
 }
@@ -2958,7 +2969,7 @@ function sealedModal(){
   const caseId0 = (cases.find(b=>/^sealed$/i.test(b.name||"")) || here || cases[0] || null)?.id || "__new";
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="slTitle">
     <h2 id="slTitle">Add sealed product</h2>
-    <p class="lead">Booster boxes, Elite Trainer Boxes, packs and tins, found in TCGplayer's catalog and priced at its market price every day.</p>
+    <p class="lead">Booster boxes, Elite Trainer Boxes, packs and tins, found in TCGplayer's catalog and priced at its market price every day. You can add its PriceCharting product in its details afterwards.</p>
     <div class="form slform" style="grid-template-columns:1fr 1fr">
       <div class="field"><label for="sl_lang">Language</label><select id="sl_lang"><option value="en">English</option><option value="ja">Japanese</option></select></div>
       <div class="field"><label for="sl_set">Set</label><input id="sl_set" maxlength="120" list="sl_sets" placeholder="e.g. Surging Sparks" autocomplete="off" autocapitalize="words"><datalist id="sl_sets"></datalist></div>
@@ -3730,11 +3741,11 @@ function importModal(){
 
 /* ---------- CSV ---------- */
 async function exportCSV(){
-  const cols = ["Binder","Page","Pocket","Name","Set","Set code","Number","Rarity","Variant","Language","Condition","Graded by","Grade","Illustrator","Status","Owner","Placeholder","Value (CAD)","Value basis","Paid (CAD)","Sold for (CAD)","Price entries","Notes","Kind","Sealed type","TCGplayer product"];
+  const cols = ["Binder","Page","Pocket","Name","Set","Set code","Number","Rarity","Variant","Language","Condition","Graded by","Grade","Illustrator","Status","Owner","Placeholder","Value (CAD)","Value basis","Paid (CAD)","Sold for (CAD)","Price entries","Notes","Kind","Sealed type","TCGplayer product","PriceCharting product"];
   const q = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; };
   const rows = ledgerCards().sort((a,b)=> SORTS.loc(a)<SORTS.loc(b)?-1:1).map(c => {
     const lp = latestOf(c,["comp","market"]);
-    return [binderById(c.binderId)?.name||"", c.page||"", c.slot||"", c.name, c.set, c.setCode, c.number, c.rarity, c.variant, c.language, c.condition, c.grader, c.grade, c.artist, (STATUSES.find(s=>s[0]===(c.status||"binder"))||[,""])[1], c.owner||"", c.placeholder?"yes":"", valueOf(c)?.toFixed(2)??"", lp?`${lp.type} ${lp.date} ${lp.where||""}`.trim():"", paidOf(c)?.toFixed(2)??"", soldOf(c)?.toFixed(2)??"", prices(c).map(p=>`${p.date} ${p.type} ${p.amount} ${p.currency}${p.where?" @"+p.where:""}`).join(" | "), c.notes, window.BinderSealed.isSealed(c)?"sealed":"", window.BinderSealed.isSealed(c)?window.BinderSealed.typeLabel(c.sealedType):"", window.BinderSealed.isSealed(c)?window.BinderSealed.ref(c.pricing):""].map(q).join(",");
+    return [binderById(c.binderId)?.name||"", c.page||"", c.slot||"", c.name, c.set, c.setCode, c.number, c.rarity, c.variant, c.language, c.condition, c.grader, c.grade, c.artist, (STATUSES.find(s=>s[0]===(c.status||"binder"))||[,""])[1], c.owner||"", c.placeholder?"yes":"", valueOf(c)?.toFixed(2)??"", lp?`${lp.type} ${lp.date} ${lp.where||""}`.trim():"", paidOf(c)?.toFixed(2)??"", soldOf(c)?.toFixed(2)??"", prices(c).map(p=>`${p.date} ${p.type} ${p.amount} ${p.currency}${p.where?" @"+p.where:""}`).join(" | "), c.notes, window.BinderSealed.isSealed(c)?"sealed":"", window.BinderSealed.isSealed(c)?window.BinderSealed.typeLabel(c.sealedType):"", window.BinderSealed.isSealed(c)?window.BinderSealed.ref(c.pricing):"", window.BinderSealed.isSealed(c)?window.BinderSealed.pcRef(c.pricing):""].map(q).join(",");
   });
   const csv = [cols.join(","), ...rows].join("\n");
   if(!S.downloads) return toast("Downloads aren't available in this view.");
@@ -3763,6 +3774,7 @@ const CI_COLS = [
   {k:"kind", h:"Kind", a:["itemkind"], d:"Sealed for a sealed product (booster box, ETB…); blank for a card."},
   {k:"sealedType", h:"Sealed type", a:["producttype"], d:"Booster box, Elite Trainer Box, Booster pack, Tin, Collection box or Other. Blank means Other."},
   {k:"tcgProduct", h:"TCGplayer product", a:["tcgplayerid"], d:"For sealed items: the TCGplayer set and product ids as set/product, like 23821/609716, so its daily price is found. Export fills it in."},
+  {k:"pcProduct", h:"PriceCharting product", a:["pricechartingid"], d:"For sealed items: the PriceCharting product id, like 7012345, whose price is combined with TCGplayer's. Export fills it in."},
   {k:"owner", h:"Owner", a:["ownedby","whose","belongsto"], d:"Megan, Justin, Maiya or Both (Megan and Justin). Blank means not set."},
   {k:"status", h:"Status", a:["state"], d:STATUSES.map(s=>s[1]).join(", ")+". Blank means In binder. Short forms like listed, grading and sold work."},
   {k:"paid", h:"Paid", a:["paidcad","pricepaid","cost","boughtfor"], d:"What you paid, e.g. 12.50. Logged as an “I paid” price entry."},
@@ -3876,7 +3888,7 @@ function ciValidate(P, o){
       if(/^\d{1,2}(\.5)?$/.test(gn) && +gn>=1 && +gn<=10){ d.grade = String(+gn); if(d.grader==="Raw") W("Grade is filled in but Graded by is Raw. Set Graded by to PSA, CGC, BGS, TAG or ACE."); }
       else E(`Grade “${g}” should be a number from 1 to 10, like 9 or 9.5.`);
     } else if(d.grader!=="Raw") W(`Graded by is ${d.grader} but Grade is blank.`);
-    const kindRaw = cell("kind"), typeRaw = cell("sealedType"), prodRaw = cell("tcgProduct");
+    const kindRaw = cell("kind"), typeRaw = cell("sealedType"), prodRaw = cell("tcgProduct"), prodPc = cell("pcProduct");
     if(norm(kindRaw)==="sealed"){
       const SL = window.BinderSealed;
       d.kind = "sealed";
@@ -3887,13 +3899,19 @@ function ciValidate(P, o){
         if(!ref) E("TCGplayer product should look like 23821/609716 (the set's id, a slash, the product's id).");
         else d.pricing = SL.pricingFor({groupId:ref.groupId, productId:ref.productId, name:d.name, set:d.set}, nowISO());
       }
+      if(prodPc){
+        const pcId = SL.parsePcRef(prodPc);
+        if(!pcId) E("PriceCharting product should be its id, a number like 7012345.");
+        else if(!d.pricing) W("PriceCharting product ignored: a sealed item needs its TCGplayer product too.");
+        else d.pricing.pair = SL.pcPairFor(pcId, nowISO());
+      }
       // A sealed item has no condition, grade or other card-only details.
       const cardOnly = ["setCode","number","rarity","variant","artist","grade"].some(k=>d[k]) || !!cell("condition") || d.grader!=="Raw";
       for(const k of ["setCode","number","rarity","variant","artist","grade"]) d[k] = "";
       d.condition = ""; d.grader = "Raw"; d.placeholder = false;
       if(cardOnly) W("A sealed item has no set code, number, rarity, variant, condition, grade or illustrator, so those are left blank.");
     } else if(kindRaw && norm(kindRaw)!=="card") E(`Kind “${kindRaw}” should be Sealed, or blank for a card.`);
-    else if(typeRaw || prodRaw) W(`${[typeRaw&&CI_H.sealedType, prodRaw&&CI_H.tcgProduct].filter(Boolean).join(" and ")} ignored: Kind isn't Sealed.`);
+    else if(typeRaw || prodRaw || prodPc) W(`${[typeRaw&&CI_H.sealedType, prodRaw&&CI_H.tcgProduct, prodPc&&CI_H.pcProduct].filter(Boolean).join(" and ")} ignored: Kind isn't Sealed.`);
     const curRaw = cell("currency"), cur = curRaw ? CUR_SYN[norm(curRaw)] : "CAD";
     if(curRaw && !cur) E(`Currency “${curRaw}” isn't recognised. Use CAD or USD.`);
     const addP = (aK, dK, wK, type) => {
