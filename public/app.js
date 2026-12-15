@@ -2810,10 +2810,8 @@ function binderModal(id){
   };
   // Asks first, counting the cards that go with it now; if the server says the binder changed, asks again with the new count.
   const confirmDel = () => {
-    const gone = cardsIn(id), n = gone.length, ph = gone.filter(c=>c.placeholder).length, s = n===1 ? "" : "s";
-    const zone = $("#bDelZone");
-    zone.innerHTML = n ? `<span class="confirm">Delete ${esc(b.name)} and its ${n} card${s}${ph ? ` (${ph} placeholder${ph===1?"":"s"})` : ""}? Their price history and photos go too; sold and traded cards stay in Sales. This can't be undone. <button class="btn sm danger solid" type="button" id="bDelYes">Delete ${n} card${s}</button><button class="btn sm" type="button" id="bDelNo">Keep</button></span>`
-      : `<span class="confirm">Delete ${esc(b.name)}? <button class="btn sm danger solid" type="button" id="bDelYes">Delete</button><button class="btn sm" type="button" id="bDelNo">Keep</button></span>`;
+    const gone = cardsIn(id), n = gone.length, say = window.BinderDelete.confirmation(esc(b.name), gone), s = n===1 ? "" : "s";
+    $("#bDelZone").innerHTML = `<span class="confirm">${say.question} <button class="btn sm danger solid" type="button" id="bDelYes">${say.button}</button><button class="btn sm" type="button" id="bDelNo">Keep</button></span>`;
     $("#bDelNo").onclick = () => sync();
     $("#bDelYes").onclick = async () => {
       let r;
