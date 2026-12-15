@@ -132,7 +132,10 @@ describe('ledger routes', () => {
     });
     const changed = await fetch(`${base}/binders/b1/delete`, as('editor', json({ cards: 2 })));
     assert.equal(changed.status, 409);
-    assert.match((await changed.json() as { error: string }).error, /binder changed meanwhile/);
+    const body = await changed.json() as { error: string; cards: number; code: string };
+    assert.deepEqual(Object.keys(body).sort(), ['cards', 'code', 'error']);
+    assert.deepEqual([body.cards, body.code], [3, 'conflict']);
+    assert.match(body.error, /binder changed meanwhile/);
     const plain = await fetch(`${base}/docs/binders/b1`, as('editor', { method: 'DELETE' }));
     assert.equal(plain.status, 409);
     assert.match((await plain.json() as { error: string }).error, /still holds 3 cards/);

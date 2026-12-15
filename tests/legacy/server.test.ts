@@ -249,7 +249,8 @@ describe('deleting a binder with its cards', () => {
   it('refuses a plain delete or a wrong count, and deletes the binder and its cards otherwise', async () => {
     setUp();
     await request(app).delete('/api/docs/binders/b1').expect(409);
-    await request(app).post('/api/binders/b1/delete').send({ cards: 1 }).expect(409);
+    const changed = await request(app).post('/api/binders/b1/delete').send({ cards: 1 }).expect(409);
+    expect(changed.body.cards).toBe(2);
     await request(app).post('/api/binders/b1/delete').send({}).expect(400);
     expect(store.get('binders', 'b1')).toBeTruthy();
     expect(store.get('cards', 'x')).toBeTruthy();

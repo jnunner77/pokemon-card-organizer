@@ -2806,20 +2806,21 @@ function binderModal(id){
     $("#b_ownerHint").textContent = `Cards you add to it start as ${ow}'s${isNew?"":"; the cards already in it keep their owner"}.`;
     $("#bDelZone").innerHTML = isNew ? "" : `<button class="btn sm danger" type="button" id="bDel">Delete ${what()}</button>`;
     const del = $("#bDel");
-    if(del) del.onclick = confirmDel;
+    if(del) del.onclick = () => confirmDel();
   };
   // Asks first, counting the cards that go with it now; if the server says the binder changed, asks again with the new count.
-  const confirmDel = () => {
-    const gone = cardsIn(id), n = gone.length, say = window.BinderDelete.confirmation(esc(b.name), gone), s = n===1 ? "" : "s";
+  const confirmDel = serverCount => {
+    const gone = cardsIn(id), n = Number.isInteger(serverCount) ? serverCount : gone.length, say = window.BinderDelete.confirmation(esc(b.name), gone, n), s = n===1 ? "" : "s";
     $("#bDelZone").innerHTML = `<span class="confirm">${say.question} <button class="btn sm danger solid" type="button" id="bDelYes">${say.button}</button><button class="btn sm" type="button" id="bDelNo">Keep</button></span>`;
     $("#bDelNo").onclick = () => sync();
     $("#bDelYes").onclick = async () => {
+      if(!S.db){ toast("Saving isn't available in this view."); return; }
       let r;
-      if(await guard(async ()=>{ r = await S.db.deleteBinder(id, n); })){
-        await dropPhotos(gone.filter(c=>(r?.deleted||[]).includes(c.id)));
-        closeModal(); S.binderId = sortedBinders().find(x=>x.id!==id)?.id || null; persistNav();
-        toast(n ? `${kind==="case"?"Display case":"Binder"} deleted with its ${n} card${s}` : `${kind==="case"?"Display case":"Binder"} deleted`); render();
-      } else confirmDel();
+      // The server counts the cards again; if it holds another number, it says so and the question is asked again with that number.
+      try{ r = await S.db.deleteBinder(id, n); }catch(e){ writeErr(e); return confirmDel(e?.code==="conflict" ? e.cards : undefined); }
+      await dropPhotos(gone.filter(c=>(r?.deleted||[]).includes(c.id)));
+      closeModal(); S.binderId = sortedBinders().find(x=>x.id!==id)?.id || null; persistNav();
+      toast(n ? `${kind==="case"?"Display case":"Binder"} deleted with its ${n} card${s}` : `${kind==="case"?"Display case":"Binder"} deleted`); render();
     };
   };
   $("#b_owner").onchange = () => sync();

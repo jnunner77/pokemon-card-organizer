@@ -42,7 +42,9 @@
       try { info = await res.json(); } catch (_) {}
       const code = info.code || (res.status === 413 ? "too_large" : res.status === 429 ? "rate_limited" : res.status >= 500 ? "unavailable" : "invalid_argument");
       const ra = Number(res.headers.get("Retry-After"));
-      throw Object.assign(fail(code, info.error || res.statusText), ra > 0 ? { retryAfter: ra } : {});
+      // Other scalar fields of the answer (like a binder's card count) ride along on the error.
+      const extra = Object.fromEntries(Object.entries(info).filter(([k, v]) => k !== "error" && k !== "code" && (v === null || ["string", "number", "boolean"].includes(typeof v))));
+      throw Object.assign(fail(code, info.error || res.statusText), extra, ra > 0 ? { retryAfter: ra } : {});
     }
     return res.status === 204 ? null : res.json();
   }

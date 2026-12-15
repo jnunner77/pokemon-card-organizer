@@ -49,7 +49,7 @@ export function deleteBinderFailure(e: DeleteBinderError): Failure {
     case 'INVALID_ID':
       return badRequest(DOCUMENT_ID_RULE);
     case 'BINDER_CHANGED':
-      return conflict('The binder changed meanwhile (a card was added, moved or removed), so nothing was deleted. Look again and try again.');
+      return { ...conflict('The binder changed meanwhile (a card was added, moved or removed), so nothing was deleted. Look again and try again.'), details: { cards: e.cards } };
     default:
       return assertNever(e);
   }

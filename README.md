@@ -1190,8 +1190,8 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   with every change). No Node APIs; time is passed in.
 - `src/application/`: one use case per action (`ledger/`: save, merge or delete a document, change
   price entries, sort a binder, delete a binder with its cards (`POST /api/binders/:id/delete`;
-  `DELETE /api/docs/binders/:id` answers 409 while the binder still holds cards), move cards, read
-  the ledger; `photos/`: upload, delete, show;
+  `DELETE /api/docs/binders/:id` answers 409 while the binder still holds cards; its 409 for a
+  changed binder includes `cards`, the number it holds now), move cards, read the ledger; `photos/`: upload, delete, show;
   `backups/`: download and restore a full backup, list, snapshot, download, restore and delete kept
   copies, change retention, the hourly housekeeping; `accounts/`: sign in, change your password,
   set up the first administrator, sign out, `IdentifyCaller` (who is behind a session cookie or API

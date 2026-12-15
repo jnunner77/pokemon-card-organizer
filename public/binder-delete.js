@@ -4,9 +4,11 @@
 (function (root) {
   "use strict";
 
-  /* cards: the cards in the binder now. name: its name, already safe to put in HTML. */
-  function confirmation(name, cards) {
-    const n = cards.length, placeholders = cards.filter(c => c.placeholder).length;
+  /* cards: the cards in the binder as the page has them. name: its name, already safe to put in HTML.
+     count: how many the binder holds when the server said so (it may differ from `cards`); then the
+     placeholders aren't mentioned, since they were counted among other cards. */
+  function confirmation(name, cards, count) {
+    const n = Number.isInteger(count) ? count : cards.length, placeholders = n === cards.length ? cards.filter(c => c.placeholder).length : 0;
     const s = n === 1 ? "" : "s";
     if (!n) return { question: `Delete ${name}?`, button: "Delete" };
     const ph = placeholders ? ` (${placeholders} placeholder${placeholders === 1 ? "" : "s"})` : "";
