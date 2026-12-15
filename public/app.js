@@ -2199,7 +2199,7 @@ async function priceAction(kind, c, arg){
     const r = kind==="refresh" ? await priceCall("POST", "api/pricing/refresh/"+encodeURIComponent(c.id))
       : await priceCall("POST", "api/pricing/link/"+encodeURIComponent(c.id), kind==="link" ? arg : PAIR[kind] ? {pair:PAIR[kind]} : {source:kind});
     if(kind==="link"){ S.pricePick=null; S.pickRes=null; renderPicker(); }
-    const many = r.items>1 ? `Saved for ${r.items} items of this product. ` : "";
+    const many = r.items>1 ? `${kind==="pairoff" ? "Removed from" : "Saved for"} ${r.items} items of this product. ` : "";
     toast(many + (kind==="auto" && r.outcome==="updated" ? "Automatic pricing is back on" : OUTCOME[r.outcome] || "Done"));
   }catch(_){}
   finally{ S.priceBusy=null; renderAutoInfo(); }
