@@ -10,6 +10,18 @@ export function unavailable(error: unknown): CardDatabaseUnavailable {
   throw error;
 }
 
+/** TCGplayer's catalog isn't used on this server, so sealed products can't be searched. */
+export type SealedSearchOff = { readonly code: 'SEALED_SEARCH_OFF' };
+
+/** TCGplayer's catalog (tcgcsv.com) didn't answer. */
+export type TcgplayerUnavailable = { readonly code: 'TCGPLAYER_UNAVAILABLE'; readonly message: string };
+
+/** TCGplayer's failure as a Result error; anything else is thrown on. */
+export function tcgplayerUnavailable(error: unknown): TcgplayerUnavailable {
+  if (error instanceof SourceUnavailable) return { code: 'TCGPLAYER_UNAVAILABLE', message: error.message };
+  throw error;
+}
+
 /** What a failure says, for the log or a card's record. */
 export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 

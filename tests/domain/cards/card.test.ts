@@ -17,6 +17,13 @@ describe('Card', () => {
     assert.deepEqual(Card.create(id, cardFields({ page: 0 }), AT), { ok: false, error: { code: 'INVALID_DOCUMENT', message: 'page: Too small: at least 1' } });
   });
 
+  it('accepts a sealed item linked to its TCGplayer product, and refuses a bad kind, type or set', () => {
+    const sealed = { name: 'Booster Box', kind: 'sealed', sealedType: 'etb', pricing: { source: 'tcgplayer', id: '609716', groupId: 23821, linkedBy: 'user' } };
+    assert.ok(Card.create(id, sealed, AT).ok);
+    for (const bad of [{ kind: 'box' }, { sealedType: 'crate' }, { pricing: { ...sealed.pricing, groupId: 0 } }])
+      assert.equal(Card.create(id, { ...sealed, ...bad }, AT).ok, false, JSON.stringify(bad));
+  });
+
   it('is replaced whole, or merged field by field', () => {
     const c = card('c1');
     value(c.replace({ name: 'Mew' }, AT));

@@ -1,3 +1,4 @@
+import { isSealed } from '#domain/cards/sealed.ts';
 import { isCardDatabaseId } from '#domain/catalog/tcgdex.ts';
 import { catalogLanguage, matchLanguage } from '#domain/catalog/japanese.ts';
 import type { Fields } from '#domain/ledger/document.ts';
@@ -16,6 +17,8 @@ export interface ChooseMatchInput {
 export type ChooseMatchError =
   | { readonly code: 'CARD_NOT_FOUND' }
   | { readonly code: 'INVALID_MATCH' }
+  /** A sealed item isn't in the card database. */
+  | { readonly code: 'NOT_A_CARD' }
   /** A Japanese card can't be given an English match, nor an English card a Japanese one. */
   | { readonly code: 'WRONG_LANGUAGE' }
   | JapaneseUnavailable
@@ -37,6 +40,7 @@ export class ChooseMatch {
   async execute(input: ChooseMatchInput): Promise<Result<{ readonly result: FillResult; readonly card: Fields | undefined }, ChooseMatchError>> {
     const before = await readCard(this.#deps, input.cardId);
     if (!before) return err({ code: 'CARD_NOT_FOUND' });
+    if (isSealed(before)) return err({ code: 'NOT_A_CARD' });
     if (!isCardDatabaseId(input.matchId)) return err({ code: 'INVALID_MATCH' });
     const japanese = catalogLanguage(before['language']) === 'ja';
     if (japanese !== (matchLanguage(input.matchId) === 'ja')) return err({ code: 'WRONG_LANGUAGE' });

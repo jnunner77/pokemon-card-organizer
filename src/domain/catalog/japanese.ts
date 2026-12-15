@@ -1,3 +1,4 @@
+import { isSealed } from '../cards/sealed.ts';
 import type { Fields } from '../ledger/document.ts';
 import { type LookupHit, MAX_HITS } from './any-card.ts';
 import { type DetailsMatch, lastMatch, MAX_MATCHES, type NamedSet, SIMILAR, type SetHints } from './details.ts';
@@ -93,6 +94,7 @@ export const matchLanguage = (id: string): 'en' | 'ja' => (parseJapaneseMatchId(
  * (an English card that was set to Japanese afterwards, or the reverse): it's looked up again.
  */
 export function matchedOtherCatalog(card: Fields): boolean {
+  if (isSealed(card)) return false;
   const { id } = lastMatch(card);
   const language = catalogLanguage(card['language']);
   return !!id && language !== null && matchLanguage(id) !== language;

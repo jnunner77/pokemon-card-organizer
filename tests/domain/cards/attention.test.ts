@@ -24,6 +24,20 @@ describe('cards that need a person', () => {
     );
   });
 
+  it('leave sealed items out: they are priced by the product they were added with, never matched', () => {
+    const sealed = { name: 'Booster Box', set: 'Surging Sparks', kind: 'sealed', status: 'binder' };
+    const details = { v: DETAILS_VERSION, result: 'notFound', suggest: [{ name: 'x' }] };
+    assert.deepEqual(
+      cardsNeedingAttention([
+        { ...sealed, pricing: { source: 'tcgplayer', id: '1', error: `TCGplayer ${NO_PRICE} of the card.` } },
+        { ...sealed, pricing: { source: 'none', candidates: [] } },
+        { ...sealed, details },
+      ]),
+      [],
+    );
+    assert.equal(detailsProblem({ ...sealed, details }), null);
+  });
+
   it('list cards whose details look wrong, unless ignored for this name and number', () => {
     const details = (d: Record<string, unknown>) => ({ v: DETAILS_VERSION, checkedAt: '2026-10-01T00:00:00Z', ...d });
     assert.equal(detailsProblem({ ...card, details: details({ result: 'several' }) }), 'several cards match. Choose yours.');

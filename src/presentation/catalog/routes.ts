@@ -4,9 +4,11 @@ import type { ChooseMatch } from '#application/catalog/choose-match.ts';
 import type { CreateMasterSet } from '#application/catalog/create-master-set.ts';
 import type { FillEveryCard } from '#application/catalog/fill-every-card.ts';
 import type { ListMasterSetSets } from '#application/catalog/list-master-set-sets.ts';
+import type { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
 import type { LookUpCard } from '#application/catalog/look-up-card.ts';
 import type { PreviewMasterSet } from '#application/catalog/preview-master-set.ts';
 import type { SearchAnyCard } from '#application/catalog/search-any-card.ts';
+import type { SearchSealedProducts } from '#application/catalog/search-sealed-products.ts';
 import type { ShowAnyCard } from '#application/catalog/show-any-card.ts';
 import type { ShowAnyCardDetails } from '#application/catalog/show-any-card-details.ts';
 import { matchLanguage } from '#domain/catalog/japanese.ts';
@@ -18,8 +20,8 @@ import { accessFailure, badRequest, bodyFailure } from '../http/errors.ts';
 import { isRecord } from '../http/parse.ts';
 import { sendFailure, sendJson } from '../http/respond.ts';
 import { Router } from '../http/router.ts';
-import { ANY_CARD_OFF, anyCardFailure, chooseFailure, LOOKUPS_OFF, lookupFailure, masterSetFailure, NO_SUCH_CARD, NOT_IN_DATABASE } from './errors.ts';
-import { lookupQuery, masterSetBody, searchQuery, setQuery } from './parse.ts';
+import { ANY_CARD_OFF, anyCardFailure, chooseFailure, LOOKUPS_OFF, lookupFailure, masterSetFailure, NO_SUCH_CARD, NOT_IN_DATABASE, sealedFailure } from './errors.ts';
+import { lookupQuery, masterSetBody, sealedProductsQuery, sealedSetsQuery, searchQuery, setQuery } from './parse.ts';
 
 /** Asking the card databases about cards; absent when card lookups are turned off (CARD_LOOKUPS=off). */
 export interface CatalogUseCases {
@@ -32,6 +34,8 @@ export interface CatalogUseCases {
   readonly listMasterSetSets: Pick<ListMasterSetSets, 'execute'>;
   readonly previewMasterSet: Pick<PreviewMasterSet, 'execute'>;
   readonly createMasterSet: Pick<CreateMasterSet, 'execute'>;
+  readonly listSealedSets: Pick<ListSealedSets, 'execute'>;
+  readonly searchSealedProducts: Pick<SearchSealedProducts, 'execute'>;
 }
 
 export interface CatalogRouteDeps {
@@ -176,6 +180,36 @@ export function catalogRoutes(deps: CatalogRouteDeps): Router {
           const r = await catalog.createMasterSet.execute({ actor: caller.name, ...input });
           if (r.ok) sendJson(res, 201, r.value);
           else sendFailure(res, masterSetFailure(r.error));
+        },
+        editor,
+      )
+
+      // ---- sealed products (TCGplayer's catalog): the sets, then a set's products ----
+      .add(
+        'GET',
+        '/sealed/sets',
+        async (req, res) => {
+          if (!allowed(req, res, 'editor')) return;
+          const input = sealedSetsQuery(queryOf(req));
+          if (!input) return sendFailure(res, badRequest('lang is en or ja.'));
+          if (!catalog) return sendFailure(res, LOOKUPS_OFF);
+          const r = await catalog.listSealedSets.execute(input);
+          if (r.ok) sendJson(res, 200, r.value);
+          else sendFailure(res, sealedFailure(r.error));
+        },
+        editor,
+      )
+      .add(
+        'GET',
+        '/sealed/products',
+        async (req, res) => {
+          if (!allowed(req, res, 'editor')) return;
+          const input = sealedProductsQuery(queryOf(req));
+          if (!input) return sendFailure(res, badRequest('Give the set (its TCGplayer id) and up to 80 characters of its name; lang is en or ja.'));
+          if (!catalog) return sendFailure(res, LOOKUPS_OFF);
+          const r = await catalog.searchSealedProducts.execute(input);
+          if (r.ok) sendJson(res, 200, r.value);
+          else sendFailure(res, sealedFailure(r.error));
         },
         editor,
       )
