@@ -53,6 +53,13 @@ export function sealedProductsQuery(query: URLSearchParams): { language: 'en' | 
   return setId >= 1 ? { language, setId, query: q ?? '' } : null;
 }
 
+/** GET /api/sealed/search?q=&lang=: 2 to 80 characters of the product's name, in any set. */
+export function sealedSearchQuery(query: URLSearchParams): { language: 'en' | 'ja'; query: string } | null {
+  const q = queryText(query, 'q', 2, 80);
+  const language = langQuery(query);
+  return q && language ? { language, query: q } : null;
+}
+
 /** GET /api/master-sets/preview?set= */
 export const setQuery = (query: URLSearchParams): string | null => queryText(query, 'set', 1, 80) ?? null;
 

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { RefreshSealedIndex } from '#application/catalog/refresh-sealed-index.ts';
+import { SearchAllSealedProducts } from '#application/catalog/search-all-sealed-products.ts';
+import { SourceUnavailable } from '#application/catalog/ports.ts';
+import { MemoryTcgplayerCatalog } from '#infrastructure/memory/catalog.ts';
 import { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
 import { SearchSealedProducts } from '#application/catalog/search-sealed-products.ts';
 import type { TcgGroup, TcgGroupContents } from '#domain/catalog/tcgplayer.ts';
-import { setUp } from './fixtures.ts';
+import { NOW, setUp } from './fixtures.ts';
 
 const EN_GROUPS: TcgGroup[] = [
   { groupId: 23821, name: 'SV08: Surging Sparks', abbreviation: 'SSP', publishedOn: '2024-11-08T00:00:00', modifiedOn: 'm' },
@@ -79,5 +83,108 @@ describe("searching a set's sealed products", () => {
     if (t.japaneseTcgplayer) t.japaneseTcgplayer.down = true;
     const r = await new SearchSealedProducts(t.deps).execute({ language: 'ja', setId: 90, query: '' });
     assert.deepEqual(r, { ok: false, error: { code: 'TCGPLAYER_UNAVAILABLE', message: 'tcgcsv.com answered 503' } });
+  });
+});
+
+describe("searching every set's sealed products", () => {
+  const GROUPS: TcgGroup[] = [...EN_GROUPS, { groupId: 5, name: 'ME1: Chaos Rising', abbreviation: 'CRI', publishedOn: '2026-05-22T00:00:00', modifiedOn: 'm' }];
+  const CONTENTS = new Map<number, TcgGroupContents>([
+    ...EN,
+    [5, { products: [{ productId: 50, groupId: 5, name: 'Greninja ex Box' }, { productId: 51, groupId: 5, name: 'Pikachu - 1/2', extendedData: [{ name: 'Number', value: '1/2' }] }], prices: [] }],
+  ]);
+  const en = () => setUp({ tcgplayer: { groups: GROUPS, contents: CONTENTS }, japanese: { groups: JA_GROUPS, contents: JA } });
+  type T = ReturnType<typeof en>;
+  const refresher = (t: T, language: 'en' | 'ja' = 'en') => new RefreshSealedIndex({ ...t.deps, language });
+  const ids = async (t: T, query: string, language: 'en' | 'ja' = 'en') => {
+    const r = await new SearchAllSealedProducts(t.deps).execute({ language, query });
+    assert.ok(r.ok);
+    return r.value.products.map((p) => p.productId);
+  };
+
+  it('builds the index from every set, then finds a product whatever set it is in', async () => {
+    const t = en();
+    assert.deepEqual(await refresher(t).execute(), { fetched: 3, dropped: 0, failed: false });
+    assert.deepEqual(await ids(t, 'greninja'), [50]);
+    assert.deepEqual(await ids(t, 'elite trainer'), [2]);
+    const r = await new SearchAllSealedProducts(t.deps).execute({ language: 'en', query: 'box' });
+    assert.ok(r.ok);
+    assert.deepEqual(r.value.indexed, { ready: true, done: 3, total: 3 });
+    assert.equal(r.value.products[0]?.set.set, 'Chaos Rising');
+    assert.equal(t.sealedEn.store.saved?.completedAt, NOW.toISOString());
+    assert.equal(t.sealedEn.index.itemCount(), 3);
+  });
+
+  it('searches the language asked for only', async () => {
+    const t = en();
+    await refresher(t).execute();
+    await refresher(t, 'ja').execute();
+    assert.deepEqual(await ids(t, 'stellar', 'ja'), [9]);
+    assert.deepEqual(await ids(t, 'stellar', 'en'), []);
+    assert.deepEqual(await ids(t, 'greninja', 'ja'), []);
+  });
+
+  it('finds nothing and says it is not ready before the first build, and is off without a catalog', async () => {
+    const t = en();
+    const r = await new SearchAllSealedProducts(t.deps).execute({ language: 'en', query: 'box' });
+    assert.deepEqual(r, { ok: true, value: { products: [], more: false, indexed: { ready: false, done: 0, total: 0 } } });
+    assert.deepEqual(await new SearchAllSealedProducts(setUp().deps).execute({ language: 'en', query: 'box' }), { ok: false, error: { code: 'SEALED_SEARCH_OFF' } });
+  });
+
+  it('downloads only changed sets afterwards, drops removed ones and re-downloads changed ones', async () => {
+    const t = en();
+    await refresher(t).execute();
+    const before = t.tcgplayer?.productLists;
+    assert.deepEqual(await refresher(t).execute(), { fetched: 0, dropped: 0, failed: false });
+    assert.equal(t.tcgplayer?.productLists, before);
+    const changed = new MemoryTcgplayerCatalog(GROUPS.map((g) => (g.groupId === 5 ? { ...g, modifiedOn: 'm2' } : g)).filter((g) => g.groupId !== 1), CONTENTS);
+    const r = new RefreshSealedIndex({ ...t.deps, sealedIndexes: { ...t.deps.sealedIndexes, en: { ...t.sealedEn, tcgplayer: changed } }, language: 'en' });
+    assert.deepEqual(await r.execute(), { fetched: 1, dropped: 1, failed: false });
+    assert.deepEqual(changed.productsAsked, [5]);
+    assert.deepEqual(t.sealedEn.index.sets().map((s) => s.groupId).sort((a, b) => a - b), [5, 23821]);
+    assert.deepEqual(t.scheduler.waiting.at(-1), Date.parse('2026-10-03T21:00:00Z') - NOW.getTime());
+  });
+
+  it('fails the run after three sets in a row fail, keeping what is stored, and tries again in an hour', async () => {
+    const t = en();
+    await refresher(t).execute();
+    const old = t.sealedEn.index.data();
+    const groups = [11, 12, 13, 14].map((id) => ({ groupId: id, name: `S${id}`, modifiedOn: 'm' }));
+    const down = new MemoryTcgplayerCatalog([...GROUPS, ...groups], CONTENTS);
+    down.products = async () => {
+      throw new SourceUnavailable('tcgcsv.com kept failing');
+    };
+    const r = new RefreshSealedIndex({ ...t.deps, sealedIndexes: { ...t.deps.sealedIndexes, en: { ...t.sealedEn, tcgplayer: down } }, language: 'en' });
+    assert.equal((await r.execute()).failed, true);
+    assert.deepEqual(t.sealedEn.index.data(), old);
+    assert.deepEqual(t.scheduler.waiting.at(-1), RefreshSealedIndex.retryAfterMs);
+  });
+
+  it('loads the saved index when it starts, and rebuilds when it is missing or damaged', async () => {
+    const built = en();
+    await refresher(built).execute();
+    const t = en();
+    await t.sealedEn.store.save(built.sealedEn.index.data());
+    t.clock.at = new Date('2026-10-03T13:00:00Z');
+    refresher(t).start();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(t.sealedEn.index.itemCount(), 3);
+    assert.deepEqual(t.scheduler.waiting, [Date.parse('2026-10-03T21:00:00Z') - t.clock.at.getTime()]);
+
+    const damaged = en();
+    damaged.sealedEn.store.failLoad = true;
+    refresher(damaged).start();
+    await new Promise((r) => setImmediate(r));
+    assert.match(damaged.logged.warn.join('\n'), /couldn't read the saved index/);
+    assert.deepEqual(damaged.scheduler.waiting, [RefreshSealedIndex.firstRunAfterMs]);
+  });
+
+  it('stops scheduling when told to', async () => {
+    const t = en();
+    const r = refresher(t);
+    r.start();
+    r.stop();
+    await new Promise((x) => setImmediate(x));
+    assert.deepEqual(t.scheduler.waiting, []);
+    assert.deepEqual(await r.execute(), { fetched: 0, dropped: 0, failed: false });
   });
 });

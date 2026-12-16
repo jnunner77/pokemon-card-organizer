@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CatalogDeps } from '#application/catalog/deps.ts';
+import { SealedIndex } from '#application/catalog/sealed-index.ts';
 import { JapaneseCatalog } from '#application/catalog/japanese-catalog.ts';
 import type { TcgGroup, TcgGroupContents } from '#domain/catalog/tcgplayer.ts';
 import type { LedgerEvent } from '#domain/ledger/events.ts';
-import { InstantScheduler, MemoryAnyCardPricing, MemoryCardChanges, MemoryCardDatabase, MemoryCardPricing, MemoryJapaneseIndexStore, MemoryTcgplayerCatalog } from '#infrastructure/memory/catalog.ts';
+import { InstantScheduler, MemoryAnyCardPricing, MemoryCardChanges, MemoryCardDatabase, MemoryCardPricing, MemoryJapaneseIndexStore, MemorySealedIndexStore, MemoryTcgplayerCatalog } from '#infrastructure/memory/catalog.ts';
 import { MemoryLedger } from '#infrastructure/memory/ledger.ts';
 
 const FIXTURES = path.join(import.meta.dirname, '../../fixtures/tcgdex');
@@ -35,6 +36,8 @@ export function setUp(o: SetUpOptions = {}) {
   const japaneseStore = new MemoryJapaneseIndexStore();
   const japaneseTcgplayer = o.japanese ? new MemoryTcgplayerCatalog(o.japanese.groups, o.japanese.contents) : null;
   const japaneseDatabase = new MemoryCardDatabase(o.japanese?.answers ?? new Map());
+  const sealedEn = { index: new SealedIndex(), store: new MemorySealedIndexStore() };
+  const sealedJa = { index: new SealedIndex(), store: new MemorySealedIndexStore() };
   const pricing = new MemoryCardPricing();
   const anyCardPricing = new MemoryAnyCardPricing();
   const scheduler = new InstantScheduler();
@@ -49,6 +52,10 @@ export function setUp(o: SetUpOptions = {}) {
     pricing,
     anyCardPricing,
     japanese: japaneseTcgplayer ? { tcgplayer: japaneseTcgplayer, database: japaneseDatabase, catalog: japaneseCatalog, store: japaneseStore } : null,
+    sealedIndexes: {
+      en: tcgplayer ? { tcgplayer, ...sealedEn } : null,
+      ja: japaneseTcgplayer ? { tcgplayer: japaneseTcgplayer, ...sealedJa } : null,
+    },
     cards: ledger.cards,
     binders: ledger.binders,
     settings: ledger.settings,
@@ -62,7 +69,7 @@ export function setUp(o: SetUpOptions = {}) {
     activity: { info: (m) => void logged.app.push(m), warn: (m) => void logged.app.push(m) },
     delayMs: 1,
   };
-  return { ledger, database, tcgplayer, japaneseCatalog, japaneseStore, japaneseTcgplayer, japaneseDatabase, pricing, anyCardPricing, scheduler, changes, clock, logged, published, deps };
+  return { ledger, database, tcgplayer, japaneseCatalog, japaneseStore, japaneseTcgplayer, japaneseDatabase, sealedEn, sealedJa, pricing, anyCardPricing, scheduler, changes, clock, logged, published, deps };
 }
 
 /** What a card is now, in the ledger. */

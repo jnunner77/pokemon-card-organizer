@@ -1,6 +1,7 @@
 import type { CardPrinting } from '#domain/catalog/any-card.ts';
 import type { TcgdexBrief, TcgdexCard, TcgdexSet, TcgdexSetBrief } from '#domain/catalog/tcgdex.ts';
 import type { JapaneseIndexData } from '#domain/catalog/japanese.ts';
+import type { SealedIndexData } from '#domain/catalog/sealed-products.ts';
 import type { TcgGroup, TcgGroupContents, TcgProduct } from '#domain/catalog/tcgplayer.ts';
 import type { Fields } from '#domain/ledger/document.ts';
 import type { ActivityLog } from '../ports.ts';
@@ -49,7 +50,7 @@ export interface TcgplayerCatalog {
   reset(): void;
   groupList(): Promise<readonly TcgGroup[]>;
   group(groupId: number): Promise<TcgGroupContents>;
-  /** A set's products without prices; a set already downloaded today is reused, otherwise it's downloaded alone and not kept. */
+  /** A set's products without prices; a set already downloaded today is reused, otherwise it's downloaded alone and not kept (for the Japanese card index and the sealed product indexes). */
   products(groupId: number): Promise<readonly TcgProduct[]>;
 }
 
@@ -59,6 +60,14 @@ export interface JapaneseIndexStore {
   load(): Promise<JapaneseIndexData | null>;
   /** Replace the saved index, atomically: a crash leaves the old one. */
   save(data: JapaneseIndexData): Promise<void>;
+}
+
+/** Where a sealed product index (one per language) is kept between runs. */
+export interface SealedIndexStore {
+  /** The saved index; null when there is none or it can't be read, so it gets rebuilt. */
+  load(): Promise<SealedIndexData | null>;
+  /** Replace the saved index, atomically: a crash leaves the old one. */
+  save(data: SealedIndexData): Promise<void>;
 }
 
 /** The daily price update, as new cards and chosen matches use it. */
