@@ -104,5 +104,41 @@
     return out;
   }
 
-  root.BinderSealed = { TYPES, isSealed, typeLabel, typeOf, ref, parseRef, pricingFor, newItems, pcQuery, pcRef, parsePcRef, pcPairFor };
+  /* Add sealed's open search (no set chosen): the name's words, at least 2 characters, go to /api/sealed/search. */
+  const MIN_OPEN = 2, MAX_QUERY = 80;
+  const openSearchPath = (lang, q) => {
+    const t = String(q == null ? "" : q).trim();
+    return t.length < MIN_OPEN ? null : `api/sealed/search?lang=${lang}&q=${encodeURIComponent(t)}`;
+  };
+
+  /* A product's name as a query for its own set's endpoint, cut to the 80 characters it accepts at a word boundary. */
+  function nameQuery(name) {
+    const t = String(name == null ? "" : name).trim().replace(/\s+/g, " ");
+    if (t.length <= MAX_QUERY) return t;
+    const cut = t.slice(0, MAX_QUERY), at = cut.lastIndexOf(" ");
+    return at > 0 && t[MAX_QUERY] !== " " ? cut.slice(0, at) : cut.trimEnd();
+  }
+  const pricePath = (lang, p) => `api/sealed/products?lang=${lang}&set=${p.set.id}&q=${encodeURIComponent(nameQuery(p.name))}`;
+
+  /* The price line for a picked product from its set's answer; "" when the answer doesn't have it. */
+  function priceText(answer, productId) {
+    const hit = ((answer && answer.products) || []).find(x => x.productId === productId);
+    return !hit ? "" : hit.usd != null ? `TCGplayer market price US$${hit.usd.toFixed(2)}` : "no price yet";
+  }
+
+  /* A result's second line: in an open search its set and year (no price), else its price. */
+  function resultLine(p, open) {
+    if (open) return `${typeLabel(p.type)} · ${p.set.set}${p.set.released ? " · " + p.set.released.slice(0, 4) : ""}`;
+    return `${typeLabel(p.type)} · ${p.usd != null ? `US$${p.usd.toFixed(2)}` : "no price yet"}`;
+  }
+
+  /* What to say while the index of every set is still being built; "" once it's ready. */
+  function gatheringNote(indexed) {
+    if (!indexed || indexed.ready) return "";
+    return indexed.total
+      ? `Still gathering TCGplayer's catalog (${indexed.done} of ${indexed.total} sets), so some products may be missing. Pick a set to search it now.`
+      : "TCGplayer's catalog is still being gathered for searching every set. Pick a set to search it now.";
+  }
+
+  root.BinderSealed = { openSearchPath, nameQuery, pricePath, priceText, resultLine, gatheringNote, TYPES, isSealed, typeLabel, typeOf, ref, parseRef, pricingFor, newItems, pcQuery, pcRef, parsePcRef, pcPairFor };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -18,6 +18,12 @@ interface Sealed {
   pcRef(p?: Item): string;
   parsePcRef(text: unknown): string | null;
   pcPairFor(id: string, at: string): Item;
+  openSearchPath(lang: string, q: unknown): string | null;
+  nameQuery(name: unknown): string;
+  pricePath(lang: string, p: Item): string;
+  priceText(answer: unknown, productId: number): string;
+  resultLine(p: Item, open: boolean): string;
+  gatheringNote(indexed?: Item): string;
 }
 const sandbox = { window: {} as { BinderSealed: Sealed } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/sealed.js'), 'utf8'), sandbox);
@@ -128,5 +134,48 @@ describe("a sealed item's PriceCharting product", () => {
     expect(S.pcPairFor('7001', '2026-10-03T00:00:00Z')).toEqual({
       source: 'pricecharting', id: '7001', url: 'https://www.pricecharting.com/game/7001', title: '', set: '', linkedBy: 'user', linkedAt: '2026-10-03T00:00:00Z',
     });
+  });
+});
+
+describe('the open search in Add sealed', () => {
+  const set = { id: 24955, set: 'Flowing Fists', released: '2027-02-06' };
+
+  it('needs 2 characters of the name and sends them trimmed', () => {
+    expect(S.openSearchPath('en', ' a ')).toBeNull();
+    expect(S.openSearchPath('en', '')).toBeNull();
+    expect(S.openSearchPath('ja', ' greninja box ')).toBe('api/sealed/search?lang=ja&q=greninja%20box');
+  });
+
+  it("cuts a long product name to the 80 characters the set's route accepts, at a word", () => {
+    const long = 'Pokemon TCG: Mega Evolution Ascended Heroes Greninja ex Premium Collection Box Special Edition';
+    const q = S.nameQuery(long);
+    expect(q.length).toBeLessThanOrEqual(80);
+    expect(long.startsWith(q)).toBe(true);
+    expect(long[q.length]).toBe(' ');
+    expect(S.nameQuery('Booster Box')).toBe('Booster Box');
+    expect(S.nameQuery('x'.repeat(100))).toBe('x'.repeat(80));
+    expect(S.pricePath('en', { name: long, set })).toBe(`api/sealed/products?lang=en&set=24955&q=${encodeURIComponent(q)}`);
+  });
+
+  it("reads the picked product's price from its set's answer", () => {
+    const answer = { products: [{ productId: 1, usd: 12.5 }, { productId: 2, usd: null }] };
+    expect(S.priceText(answer, 1)).toBe('TCGplayer market price US$12.50');
+    expect(S.priceText(answer, 2)).toBe('no price yet');
+    expect(S.priceText(answer, 3)).toBe('');
+    expect(S.priceText(undefined, 3)).toBe('');
+  });
+
+  it('shows the set in an open result and the price in a set result', () => {
+    const p = { type: 'etb', usd: 40, set };
+    expect(S.resultLine(p, true)).toBe('Elite Trainer Box · Flowing Fists · 2027');
+    expect(S.resultLine({ ...p, set: { ...set, released: null } }, true)).toBe('Elite Trainer Box · Flowing Fists');
+    expect(S.resultLine(p, false)).toBe('Elite Trainer Box · US$40.00');
+    expect(S.resultLine({ ...p, usd: null }, false)).toBe('Elite Trainer Box · no price yet');
+  });
+
+  it('says how far the first build is until it is ready', () => {
+    expect(S.gatheringNote({ ready: true, done: 1, total: 1 })).toBe('');
+    expect(S.gatheringNote({ ready: false, done: 120, total: 230 })).toContain('120 of 230 sets');
+    expect(S.gatheringNote({ ready: false, done: 0, total: 0 })).toContain('still being gathered');
   });
 });

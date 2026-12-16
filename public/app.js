@@ -3011,20 +3011,18 @@ function sealedModal(){
   };
   const results = r => {
     M.res = r.products;
-    const ix = r.indexed, gathering = M.open && ix && !ix.ready
-      ? `<p class="hint">${ix.total ? `Still gathering TCGplayer's catalog (${ix.done} of ${ix.total} sets), so some products may be missing. Pick a set to search it now.` : "TCGplayer's catalog is still being gathered for searching every set. Pick a set to search it now."}</p>` : "";
+    const ix = r.indexed, note = M.open ? SL.gatheringNote(ix) : "", gathering = note ? `<p class="hint">${esc(note)}</p>` : "";
     if(!r.products.length){ out.innerHTML = `<p class="hint">${M.open ? (ix && !ix.ready ? "None found yet. Try fewer words." : "No sealed products in any set match that. Try fewer words.") : `No sealed products in ${esc(r.set.set)} match that. Try fewer words.`}</p>${gathering}`; return; }
-    const line = p => M.open ? `${SL.typeLabel(p.type)} · ${p.set.set}${p.set.released ? " · "+p.set.released.slice(0,4) : ""}` : `${SL.typeLabel(p.type)} · ${p.usd!=null?`US$${p.usd.toFixed(2)}`:"no price yet"}`;
-    out.innerHTML = `<ul class="sealres">${r.products.map((p,i)=>`<li><button type="button" class="sealpick" data-sp="${i}" aria-pressed="false"><img src="${esc(p.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="sealtxt"><b>${esc(p.name)}</b><span class="hint">${esc(line(p))}</span></span></button></li>`).join("")}</ul>${r.more?`<p class="hint">Showing the first ${r.products.length}. Add words to the name to narrow it.</p>`:""}${gathering}`;
+    out.innerHTML = `<ul class="sealres">${r.products.map((p,i)=>`<li><button type="button" class="sealpick" data-sp="${i}" aria-pressed="false"><img src="${esc(p.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="sealtxt"><b>${esc(p.name)}</b><span class="hint">${esc(SL.resultLine(p, M.open))}</span></span></button></li>`).join("")}</ul>${r.more?`<p class="hint">Showing the first ${r.products.length}. Add words to the name to narrow it.</p>`:""}${gathering}`;
   };
   const find = async () => {
     if(M.busy) return;
     if(!setIn.value.trim()){
-      const q = qIn.value.trim();
-      if(q.length<2){ M.pick = null; sync(); return say("Type some words of the name, or pick a set.", true); }
+      const path = SL.openSearchPath(lang.value, qIn.value);
+      if(!path){ M.pick = null; sync(); return say("Type some words of the name, or pick a set.", true); }
       M.open = true; M.set = null; M.pick = null; M.busy = true; sync(); say("Looking in TCGplayer's catalog…");
       try{
-        const r = await window.ledgerApi.call("GET", `api/sealed/search?lang=${lang.value}&q=${encodeURIComponent(q)}`);
+        const r = await window.ledgerApi.call("GET", path);
         M.busy = false; results(r);
       }catch(err){ M.busy = false; say(esc(err?.message || "That didn't work. Try again."), true); }
       return sync();
@@ -3069,10 +3067,8 @@ function sealedModal(){
     if(M.open && p.set){
       M.set = p.set;
       // The open search has no prices: ask for this product's in its own set. Adding never waits for it.
-      window.ledgerApi.call("GET", `api/sealed/products?lang=${lang.value}&set=${p.set.id}&q=${encodeURIComponent(p.name)}`).then(r => {
-        if(M.pick!==p) return;
-        const hit = (r.products||[]).find(x=>x.productId===p.productId);
-        if(hit) price.textContent = hit.usd!=null ? `TCGplayer market price US$${hit.usd.toFixed(2)}` : "no price yet";
+      window.ledgerApi.call("GET", SL.pricePath(lang.value, p)).then(r => {
+        if(M.pick===p) price.textContent = SL.priceText(r, p.productId);
       }).catch(()=>{});
     }
     sync(); $("#slMake").scrollIntoView({block:"nearest"});
