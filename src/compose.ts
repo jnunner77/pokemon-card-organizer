@@ -59,10 +59,13 @@ import { ListMasterSetSets } from '#application/catalog/list-master-set-sets.ts'
 import { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
 import { JapaneseCatalog } from '#application/catalog/japanese-catalog.ts';
 import { LookUpCard } from '#application/catalog/look-up-card.ts';
-import type { CardDatabase, CardPricing, JapaneseIndexStore, JobLog, TcgplayerCatalog } from '#application/catalog/ports.ts';
+import type { CardDatabase, CardPricing, JapaneseIndexStore, JobLog, SealedIndexStore, TcgplayerCatalog } from '#application/catalog/ports.ts';
 import { PreviewMasterSet } from '#application/catalog/preview-master-set.ts';
 import { RefreshJapaneseCatalog } from '#application/catalog/refresh-japanese-catalog.ts';
 import { SearchAnyCard } from '#application/catalog/search-any-card.ts';
+import { RefreshSealedIndex } from '#application/catalog/refresh-sealed-index.ts';
+import { SealedIndex } from '#application/catalog/sealed-index.ts';
+import { SearchAllSealedProducts } from '#application/catalog/search-all-sealed-products.ts';
 import { SearchSealedProducts } from '#application/catalog/search-sealed-products.ts';
 import { ShowAnyCard } from '#application/catalog/show-any-card.ts';
 import { ShowAnyCardDetails } from '#application/catalog/show-any-card-details.ts';
@@ -116,7 +119,7 @@ import { FileSecret } from '#infrastructure/admin/file-secret.ts';
 import { SmtpMailer } from '#infrastructure/alerts/smtp-mailer.ts';
 import { TcgdexCardDatabase } from '#infrastructure/catalog/tcgdex.ts';
 import { MemoryAlertHistory } from '#infrastructure/memory/alerts.ts';
-import { MemoryJapaneseIndexStore } from '#infrastructure/memory/catalog.ts';
+import { MemoryJapaneseIndexStore, MemorySealedIndexStore } from '#infrastructure/memory/catalog.ts';
 import { NodeDiskUsage, NodeRuntime } from '#infrastructure/admin/node-server.ts';
 import { FileOffsiteRecord, FileStatusFile } from '#infrastructure/admin/status-files.ts';
 import { ScryptHasher } from '#infrastructure/accounts/scrypt-hasher.ts';
@@ -412,6 +415,8 @@ export interface CreateCardLookupsOptions {
   readonly japaneseDatabase?: CardDatabase | undefined;
   /** Where the Japanese card index is kept (in memory if omitted). */
   readonly japaneseIndex?: JapaneseIndexStore | undefined;
+  /** Where the sealed product indexes are kept (in memory if omitted). */
+  readonly sealedIndex?: ((language: 'en' | 'ja') => SealedIndexStore) | undefined;
   /**
    * The daily price update, which prices new cards and any card looked up; read when it's used, as
    * the update is made after these (it fills cards' details with them).
@@ -440,6 +445,10 @@ export function createCardLookups(o: CreateCardLookupsOptions) {
     pricing: cardPricing(updater),
     anyCardPricing: { price: (card) => new TodaysPrices(updater()).price(card), warm: (card) => new TodaysPrices(updater()).warm(card), rates: () => new TodaysPrices(updater()).rates() },
     japanese: o.tcgcsvJapanese ? { tcgplayer: o.tcgcsvJapanese, database: o.japaneseDatabase ?? new TcgdexCardDatabase({ language: 'ja' }), catalog: new JapaneseCatalog(), store: o.japaneseIndex ?? new MemoryJapaneseIndexStore() } : null,
+    sealedIndexes: {
+      en: o.tcgcsv ? { tcgplayer: o.tcgcsv, index: new SealedIndex(), store: o.sealedIndex?.('en') ?? new MemorySealedIndexStore() } : null,
+      ja: o.tcgcsvJapanese ? { tcgplayer: o.tcgcsvJapanese, index: new SealedIndex(), store: o.sealedIndex?.('ja') ?? new MemorySealedIndexStore() } : null,
+    },
     cards: new JsonCardRepository(unitOfWork),
     binders: new JsonBinderRepository(unitOfWork),
     settings: new JsonSettingRepository(unitOfWork),
@@ -459,6 +468,7 @@ export function createCardLookups(o: CreateCardLookupsOptions) {
   const autofillCard = new AutofillCard({ ...deps, fillCard });
   const watchNewCards = new WatchNewCards({ ...deps, autofill: autofillCard, backfill }, { backfillAfterMs: o.backfillAfterMs === undefined ? 60_000 : o.backfillAfterMs });
   const refreshJapaneseCatalog = new RefreshJapaneseCatalog({ ...deps, afterFirstBuild: () => void backfill.execute().catch(() => undefined) });
+  const refreshSealedIndexes = (['en', 'ja'] as const).filter((l) => deps.sealedIndexes[l]).map((language) => new RefreshSealedIndex({ ...deps, language }));
   return {
     lookUpCard: new LookUpCard(deps),
     fillCard,
@@ -469,6 +479,8 @@ export function createCardLookups(o: CreateCardLookupsOptions) {
     watchNewCards,
     /** Builds and refreshes the Japanese card index; started by main.ts. */
     refreshJapaneseCatalog,
+    /** Build and refresh the sealed product indexes; started by main.ts. */
+    refreshSealedIndexes,
     searchAnyCard: new SearchAnyCard(deps),
     showAnyCard: new ShowAnyCard(deps),
     showAnyCardDetails: new ShowAnyCardDetails(deps),
@@ -477,11 +489,13 @@ export function createCardLookups(o: CreateCardLookupsOptions) {
     createMasterSet: new CreateMasterSet(deps),
     listSealedSets: new ListSealedSets(deps),
     searchSealedProducts: new SearchSealedProducts(deps),
+    searchAllSealedProducts: new SearchAllSealedProducts(deps),
     /** The server is stopping: no further cards are filled in, by the watch or by Fill in missing details. */
     stop: () => {
       watchNewCards.stop();
       fillEveryCard.stop();
       refreshJapaneseCatalog.stop();
+      for (const r of refreshSealedIndexes) r.stop();
     },
   };
 }

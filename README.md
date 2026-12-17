@@ -822,12 +822,22 @@ totals, Find (*Show in case*), quick sell, Pricing and Selling.
 boxes, Elite Trainer Boxes, booster packs, tins and collection boxes. They sit in your binder
 beside your cards, with what you paid and what they're worth now.
 
-- **Adding one:** choose the *Language* (English or Japanese), start typing the *Set* (TCGplayer's
-  sets, newest first) and optionally some words of the product's *Name* (like "booster box"), then
-  *Find*. Pick the product from the list (its picture, type and TCGplayer's current price are
-  shown), then set its *Type*, *Paid (CAD) per item* and date, the *Owner* and *How many*. They go
+- **Adding one:** choose the *Language* (English or Japanese). The *Set* is optional: start typing
+  it (TCGplayer's sets, newest first) to search just that set, with optionally some words of the
+  product's *Name* (like "booster box"), or leave it blank and type words of the name to search
+  every set (`GET /api/sealed/search`). Each word has to be in the product's name or its set's name
+  or code, in any order, so "greninja" finds the Greninja box whatever set TCGplayer filed it
+  under. Then *Find*. Pick the product from the list (its picture, type and set are shown; a
+  one-set search also shows TCGplayer's current price, and an every-set search shows it once you
+  pick the product), then set its *Type*, *Paid (CAD) per item* and date, the *Owner* and *How many*. They go
   in a display case, the one called *Sealed* by default (created the first time if you don't have
   one). Two boxes are two rows, one per item.
+- **Searching every set:** the server keeps an index of TCGplayer's sealed products (English and
+  Japanese each), built in the background: a few minutes of downloads per language at one set a
+  second, starting five minutes after the server first starts. After that it's refreshed daily
+  around 21:00 UTC, downloading only the sets that changed. Until the first build finishes, an
+  every-set search shows what's there so far and says how far along it is ("120 of 230 sets");
+  picking a set searches it straight away meanwhile.
 - **What shows:** sealed items appear in their case, the List view and the Table with the set and
   type, what was paid and the current value. The card-only details (set code, number, rarity,
   variant, condition, grade, illustrator, placeholder) are hidden in the item's details and blank
@@ -1171,7 +1181,7 @@ any kept copy refers to them), `backups/`
 file per day, two weeks), `admin.json` (backup retention, price schedule, where price alerts are
 emailed from and to), `auth.json` and
 `sessions.json` (people, password hashes, API token hashes and sessions; never in responses),
-`guests.json` (guest viewing on/off, the QR code's key and the guest log), `japanese-cards.json` (the index of TCGplayer's Japanese catalog, about 2-3 MB; rebuilt if it's deleted or damaged, and not part of backups), `open-trades.json` (trades
+`guests.json` (guest viewing on/off, the QR code's key and the guest log), `japanese-cards.json` (the index of TCGplayer's Japanese catalog, about 2-3 MB; rebuilt if it's deleted or damaged, and not part of backups), `sealed-products-en.json` and `sealed-products-ja.json` (the index of TCGplayer's sealed products, small; rebuilt if deleted or damaged, and not part of backups), `open-trades.json` (trades
 being put together, with their customers' names; readable only by the server), `status.txt` (the
 Overview's checks and the cards that need a person, rewritten every five minutes for the server's
 nightly job) and `offsite.json` (written by that job after it copies a backup off the server). The Gmail app password for price

@@ -23,6 +23,7 @@ async function setUp(over: Partial<CatalogUseCases> = {}, off = false) {
     createMasterSet: record(ok({ binderId: 'b1', cards: 48, pages: 6 })),
     listSealedSets: record(ok({ sets: [{ id: 23821 }] })),
     searchSealedProducts: record(ok({ set: { id: 23821 }, products: [], more: false })),
+    searchAllSealedProducts: record(ok({ products: [], more: false, indexed: { ready: true, done: 0, total: 0 } })),
     ...over,
   } as CatalogUseCases;
   const routes = catalogRoutes({
@@ -242,7 +243,7 @@ describe('with card lookups turned off', () => {
 describe('sealed product routes', () => {
   it('check who is calling: only editors search', async () => {
     const { base, asked } = await setUp();
-    for (const path of ['/sealed/sets', '/sealed/products?set=1']) {
+    for (const path of ['/sealed/sets', '/sealed/products?set=1', '/sealed/search?q=box']) {
       assert.deepEqual(await answer(await fetch(`${base}${path}`)), [401, { error: 'Please sign in', code: 'signin' }]);
       assert.equal((await fetch(`${base}${path}`, as('viewer'))).status, 403);
     }
@@ -270,18 +271,31 @@ describe('sealed product routes', () => {
       assert.deepEqual(await answer(await fetch(`${base}/sealed/products?${q}`, as('editor'))), [400, { error: bad, code: 'invalid_argument' }], q);
   });
 
+  it('search every set by the name', async () => {
+    const { base, asked } = await setUp();
+    assert.deepEqual(await answer(await fetch(`${base}/sealed/search?q=%20greninja%20box`, as('editor'))), [200, { products: [], more: false, indexed: { ready: true, done: 0, total: 0 } }]);
+    assert.equal((await fetch(`${base}/sealed/search?q=box&lang=ja`, as('editor'))).status, 200);
+    assert.deepEqual(asked, [{ language: 'en', query: 'greninja box' }, { language: 'ja', query: 'box' }]);
+    const bad = "Give 2 to 80 characters of the product's name; lang is en or ja.";
+    for (const q of ['', 'q=a', 'q=%20a%20', `q=${'x'.repeat(81)}`, 'q=box&lang=fr', 'q=box&q=etb'])
+      assert.deepEqual(await answer(await fetch(`${base}/sealed/search?${q}`, as('editor'))), [400, { error: bad, code: 'invalid_argument' }], q);
+  });
+
   it('answer 503, 502 and 404 in words, and 503 when lookups are off', async () => {
     const fail = <E>(error: E) => ({ execute: async () => err(error) });
     const { base } = await setUp({
       listSealedSets: fail({ code: 'SEALED_SEARCH_OFF' } as const),
       searchSealedProducts: fail({ code: 'NO_SUCH_SET' } as const),
+      searchAllSealedProducts: fail({ code: 'SEALED_SEARCH_OFF' } as const),
     });
     assert.deepEqual(await answer(await fetch(`${base}/sealed/sets`, as('editor'))), [503, { error: "TCGplayer's catalog isn't used on this server.", code: 'unavailable' }]);
     assert.deepEqual(await answer(await fetch(`${base}/sealed/products?set=1`, as('editor'))), [404, { error: "That set isn't in TCGplayer's catalog. Pick one from the list.", code: 'not_found' }]);
+    assert.equal((await fetch(`${base}/sealed/search?q=box`, as('editor'))).status, 503);
     const down = await setUp({ listSealedSets: fail({ code: 'TCGPLAYER_UNAVAILABLE', message: 'tcgcsv.com answered 503' } as const) });
     assert.deepEqual(await answer(await fetch(`${down.base}/sealed/sets`, as('editor'))), [502, { error: 'tcgcsv.com answered 503', code: 'upstream_error' }]);
     const off = await setUp({}, true);
     assert.equal((await fetch(`${off.base}/sealed/sets`, as('editor'))).status, 503);
     assert.equal((await fetch(`${off.base}/sealed/products?set=1`, as('editor'))).status, 503);
+    assert.equal((await fetch(`${off.base}/sealed/search?q=box`, as('editor'))).status, 503);
   });
 });

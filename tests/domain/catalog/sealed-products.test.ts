@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isSealedProduct, sealedMarketUsd, sealedProducts, sealedSet, sealedSets, sealedTypeOf } from '#domain/catalog/sealed-products.ts';
+import { type IndexedSet, isSealedProduct, MAX_SEALED_PER_SET, sealedItemsOf, sealedMarketUsd, sealedProducts, sealedSet, sealedSets, sealedTypeOf, searchAllSealed } from '#domain/catalog/sealed-products.ts';
 import type { TcgProduct } from '#domain/catalog/tcgplayer.ts';
 
 const product = (productId: number, name: string, number?: string, over: Partial<TcgProduct> = {}): TcgProduct => ({
@@ -131,5 +131,60 @@ describe('searching a set for sealed products', () => {
     const r = sealedProducts(many, '', 3);
     assert.equal(r.products.length, 3);
     assert.equal(r.more, true);
+  });
+});
+
+const indexed = (groupId: number, name: string, released: string | null, code: string | null = null): IndexedSet => ({ groupId, name, fullName: `X: ${name}`, code, released, modifiedOn: 'm', fetchedAt: 'f' });
+
+describe('the sealed products the index keeps', () => {
+  it('are the sealed ones only, capped per set', () => {
+    const items = sealedItemsOf([product(1, 'Booster Box'), product(2, 'Pikachu - 025/165', '025/165'), product(3, 'Code Card - Booster Pack'), product(4, 'Tin')]);
+    assert.deepEqual(items, [{ productId: 1, name: 'Booster Box' }, { productId: 4, name: 'Tin' }]);
+    const many = Array.from({ length: MAX_SEALED_PER_SET + 5 }, (_, i) => product(i + 1, `Box ${i}`));
+    assert.equal(sealedItemsOf(many).length, MAX_SEALED_PER_SET);
+  });
+});
+
+describe('searching every indexed set for sealed products', () => {
+  const sets = [
+    { set: indexed(1, 'Chaos Rising', '2026-05-22', 'CRI'), items: [{ productId: 10, name: 'Greninja ex Box' }, { productId: 11, name: 'Booster Box' }] },
+    { set: indexed(2, 'Surging Sparks', '2024-11-08', 'SSP'), items: [{ productId: 20, name: 'Booster Box' }, { productId: 21, name: 'Greninja Tin' }] },
+    { set: indexed(3, 'Old One', null), items: [{ productId: 30, name: 'Booster Box' }] },
+  ];
+
+  it('finds a product in one of the sets', () => {
+    const r = searchAllSealed(sets, 'greninja');
+    assert.deepEqual(r.products.map((p) => p.productId), [10, 21]);
+    assert.equal(r.more, false);
+  });
+
+  it("matches words of the set's name too, in any order, ignoring accents and punctuation", () => {
+    assert.deepEqual(searchAllSealed(sets, 'surging sparks booster box').products.map((p) => p.productId), [20]);
+    assert.deepEqual(searchAllSealed(sets, 'BOX, Sûrging').products.map((p) => p.productId), [20]);
+    assert.deepEqual(searchAllSealed(sets, 'ssp tin').products.map((p) => p.productId), [21]);
+    assert.deepEqual(searchAllSealed(sets, 'greninja pikachu').products, []);
+  });
+
+  it('lists the newest set first, undated last, then by name', () => {
+    assert.deepEqual(searchAllSealed(sets, 'box').products.map((p) => p.productId), [11, 10, 20, 30]);
+  });
+
+  it('limits the answer and says there is more', () => {
+    const r = searchAllSealed(sets, 'box', 2);
+    assert.equal(r.products.length, 2);
+    assert.equal(r.more, true);
+  });
+
+  it('finds nothing for a blank query', () => {
+    assert.deepEqual(searchAllSealed(sets, '  ,'), { products: [], more: false });
+  });
+
+  it('carries the set, no price and the derived picture and link', () => {
+    const [p] = searchAllSealed(sets, 'greninja').products;
+    assert.deepEqual(p?.set, { id: 1, name: 'X: Chaos Rising', set: 'Chaos Rising', code: 'CRI', released: '2026-05-22' });
+    assert.equal(p?.usd, null);
+    assert.equal(p?.type, 'collection-box');
+    assert.match(p?.imageUrl ?? '', /10/);
+    assert.match(p?.url ?? '', /10/);
   });
 });

@@ -2958,27 +2958,28 @@ function masterSetModal(color){
   setTimeout(()=>q.focus(), 30);
 }
 /* ---------- add sealed product ----------
-   Search TCGplayer's catalog (src/application/catalog/search-sealed-products.ts) by set and name, pick the
+   Search TCGplayer's catalog (src/application/catalog/search-sealed-products.ts) by set and name, or every set
+   by name alone (search-all-sealed-products.ts), pick the
    product, and add it (one row per item) to a display case, "Sealed" by default. Each item is a card
    document (public/sealed.js) priced every day at TCGplayer's market price for its product. */
 function sealedModal(){
   const SL = window.BinderSealed;
-  const M = {sets:null, set:null, res:null, pick:null, busy:false, setsFor:null};
+  const M = {sets:null, set:null, res:null, pick:null, busy:false, setsFor:null, open:false};
   const cases = S.binders.filter(isCase);
   const here = isCase(curBinder()) ? curBinder() : null;
   const caseId0 = (cases.find(b=>/^sealed$/i.test(b.name||"")) || here || cases[0] || null)?.id || "__new";
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="slTitle">
     <h2 id="slTitle">Add sealed product</h2>
-    <p class="lead">Booster boxes, Elite Trainer Boxes, packs and tins, found in TCGplayer's catalog and priced at its market price every day. You can add its PriceCharting product in its details afterwards.</p>
+    <p class="lead">Booster boxes, Elite Trainer Boxes, packs and tins, found in TCGplayer's catalog and priced at its market price every day. Leave the set blank to search every set. You can add its PriceCharting product in its details afterwards.</p>
     <div class="form slform" style="grid-template-columns:1fr 1fr">
       <div class="field"><label for="sl_lang">Language</label><select id="sl_lang"><option value="en">English</option><option value="ja">Japanese</option></select></div>
-      <div class="field"><label for="sl_set">Set</label><input id="sl_set" maxlength="120" list="sl_sets" placeholder="e.g. Surging Sparks" autocomplete="off" autocapitalize="words"><datalist id="sl_sets"></datalist></div>
-      <div class="field full"><label for="sl_q">Name <span class="hint">(optional words, like booster box)</span></label><div class="slfind"><input id="sl_q" maxlength="80" placeholder="e.g. booster box" autocomplete="off" enterkeyhint="search"><button class="btn" type="button" id="slFind">Find</button></div></div>
+      <div class="field"><label for="sl_set">Set <span class="hint">(optional)</span></label><input id="sl_set" maxlength="120" list="sl_sets" placeholder="Any set (e.g. Surging Sparks)" autocomplete="off" autocapitalize="words"><datalist id="sl_sets"></datalist></div>
+      <div class="field full"><label for="sl_q">Name <span class="hint">(words, like greninja or booster box)</span></label><div class="slfind"><input id="sl_q" maxlength="80" placeholder="e.g. booster box" autocomplete="off" enterkeyhint="search"><button class="btn" type="button" id="slFind">Find</button></div></div>
     </div>
     <div id="slOut" aria-live="polite"></div>
     <div id="slMake" hidden>
       <div class="form slform" style="grid-template-columns:1fr 1fr">
-        <div class="field full"><b id="slPicked"></b></div>
+        <div class="field full"><b id="slPicked"></b> <span id="slPrice" class="hint"></span></div>
         <div class="field"><label for="sl_type">Type</label><select id="sl_type">${opt(SL.TYPES.map(t=>[t.value,t.label]),"other")}</select></div>
         <div class="field"><label for="sl_count">How many</label><input id="sl_count" type="number" inputmode="numeric" min="1" max="10" value="1"></div>
         <div class="field"><label for="sl_paid">Paid (CAD) per item</label><input id="sl_paid" class="mono" inputmode="decimal" placeholder="e.g. 119.99" autocomplete="off"></div>
@@ -3010,11 +3011,23 @@ function sealedModal(){
   };
   const results = r => {
     M.res = r.products;
-    if(!r.products.length){ out.innerHTML = `<p class="hint">No sealed products in ${esc(r.set.set)} match that. Try fewer words.</p>`; return; }
-    out.innerHTML = `<ul class="sealres">${r.products.map((p,i)=>`<li><button type="button" class="sealpick" data-sp="${i}" aria-pressed="false"><img src="${esc(p.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="sealtxt"><b>${esc(p.name)}</b><span class="hint">${esc(SL.typeLabel(p.type))} · ${p.usd!=null?`US$${p.usd.toFixed(2)}`:"no price yet"}</span></span></button></li>`).join("")}</ul>${r.more?`<p class="hint">Showing the first ${r.products.length}. Add words to the name to narrow it.</p>`:""}`;
+    const ix = r.indexed, note = M.open ? SL.gatheringNote(ix) : "", gathering = note ? `<p class="hint">${esc(note)}</p>` : "";
+    if(!r.products.length){ out.innerHTML = `<p class="hint">${M.open ? (ix && !ix.ready ? "None found yet. Try fewer words." : "No sealed products in any set match that. Try fewer words.") : `No sealed products in ${esc(r.set.set)} match that. Try fewer words.`}</p>${gathering}`; return; }
+    out.innerHTML = `<ul class="sealres">${r.products.map((p,i)=>`<li><button type="button" class="sealpick" data-sp="${i}" aria-pressed="false"><img src="${esc(p.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="sealtxt"><b>${esc(p.name)}</b><span class="hint">${esc(SL.resultLine(p, M.open))}</span></span></button></li>`).join("")}</ul>${r.more?`<p class="hint">Showing the first ${r.products.length}. Add words to the name to narrow it.</p>`:""}${gathering}`;
   };
   const find = async () => {
     if(M.busy) return;
+    if(!setIn.value.trim()){
+      const path = SL.openSearchPath(lang.value, qIn.value);
+      if(!path){ M.pick = null; sync(); return say("Type some words of the name, or pick a set.", true); }
+      M.open = true; M.set = null; M.pick = null; M.busy = true; sync(); say("Looking in TCGplayer's catalog…");
+      try{
+        const r = await window.ledgerApi.call("GET", path);
+        M.busy = false; results(r);
+      }catch(err){ M.busy = false; say(esc(err?.message || "That didn't work. Try again."), true); }
+      return sync();
+    }
+    M.open = false;
     const set = setNamed();
     if(!set){ M.pick = null; sync(); return say(M.sets ? "Pick a set from the list." : "TCGplayer's sets haven't loaded yet. Try again in a moment.", true); }
     M.set = set; M.pick = null; M.busy = true; sync(); say("Looking in TCGplayer's catalog…");
@@ -3050,6 +3063,14 @@ function sealedModal(){
     M.pick = p;
     out.querySelectorAll("[data-sp]").forEach(x=>x.setAttribute("aria-pressed", x===b));
     $("#slPicked").textContent = p.name; $("#sl_type").value = p.type;
+    const price = $("#slPrice"); price.textContent = "";
+    if(M.open && p.set){
+      M.set = p.set;
+      // The open search has no prices: ask for this product's in its own set. Adding never waits for it.
+      window.ledgerApi.call("GET", SL.pricePath(lang.value, p)).then(r => {
+        if(M.pick===p) price.textContent = SL.priceText(r, p.productId);
+      }).catch(()=>{});
+    }
     sync(); $("#slMake").scrollIntoView({block:"nearest"});
   });
   lang.onchange = () => { M.pick = null; M.res = null; out.innerHTML = ""; loadSets(); sync(); };

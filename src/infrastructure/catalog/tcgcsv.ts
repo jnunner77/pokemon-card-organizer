@@ -75,7 +75,7 @@ export class TcgCsvClient implements TcgplayerCatalog {
   }
 
   /**
-   * A set's products without prices, for the Japanese index: a set already downloaded today (by the
+   * A set's products without prices, for the Japanese card index and the sealed product indexes: a set already downloaded today (by the
    * price update) is reused; otherwise only its products are downloaded, in the same queue and
    * under the same breaker, and not kept, so downloading every set doesn't fill memory.
    */

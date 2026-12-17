@@ -1,6 +1,7 @@
-import { type AnyCardPrices, type AnyCardPricing, type AnyCardToPrice, type CardChange, type CardChanges, type CardDatabase, type CardPricing, type JapaneseIndexStore, type Scheduler, SourceUnavailable, type TcgplayerCatalog } from '#application/catalog/ports.ts';
+import { type AnyCardPrices, type AnyCardPricing, type AnyCardToPrice, type CardChange, type CardChanges, type CardDatabase, type CardPricing, type JapaneseIndexStore, type Scheduler, type SealedIndexStore, SourceUnavailable, type TcgplayerCatalog } from '#application/catalog/ports.ts';
 import type { TcgdexBrief, TcgdexCard, TcgdexSet, TcgdexSetBrief } from '#domain/catalog/tcgdex.ts';
 import type { JapaneseIndexData } from '#domain/catalog/japanese.ts';
+import type { SealedIndexData } from '#domain/catalog/sealed-products.ts';
 import type { TcgGroup, TcgGroupContents, TcgProduct } from '#domain/catalog/tcgplayer.ts';
 import type { Fields } from '#domain/ledger/document.ts';
 import { list, setFrom, tcgdexPaths } from '../catalog/tcgdex.ts';
@@ -127,6 +128,24 @@ export class MemoryJapaneseIndexStore implements JapaneseIndexStore {
   }
 
   async save(data: JapaneseIndexData): Promise<void> {
+    this.saves++;
+    this.saved = structuredClone(data);
+  }
+}
+
+/** A sealed product index's saved copy in memory. */
+export class MemorySealedIndexStore implements SealedIndexStore {
+  saved: SealedIndexData | null = null;
+  saves = 0;
+  /** Set to fail loading, as with an unreadable file. */
+  failLoad = false;
+
+  async load(): Promise<SealedIndexData | null> {
+    if (this.failLoad) throw new Error('sealed-products.json is damaged');
+    return this.saved ? structuredClone(this.saved) : null;
+  }
+
+  async save(data: SealedIndexData): Promise<void> {
     this.saves++;
     this.saved = structuredClone(data);
   }

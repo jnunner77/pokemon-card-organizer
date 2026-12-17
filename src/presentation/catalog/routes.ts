@@ -8,6 +8,7 @@ import type { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
 import type { LookUpCard } from '#application/catalog/look-up-card.ts';
 import type { PreviewMasterSet } from '#application/catalog/preview-master-set.ts';
 import type { SearchAnyCard } from '#application/catalog/search-any-card.ts';
+import type { SearchAllSealedProducts } from '#application/catalog/search-all-sealed-products.ts';
 import type { SearchSealedProducts } from '#application/catalog/search-sealed-products.ts';
 import type { ShowAnyCard } from '#application/catalog/show-any-card.ts';
 import type { ShowAnyCardDetails } from '#application/catalog/show-any-card-details.ts';
@@ -21,7 +22,7 @@ import { isRecord } from '../http/parse.ts';
 import { sendFailure, sendJson } from '../http/respond.ts';
 import { Router } from '../http/router.ts';
 import { ANY_CARD_OFF, anyCardFailure, chooseFailure, LOOKUPS_OFF, lookupFailure, masterSetFailure, NO_SUCH_CARD, NOT_IN_DATABASE, sealedFailure } from './errors.ts';
-import { lookupQuery, masterSetBody, sealedProductsQuery, sealedSetsQuery, searchQuery, setQuery } from './parse.ts';
+import { lookupQuery, masterSetBody, sealedProductsQuery, sealedSearchQuery, sealedSetsQuery, searchQuery, setQuery } from './parse.ts';
 
 /** Asking the card databases about cards; absent when card lookups are turned off (CARD_LOOKUPS=off). */
 export interface CatalogUseCases {
@@ -36,6 +37,7 @@ export interface CatalogUseCases {
   readonly createMasterSet: Pick<CreateMasterSet, 'execute'>;
   readonly listSealedSets: Pick<ListSealedSets, 'execute'>;
   readonly searchSealedProducts: Pick<SearchSealedProducts, 'execute'>;
+  readonly searchAllSealedProducts: Pick<SearchAllSealedProducts, 'execute'>;
 }
 
 export interface CatalogRouteDeps {
@@ -184,7 +186,7 @@ export function catalogRoutes(deps: CatalogRouteDeps): Router {
         editor,
       )
 
-      // ---- sealed products (TCGplayer's catalog): the sets, then a set's products ----
+      // ---- sealed products (TCGplayer's catalog): the sets, a set's products, or every set's ----
       .add(
         'GET',
         '/sealed/sets',
@@ -208,6 +210,20 @@ export function catalogRoutes(deps: CatalogRouteDeps): Router {
           if (!input) return sendFailure(res, badRequest('Give the set (its TCGplayer id) and up to 80 characters of its name; lang is en or ja.'));
           if (!catalog) return sendFailure(res, LOOKUPS_OFF);
           const r = await catalog.searchSealedProducts.execute(input);
+          if (r.ok) sendJson(res, 200, r.value);
+          else sendFailure(res, sealedFailure(r.error));
+        },
+        editor,
+      )
+      .add(
+        'GET',
+        '/sealed/search',
+        async (req, res) => {
+          if (!allowed(req, res, 'editor')) return;
+          const input = sealedSearchQuery(queryOf(req));
+          if (!input) return sendFailure(res, badRequest("Give 2 to 80 characters of the product's name; lang is en or ja."));
+          if (!catalog) return sendFailure(res, LOOKUPS_OFF);
+          const r = await catalog.searchAllSealedProducts.execute(input);
           if (r.ok) sendJson(res, 200, r.value);
           else sendFailure(res, sealedFailure(r.error));
         },
