@@ -1,0 +1,105 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { describe, expect, it } from 'vitest';
+
+// public/scan.js is a plain browser script; load it the way the page does.
+interface Read { number: string | null; code: string | null; lang: 'en' | 'ja' | null; partial: boolean; box: string; queries: string[] }
+interface Rect { sx: number; sy: number; sw: number; sh: number }
+const sandbox = {
+  window: {} as {
+    BinderScan: {
+      read: (text: string) => Read;
+      cropRect: (v: { w: number; h: number }, view: { w: number; h: number }, f: { x: number; y: number; w: number; h: number }, b: { top: number; bottom: number }) => Rect;
+      toGray: (p: Uint8ClampedArray, invert: boolean) => Uint8ClampedArray;
+      STRIP: { top: number; bottom: number };
+    };
+  },
+};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scan.js'), 'utf8'), sandbox);
+const { read, cropRect, toGray, STRIP } = sandbox.window.BinderScan;
+
+describe('reading a card from its text', () => {
+  it('takes the set code, number and language, and ignores the artist, regulation mark and rarity', () => {
+    const r = read('Illus. 5ban Graphics G MEW EN 199/165 ★');
+    expect(r).toMatchObject({ code: 'MEW', number: '199/165', lang: 'en', partial: false, box: 'MEW 199/165' });
+    expect(r.queries).toEqual(['MEW 199/165', '199/165']);
+  });
+
+  it('repairs digits the reader mistook for letters, and stray spaces', () => {
+    for (const t of ['MEW EN l99/I65', '199 / 165', '199/16S', '|99/165']) expect(read(t).number).toBe('199/165');
+  });
+
+  it('reads numbers with letters: trainer gallery, galarian gallery, shiny vault', () => {
+    expect(read('TG10/TG30').number).toBe('TG10/TG30');
+    expect(read('TG1O/TG30').number).toBe('TG10/TG30');
+    expect(read('GG01/GG70').number).toBe('GG01/GG70');
+    expect(read('SV107/SV122').number).toBe('SV107/SV122');
+  });
+
+  it('reads a promo number printed without a slash', () => {
+    for (const t of ['SWSH050', 'SWSHO5O']) {
+      const r = read(t);
+      expect(r).toMatchObject({ number: 'SWSH050', code: null, queries: ['SWSH050'] });
+    }
+    expect(read('SVP EN 085')).toMatchObject({ code: 'SVP', number: '085', lang: 'en', queries: ['SVP 085', '085'] });
+  });
+
+  it('ignores copyright lines and years', () => {
+    expect(read('©1999 Wizards 4/102')).toMatchObject({ number: '4/102', code: null, queries: ['4/102'] });
+    expect(read('©2023 Pokémon/Nintendo/Creatures/GAME FREAK').number).toBeNull();
+    expect(read('©2023/2024 Pokémon 123 HP 120').number).toBeNull();
+  });
+
+  it('reads a Japanese set code and leaves the rarity letters', () => {
+    const r = read('SV2a 199/165 SAR');
+    expect(r).toMatchObject({ code: 'SV2a', number: '199/165', lang: 'ja' });
+    expect(r.queries).toEqual(['SV2a 199/165', '199/165']);
+    expect(read('JPN S12a 098/172').lang).toBe('ja');
+  });
+
+  it('with no number, offers the set code for the box and nothing to search', () => {
+    expect(read('MEW EN')).toMatchObject({ number: null, code: 'MEW', partial: true, box: 'MEW ', queries: [] });
+    for (const t of ['', 'x ~ . ;; 1']) expect(read(t)).toMatchObject({ number: null, code: null, partial: true, box: '', queries: [] });
+  });
+});
+
+describe('cropping the camera picture', () => {
+  it('maps the outline of a card, in a box the video covers, back to video pixels', () => {
+    // 1920x1080 video in a 360x480 box: scaled by 480/1080, 480 px of video width cropped away from each side...
+    const s = 480 / 1080, ox = (1920 * s - 360) / 2;
+    const frame = { x: 40, y: 40, w: 280, h: 400 };
+    const r = cropRect({ w: 1920, h: 1080 }, { w: 360, h: 480 }, frame, STRIP);
+    expect(r.sx).toBe(Math.round((40 + ox) / s));
+    expect(r.sw).toBe(Math.round((40 + 280 + ox) / s) - r.sx);
+    expect(r.sy).toBe(Math.round((40 + 400 * 0.86) / s));
+    expect(r.sh).toBeGreaterThan(0);
+    expect(r.sy + r.sh).toBeLessThanOrEqual(1080);
+  });
+
+  it('is a direct scale when the video fits the box exactly', () => {
+    expect(cropRect({ w: 800, h: 600 }, { w: 400, h: 300 }, { x: 100, y: 50, w: 200, h: 200 }, { top: 0.5, bottom: 1 })).toEqual({ sx: 200, sy: 300, sw: 400, sh: 200 });
+  });
+
+  it('stays inside the picture when the outline reaches past it', () => {
+    const r = cropRect({ w: 800, h: 600 }, { w: 400, h: 300 }, { x: -50, y: 200, w: 600, h: 300 }, { top: 0, bottom: 1 });
+    expect(r).toEqual({ sx: 0, sy: 400, sw: 800, sh: 200 });
+  });
+});
+
+describe('turning the picture to grey', () => {
+  const px = (...v: number[]) => new Uint8ClampedArray(v);
+  it('uses luminance and stretches it to the full range', () => {
+    const p = toGray(px(100, 100, 100, 255, 150, 150, 150, 255), false);
+    expect([...p]).toEqual([0, 0, 0, 255, 255, 255, 255, 255]);
+    const q = toGray(px(255, 0, 0, 255, 0, 0, 0, 255), false);
+    expect(q[0]).toBe(255);
+    expect(q[4]).toBe(0);
+  });
+  it('can swap light and dark', () => {
+    expect([...toGray(px(100, 100, 100, 255, 150, 150, 150, 255), true)]).toEqual([255, 255, 255, 255, 0, 0, 0, 255]);
+  });
+  it('leaves a flat picture flat', () => {
+    expect([...toGray(px(80, 80, 80, 255, 80, 80, 80, 255), false)]).toEqual([80, 80, 80, 255, 80, 80, 80, 255]);
+  });
+});
