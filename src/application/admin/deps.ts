@@ -3,9 +3,10 @@ import type { EnvPasswordWorks } from '../accounts/env-password-works.ts';
 import type { BackupHealth } from '../backups/backup-health.ts';
 import type { LedgerReader } from '../ledger/ledger-reader.ts';
 import type { ServerLog } from '../logging.ts';
+import type { PhotoReadCounter } from '../catalog/ports.ts';
 import type { PhotoStore } from '../photos/ports.ts';
 import type { Clock } from '../ports.ts';
-import type { AdminSettingsStore, DiskUsage, OffsiteRecord, PriceChartingAccount, PriceUpdateRecord, PriceUpdates, SecurityWatch, ServerRuntime, StatusFile, TokenVault } from './ports.ts';
+import type { AdminSettingsStore, AnthropicAccount, DiskUsage, OffsiteRecord, PriceChartingAccount, PriceUpdateRecord, PriceUpdates, SecurityWatch, ServerRuntime, StatusFile, TokenVault } from './ports.ts';
 
 /** Sign-in, for the overview's checks; null with sign-in turned off (AUTH=off). */
 export interface AccountChecks {
@@ -33,4 +34,12 @@ export interface AdminDeps {
   readonly priceRecord: PriceUpdateRecord;
   /** PriceCharting's token and API; null on a server without them. */
   readonly pricecharting: { readonly token: TokenVault; readonly account: PriceChartingAccount } | null;
+  /** The Anthropic API key, its check, today's count of readings, the model and the daily limit; null on a server without Claude card reading. */
+  readonly cardReader: {
+    readonly key: TokenVault;
+    readonly account: AnthropicAccount;
+    readonly counter: PhotoReadCounter;
+    readonly model: string;
+    readonly dailyLimit: number;
+  } | null;
 }

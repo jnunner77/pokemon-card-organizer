@@ -1,6 +1,7 @@
-import { type AnyCardPrices, type AnyCardPricing, type AnyCardToPrice, type CardChange, type CardChanges, type CardDatabase, type CardPricing, type JapaneseIndexStore, type Scheduler, type SealedIndexStore, SourceUnavailable, type TcgplayerCatalog } from '#application/catalog/ports.ts';
+import { type AnyCardPrices, type AnyCardPricing, type AnyCardToPrice, type CardChange, type CardChanges, type CardDatabase, type CardPhotoReader, type CardPricing, type JapaneseIndexStore, type PhotoReadAnswer, type PhotoReadCounter, type Scheduler, type SealedIndexStore, SourceUnavailable, type TcgplayerCatalog } from '#application/catalog/ports.ts';
 import type { TcgdexBrief, TcgdexCard, TcgdexSet, TcgdexSetBrief } from '#domain/catalog/tcgdex.ts';
 import type { JapaneseIndexData } from '#domain/catalog/japanese.ts';
+import type { ReadsToday } from '#domain/catalog/photo-reads.ts';
 import type { SealedIndexData } from '#domain/catalog/sealed-products.ts';
 import type { TcgGroup, TcgGroupContents, TcgProduct } from '#domain/catalog/tcgplayer.ts';
 import type { Fields } from '#domain/ledger/document.ts';
@@ -256,5 +257,31 @@ export class MemoryAnyCardPricing implements AnyCardPricing {
       rates: { usd: 1.37 },
       notes: [],
     };
+  }
+}
+
+/** Today's count of readings with Claude, in memory. */
+export class MemoryReadCounter implements PhotoReadCounter {
+  saved: ReadsToday | null = null;
+
+  load(): ReadsToday | null {
+    return this.saved;
+  }
+
+  save(reads: ReadsToday): void {
+    this.saved = reads;
+  }
+}
+
+/** Claude in memory: answers with `answer`, or fails with `failure`; notes what it was asked. */
+export class FakeCardPhotoReader implements CardPhotoReader {
+  answer: PhotoReadAnswer = { outcome: 'read', raw: { name: 'Pikachu', setCode: 'SVI', number: '063/198', language: 'en' } };
+  failure: Error | null = null;
+  readonly asked: { readonly bytes: Uint8Array; readonly key: string }[] = [];
+
+  async read(jpeg: Uint8Array, key: string): Promise<PhotoReadAnswer> {
+    this.asked.push({ bytes: jpeg, key });
+    if (this.failure) throw this.failure;
+    return this.answer;
   }
 }

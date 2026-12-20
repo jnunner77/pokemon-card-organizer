@@ -6,22 +6,25 @@ import type { FillEveryCard } from '#application/catalog/fill-every-card.ts';
 import type { ListMasterSetSets } from '#application/catalog/list-master-set-sets.ts';
 import type { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
 import type { LookUpCard } from '#application/catalog/look-up-card.ts';
+import type { ReadCardPhoto } from '#application/catalog/read-card-photo.ts';
+import type { ShowPhotoReader } from '#application/catalog/show-photo-reader.ts';
 import type { PreviewMasterSet } from '#application/catalog/preview-master-set.ts';
 import type { SearchAnyCard } from '#application/catalog/search-any-card.ts';
 import type { SearchAllSealedProducts } from '#application/catalog/search-all-sealed-products.ts';
 import type { SearchSealedProducts } from '#application/catalog/search-sealed-products.ts';
 import type { ShowAnyCard } from '#application/catalog/show-any-card.ts';
 import type { ShowAnyCardDetails } from '#application/catalog/show-any-card-details.ts';
+import { MAX_CARD_PHOTO_BYTES } from '#domain/catalog/card-reading.ts';
 import { matchLanguage } from '#domain/catalog/japanese.ts';
 import { isCardDatabaseId } from '#domain/catalog/tcgdex.ts';
 import { isDocumentId } from '#domain/ledger/ids.ts';
-import { readJsonBody } from '../http/body.ts';
+import { readBody, readJsonBody } from '../http/body.ts';
 import type { CallerResolver } from '../http/caller.ts';
 import { accessFailure, badRequest, bodyFailure } from '../http/errors.ts';
 import { isRecord } from '../http/parse.ts';
 import { sendFailure, sendJson } from '../http/respond.ts';
 import { Router } from '../http/router.ts';
-import { ANY_CARD_OFF, anyCardFailure, chooseFailure, LOOKUPS_OFF, lookupFailure, masterSetFailure, NO_SUCH_CARD, NOT_IN_DATABASE, sealedFailure } from './errors.ts';
+import { ANY_CARD_OFF, anyCardFailure, chooseFailure, LOOKUPS_OFF, lookupFailure, masterSetFailure, NO_SUCH_CARD, NOT_IN_DATABASE, photoReadFailure, READER_OFF, sealedFailure } from './errors.ts';
 import { lookupQuery, masterSetBody, sealedProductsQuery, sealedSearchQuery, sealedSetsQuery, searchQuery, setQuery } from './parse.ts';
 
 /** Asking the card databases about cards; absent when card lookups are turned off (CARD_LOOKUPS=off). */
@@ -44,6 +47,8 @@ export interface CatalogRouteDeps {
   readonly identify: CallerResolver;
   /** Null when card lookups are turned off: the routes answer 503. */
   readonly catalog: CatalogUseCases | null;
+  /** Reading a card's photo with Claude; null (or absent) on a server without it, or with card lookups off. */
+  readonly photoReader?: { readonly read: Pick<ReadCardPhoto, 'execute'>; readonly show: Pick<ShowPhotoReader, 'execute'> } | null | undefined;
 }
 
 /** The query string: everything after the first "?". */
@@ -113,6 +118,34 @@ export function catalogRoutes(deps: CatalogRouteDeps): Router {
           if (!catalog) return sendFailure(res, LOOKUPS_OFF);
           const force = queryOf(req).getAll('force');
           sendJson(res, 202, await catalog.fillEveryCard.execute({ actor: caller.name, force: force.length === 1 && force[0] === '1' }));
+        },
+        editor,
+      )
+
+      // ---- reading a scanned card's photo with Claude, when the phone couldn't: nothing is kept ----
+      // Whether it's on for this person (a key is saved) and how many readings are left today.
+      .add('GET', '/lookup/photo-reader', async (req, res) => {
+        if (!allowed(req, res, 'editor')) return;
+        const reader = catalog ? deps.photoReader : null;
+        sendJson(res, 200, reader ? reader.show.execute() : { available: false, readsLeft: 0 });
+      })
+      // The photo is one JPEG; Anthropic is asked once, after the day's budget is spent.
+      .add(
+        'POST',
+        '/lookup/photo-reader',
+        async (req, res) => {
+          const caller = allowed(req, res, 'editor');
+          if (!caller) return;
+          const reader = catalog ? deps.photoReader : null;
+          if (!reader) {
+            req.resume();
+            return sendFailure(res, READER_OFF);
+          }
+          const photo = await readBody(req, MAX_CARD_PHOTO_BYTES);
+          if (!photo.ok) return sendFailure(res, bodyFailure(photo.error));
+          const r = await reader.read.execute({ actor: caller.name, bytes: photo.value ?? new Uint8Array() });
+          if (r.ok) sendJson(res, 200, r.value);
+          else sendFailure(res, photoReadFailure(r.error));
         },
         editor,
       )

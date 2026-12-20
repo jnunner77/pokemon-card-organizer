@@ -3,6 +3,9 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { type Caller, requireRole, type Role } from '#application/access.ts';
 import type { AdminOverview } from '#application/admin/admin-overview.ts';
+import type { ReadCardReaderSettings } from '#application/admin/read-card-reader-settings.ts';
+import type { RemoveAnthropicKey } from '#application/admin/remove-anthropic-key.ts';
+import type { SaveAnthropicKey } from '#application/admin/save-anthropic-key.ts';
 import type { ChangePriceMethod } from '#application/admin/change-price-method.ts';
 import type { ChangePriceSchedule } from '#application/admin/change-price-schedule.ts';
 import type { ListProblems } from '#application/admin/list-problems.ts';
@@ -41,6 +44,9 @@ export interface AdminRouteDeps {
   readonly changePriceMethod: Pick<ChangePriceMethod, 'execute'>;
   readonly savePriceChartingToken: Pick<SavePriceChartingToken, 'execute'>;
   readonly removePriceChartingToken: Pick<RemovePriceChartingToken, 'execute'>;
+  readonly readCardReaderSettings: Pick<ReadCardReaderSettings, 'execute'>;
+  readonly saveAnthropicKey: Pick<SaveAnthropicKey, 'execute'>;
+  readonly removeAnthropicKey: Pick<RemoveAnthropicKey, 'execute'>;
   readonly listProblems: Pick<ListProblems, 'execute'>;
   readonly markProblemsSeen: Pick<MarkProblemsSeen, 'execute'>;
   readonly searchLogs: Pick<SearchLogs, 'execute'>;
@@ -143,6 +149,36 @@ export function adminRoutes(deps: AdminRouteDeps): Router {
       if (!caller) return;
       req.resume();
       const r = deps.removePriceChartingToken.execute({ actor: caller.name });
+      if (r.ok) sendJson(res, 200, r.value);
+      else sendFailure(res, adminFailure(r.error));
+    })
+
+    // ---- reading scanned cards with Claude: the Anthropic API key, the model and today's readings ----
+    .add('GET', '/admin/card-reader', async (req, res) => {
+      if (!allowed(req, res, 'admin')) return;
+      const r = deps.readCardReaderSettings.execute();
+      if (r.ok) sendJson(res, 200, r.value);
+      else sendFailure(res, adminFailure(r.error));
+    })
+    .add(
+      'PUT',
+      '/admin/card-reader/key',
+      async (req, res) => {
+        const caller = allowed(req, res, 'admin');
+        if (!caller) return;
+        const sent = await body(req, res);
+        if (!sent) return;
+        const r = await deps.saveAnthropicKey.execute({ actor: caller.name, body: sent.value });
+        if (r.ok) sendJson(res, 200, r.value);
+        else sendFailure(res, adminFailure(r.error));
+      },
+      { heavy: { role: 'admin' } },
+    )
+    .add('DELETE', '/admin/card-reader/key', async (req, res) => {
+      const caller = allowed(req, res, 'admin');
+      if (!caller) return;
+      req.resume();
+      const r = deps.removeAnthropicKey.execute({ actor: caller.name });
       if (r.ok) sendJson(res, 200, r.value);
       else sendFailure(res, adminFailure(r.error));
     })

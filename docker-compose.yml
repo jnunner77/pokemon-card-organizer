@@ -25,9 +25,11 @@ services:
       PRICE_UPDATE_HOUR: ${PRICE_UPDATE_HOUR:-5}
       PRICE_UPDATES: ${PRICE_UPDATES:-on}
       PRICECHARTING_DAILY_LIMIT: ${PRICECHARTING_DAILY_LIMIT:-2000}
+      CARD_READER_MODEL: ${CARD_READER_MODEL:-claude-sonnet-5-5}
+      CARD_READER_DAILY_LIMIT: ${CARD_READER_DAILY_LIMIT:-100}
     volumes:
       - binder-data:/data
-      # PriceCharting's API token, entered under Administration → Prices: kept apart from /data so
+      # PriceCharting's API token (Administration → Prices) and the Anthropic API key (Administration → Scan): kept apart from /data so
       # backups of the data never contain it.
       - binder-secrets:/secrets
     expose:

@@ -1,6 +1,7 @@
 import type { CardPrinting } from '#domain/catalog/any-card.ts';
 import type { TcgdexBrief, TcgdexCard, TcgdexSet, TcgdexSetBrief } from '#domain/catalog/tcgdex.ts';
 import type { JapaneseIndexData } from '#domain/catalog/japanese.ts';
+import type { ReadsToday } from '#domain/catalog/photo-reads.ts';
 import type { SealedIndexData } from '#domain/catalog/sealed-products.ts';
 import type { TcgGroup, TcgGroupContents, TcgProduct } from '#domain/catalog/tcgplayer.ts';
 import type { Fields } from '#domain/ledger/document.ts';
@@ -148,4 +149,22 @@ export interface Scheduler {
 /** The log of work done in the background, which can also fail. */
 export interface JobLog extends ActivityLog {
   error(message: string, details?: Readonly<Record<string, unknown>>): void;
+}
+
+/** What a reader made of a card's photo: Claude's JSON answer, or why there isn't one. */
+export type PhotoReadAnswer = { readonly outcome: 'read'; readonly raw: unknown } | { readonly outcome: 'not-read'; readonly why: 'refusal' | 'max_tokens' | 'no-text' };
+
+/**
+ * Something that reads a card's photo (Claude, through Anthropic's Messages API). Rejects with
+ * SourceUnavailable when it doesn't answer, with the status 401 or 403 when it refuses the key.
+ */
+export interface CardPhotoReader {
+  read(jpeg: Uint8Array, key: string): Promise<PhotoReadAnswer>;
+}
+
+/** How many readings were made today, kept across restarts. */
+export interface PhotoReadCounter {
+  /** The saved count; null when there is none or it can't be read. */
+  load(): ReadsToday | null;
+  save(reads: ReadsToday): void;
 }

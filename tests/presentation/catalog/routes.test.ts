@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Caller } from '#application/access.ts';
 import { err, ok } from '#shared/result.ts';
-import { type CatalogUseCases, catalogRoutes } from '#presentation/catalog/routes.ts';
+import { type CatalogRouteDeps, type CatalogUseCases, catalogRoutes } from '#presentation/catalog/routes.ts';
 import { json, serve } from '../fixtures.ts';
 
 const DOWN = { code: 'CARD_DATABASE_UNAVAILABLE', message: "Couldn't reach api.tcgdex.net: getaddrinfo ENOTFOUND" } as const;
 
 /** Routes with use cases that record what they were asked; the caller comes from the X-Role header. */
-async function setUp(over: Partial<CatalogUseCases> = {}, off = false) {
+async function setUp(over: Partial<CatalogUseCases> = {}, off = false, photoReader: CatalogRouteDeps['photoReader'] = null) {
   const asked: unknown[] = [];
   const record = <T>(answer: T) => ({ execute: async (input?: unknown) => (asked.push(input), answer) });
   const catalog: CatalogUseCases = {
@@ -32,6 +32,7 @@ async function setUp(over: Partial<CatalogUseCases> = {}, off = false) {
       return role === 'viewer' || role === 'editor' || role === 'admin' ? ({ name: 'justin', role } satisfies Caller) : null;
     },
     catalog: off ? null : catalog,
+    photoReader,
   });
   return { base: await serve(routes.handle), asked, routes };
 }
@@ -297,5 +298,74 @@ describe('sealed product routes', () => {
     assert.equal((await fetch(`${off.base}/sealed/sets`, as('editor'))).status, 503);
     assert.equal((await fetch(`${off.base}/sealed/products?set=1`, as('editor'))).status, 503);
     assert.equal((await fetch(`${off.base}/sealed/search?q=box`, as('editor'))).status, 503);
+  });
+});
+
+describe('reading a scanned card with Claude', () => {
+  const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  const post = (role: string, bytes: Uint8Array = JPEG): RequestInit => as(role, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: bytes });
+  const reader = (answer: unknown = ok({ reading: { name: 'Pikachu', setCode: 'SVI', number: '063/198', language: 'en' }, readsLeft: 99 })) => {
+    const asked: unknown[] = [];
+    return {
+      asked,
+      photoReader: {
+        read: { execute: async (input: { readonly actor: string; readonly bytes: Uint8Array }) => (asked.push({ actor: input.actor, bytes: [...input.bytes] }), answer) },
+        show: { execute: () => ({ available: true, readsLeft: 42 }) },
+      } as unknown as NonNullable<CatalogRouteDeps['photoReader']>,
+    };
+  };
+
+  it('checks who is calling before reading the photo: editors may, viewers and guests may not', async () => {
+    const r = reader();
+    const { base } = await setUp({}, false, r.photoReader);
+    assert.deepEqual(await answer(await fetch(`${base}/lookup/photo-reader`, { method: 'POST', body: JPEG })), [401, { error: 'Please sign in', code: 'signin' }]);
+    assert.deepEqual(await answer(await fetch(`${base}/lookup/photo-reader`, post('viewer'))), [403, { error: 'You have view-only access.', code: 'forbidden' }]);
+    assert.equal((await fetch(`${base}/lookup/photo-reader`)).status, 401);
+    assert.equal((await fetch(`${base}/lookup/photo-reader`, as('viewer'))).status, 403);
+    assert.deepEqual(r.asked, []);
+  });
+
+  it('say whether it is on and what is left, and read a photo', async () => {
+    const r = reader();
+    const { base, routes } = await setUp({}, false, r.photoReader);
+    assert.deepEqual(await answer(await fetch(`${base}/lookup/photo-reader`, as('editor'))), [200, { available: true, readsLeft: 42 }]);
+    assert.deepEqual(await answer(await fetch(`${base}/lookup/photo-reader`, post('editor'))), [200, { reading: { name: 'Pikachu', setCode: 'SVI', number: '063/198', language: 'en' }, readsLeft: 99 }]);
+    assert.deepEqual(r.asked, [{ actor: 'justin', bytes: [...JPEG] }]);
+    assert.deepEqual(routes.heavyLimit('POST', '/lookup/photo-reader'), { role: 'editor' });
+  });
+
+  it('are off without a reader or with card lookups off', async () => {
+    const none = await setUp();
+    assert.deepEqual(await answer(await fetch(`${none.base}/lookup/photo-reader`, as('editor'))), [200, { available: false, readsLeft: 0 }]);
+    assert.deepEqual(await answer(await fetch(`${none.base}/lookup/photo-reader`, post('editor'))), [503, { error: "Reading with Claude isn't set up.", code: 'unavailable' }]);
+    const r = reader();
+    const off = await setUp({}, true, r.photoReader);
+    assert.deepEqual(await answer(await fetch(`${off.base}/lookup/photo-reader`, as('editor'))), [200, { available: false, readsLeft: 0 }]);
+    assert.equal((await fetch(`${off.base}/lookup/photo-reader`, post('editor'))).status, 503);
+    assert.deepEqual(r.asked, []);
+  });
+
+  it('refuse a photo over 2 MB', async () => {
+    const r = reader();
+    const { base } = await setUp({}, false, r.photoReader);
+    const big = new Uint8Array(2 * 1024 * 1024 + 1);
+    big.set(JPEG);
+    assert.deepEqual(await answer(await fetch(`${base}/lookup/photo-reader`, post('editor', big))), [413, { error: 'That upload is too large', code: 'too_large' }]);
+    assert.deepEqual(r.asked, []);
+  });
+
+  it('answer each failure with its status and words', async () => {
+    const cases = [
+      [{ code: 'READER_OFF' }, 503, "Reading with Claude isn't set up.", 'unavailable'],
+      [{ code: 'NOT_A_JPEG' }, 400, 'Send the card photo as a JPEG.', 'invalid_argument'],
+      [{ code: 'DAILY_LIMIT_REACHED', limit: 100 }, 429, "Today's 100 readings with Claude are used up.", 'rate_limited'],
+      [{ code: 'NOT_READ' }, 422, "Claude couldn't read it either.", 'unreadable'],
+      [{ code: 'READER_KEY_REFUSED' }, 502, "Anthropic refused the binder's API key; an administrator can replace it under Administration → Scan.", 'upstream_error'],
+      [{ code: 'READER_UNAVAILABLE', message: "Couldn't reach Claude: timed out" }, 502, "Couldn't reach Claude: timed out", 'upstream_error'],
+    ] as const;
+    for (const [error, status, message, code] of cases) {
+      const { base } = await setUp({}, false, reader(err(error)).photoReader);
+      assert.deepEqual(await answer(await fetch(`${base}/lookup/photo-reader`, post('editor'))), [status, { error: message, code }], error.code);
+    }
   });
 });
