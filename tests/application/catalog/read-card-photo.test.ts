@@ -4,7 +4,7 @@ import { ReadCardPhoto } from '#application/catalog/read-card-photo.ts';
 import { ShowPhotoReader } from '#application/catalog/show-photo-reader.ts';
 import { SourceUnavailable } from '#application/catalog/ports.ts';
 import { FakeCardPhotoReader, MemoryReadCounter } from '#infrastructure/memory/catalog.ts';
-import { MemoryTokenVault } from '#infrastructure/memory/admin.ts';
+import { MemoryAdminSettings, MemoryTokenVault } from '#infrastructure/memory/admin.ts';
 
 const KEY = 'sk-ant-test-' + 'x'.repeat(24);
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
@@ -14,10 +14,11 @@ function setUp(o: { readonly key?: string | null; readonly limit?: number } = {}
   if (o.key !== null) key.write(o.key ?? KEY);
   const reader = new FakeCardPhotoReader();
   const counter = new MemoryReadCounter();
+  const settings = new MemoryAdminSettings();
   const logged: string[] = [];
   const clock = { now: () => new Date('2026-10-03T12:00:00.000Z') };
-  const deps = { key, reader, counter, clock, log: { info: (m: string) => void logged.push(`info ${m}`), warn: (m: string) => void logged.push(`warn ${m}`) }, dailyLimit: o.limit ?? 100 };
-  return { reader, counter, logged, read: new ReadCardPhoto(deps), show: new ShowPhotoReader(deps) };
+  const deps = { key, reader, counter, clock, log: { info: (m: string) => void logged.push(`info ${m}`), warn: (m: string) => void logged.push(`warn ${m}`) }, settings, defaultLimit: o.limit ?? 100 };
+  return { reader, counter, settings, logged, read: new ReadCardPhoto(deps), show: new ShowPhotoReader(deps) };
 }
 
 describe('reading a card photo with Claude', () => {
@@ -119,5 +120,26 @@ describe('whether reading with Claude is on', () => {
     const a = setUp({ limit: 5 });
     a.counter.saved = { day: '2026-10-03', reads: 5 };
     assert.deepEqual(a.show.execute(), { available: true, readsLeft: 0 });
+  });
+
+  it('uses the limit saved in Administration at once, without being rebuilt', async () => {
+    const a = setUp();
+    a.settings.set({ cardReaderDailyLimit: 2 });
+    a.counter.saved = { day: '2026-10-03', reads: 2 };
+    assert.deepEqual(await a.read.execute({ actor: 'ash', bytes: JPEG }), { ok: false, error: { code: 'DAILY_LIMIT_REACHED', limit: 2 } });
+    assert.deepEqual(a.show.execute(), { available: true, readsLeft: 0 });
+    a.settings.set({ cardReaderDailyLimit: 5 });
+    assert.deepEqual(a.show.execute(), { available: true, readsLeft: 3 });
+    const r = await a.read.execute({ actor: 'ash', bytes: JPEG });
+    assert.ok(r.ok && r.value.readsLeft === 2);
+    assert.deepEqual(a.logged, ['info ash read a card photo with Claude (3 of 5 today)']);
+  });
+
+  it('is off when the saved limit is 0, and back on when it is raised', () => {
+    const a = setUp();
+    a.settings.set({ cardReaderDailyLimit: 0 });
+    assert.deepEqual(a.show.execute(), { available: false, readsLeft: 0 });
+    a.settings.set({ cardReaderDailyLimit: null });
+    assert.deepEqual(a.show.execute(), { available: true, readsLeft: 100 });
   });
 });

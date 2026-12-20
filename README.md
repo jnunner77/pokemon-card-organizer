@@ -961,8 +961,9 @@ when you've rearranged the binder and want to keep the new layout instead.
   and anyone when no key is saved or the limit is 0, use the phone only, and the photo is never
   uploaded. The phone's reader (about 7 MB) loads when Scan opens in that case, and otherwise only
   when the phone has to read, with its progress shown.
-  Every editor scan uses a reading: about $0.01 each, capped at 100 a day (`CARD_READER_DAILY_LIMIT`,
-  counted across restarts, so at most about $1 a day). Running out of the day's readings is what
+  Every editor scan uses a reading: about $0.01 each, capped at 100 a day by default
+  (`CARD_READER_DAILY_LIMIT`, counted across restarts, so at most about $1 a day) until an
+  administrator sets another limit under *Administration → Scan*. Running out of the day's readings is what
   switches Scan to the phone.
   **Administration → Scan** (administrators only) is where the key is entered: make one on the Claude
   Console's API keys page (it starts with `sk-ant-`), paste it and save. Anthropic checks it first, so
@@ -970,6 +971,14 @@ when you've rearranged the binder and want to keep the new layout instead.
   use and today's readings out of the daily limit, with a note that scan photos are sent to
   Anthropic. The key is kept in a file of its own in `SECRETS_DIR` (like PriceCharting's token): never
   shown again, logged, or put in backups or exports. *Remove key* turns Claude reading off.
+  **The daily limit** is changed in the same tab, with no restart: *Daily limit* takes a whole number
+  from 0 to 10000 (0 turns reading with Claude off, raising it turns it back on) and applies from
+  the next scan, and the tab says whether the limit in effect was set there or is the server's
+  default (`CARD_READER_DAILY_LIMIT`). Lowering it below today's count stops readings until the next
+  UTC day; the count isn't reset. *Use the server's default* clears the saved limit. It is saved in
+  `admin.json`, so it survives restarts and restoring a backup, and each change is written to the
+  admin log. The API is `PUT /api/admin/card-reader/limit` with `{ "limit": 250 }` or
+  `{ "limit": null }` (administrators only; anything else is a 400).
 - **Scan several cards** (**Scan cards**, next to *+ Add card* on a binder or display case; editors
   only): opens a full-screen scanner that keeps the camera on. Each tap of **Read card** (or each
   photo chosen) adds a row to the list at once ("Reading…") and the next card can be lined up straight
@@ -1238,7 +1247,7 @@ the existing free Google Cloud VM, at `binder.nunner.duckdns.org`).
 | `PRICE_UPDATE_HOUR` | `5` | Daily update starts after this hour |
 | `PRICECHARTING_DAILY_LIMIT` | `2000` | Most PriceCharting API calls a day (UTC), counted across restarts |
 | `CARD_READER_MODEL` | `claude-sonnet-5-5` | The Claude model that reads scanned cards first (*Administration → Scan*); the phone reads them when Claude can't |
-| `CARD_READER_DAILY_LIMIT` | `100` | Most readings with Claude a day (UTC), counted across restarts; about $0.01 each, and each editor's scan uses one. `0` turns reading with Claude off; anything but a whole number stops the server starting |
+| `CARD_READER_DAILY_LIMIT` | `100` | The server's default for the most readings with Claude a day (UTC), used until an administrator sets one under Administration → Scan; counted across restarts; about $0.01 each, and each editor's scan uses one. `0` turns reading with Claude off; anything but a whole number stops the server starting |
 | `PRICE_UPDATES` | `on` | `off` turns automatic prices and pictures off |
 | `CARD_LOOKUPS` | `on` | `off` turns card details lookups (TCGdex) off, and *Find a card*'s Any card |
 | `TRUST_PROXY` | _(unset)_ | Set behind a reverse proxy (`1`) |

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { dailyLimitFrom, dayOf, readsOn, spendRead } from '#domain/catalog/photo-reads.ts';
+import { dailyLimitFrom, dailyLimitNow, dayOf, readsOn, spendRead } from '#domain/catalog/photo-reads.ts';
 
 const NOON = new Date('2026-10-03T12:00:00.000Z');
 
@@ -34,5 +34,12 @@ describe('the daily limit setting', () => {
 
   it('refuses every reading at 0', () => {
     assert.deepEqual(spendRead(null, NOON, 0), { ok: false, error: { code: 'DAILY_LIMIT_REACHED', limit: 0 } });
+  });
+
+  it('use the limit an administrator saved, else the server default', () => {
+    assert.equal(dailyLimitNow(null, 100), 100);
+    assert.equal(dailyLimitNow(undefined, 100), 100);
+    assert.equal(dailyLimitNow(0, 100), 0);
+    assert.equal(dailyLimitNow(5, 100), 5);
   });
 });

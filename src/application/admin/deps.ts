@@ -40,6 +40,7 @@ export interface AdminDeps {
     readonly account: AnthropicAccount;
     readonly counter: PhotoReadCounter;
     readonly model: string;
-    readonly dailyLimit: number;
+    /** CARD_READER_DAILY_LIMIT: the limit until an administrator saves one. */
+    readonly defaultLimit: number;
   } | null;
 }

@@ -20,6 +20,8 @@ import { HttpError, Security } from '../../server/security.ts';
 import { DETAILS_VERSION } from '../../src/domain/cards/attention.ts';
 import { cardsNeedingAttention } from '../../src/domain/cards/attention.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
+import { FakeAnthropicAccount, MemoryTokenVault } from '../../src/infrastructure/memory/admin.ts';
+import { FakeCardPhotoReader, MemoryReadCounter } from '../../src/infrastructure/memory/catalog.ts';
 
 retryPolicy.baseMs = 1;
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('a photo')]);
@@ -137,6 +139,31 @@ describe('people and sign-in', () => {
     await editor.put('/api/docs/settings/pricing').send({ running: false }).expect(403);
     await editor.put('/api/docs/settings/main').send({ usdToCad: 1.4 }).expect(200);
     await viewer.post('/api/restore').send({}).expect(403);
+  });
+
+  it('lets administrators change the daily limit of readings with Claude, kept across restarts and away from editors', async () => {
+    const cardReader = () => ({ key: new MemoryTokenVault(), api: Object.assign(new FakeCardPhotoReader(), { check: new FakeAnthropicAccount().check }), counter: new MemoryReadCounter(), model: 'claude-sonnet-5-5', defaultLimit: 3 });
+    const app = makeApp({ cardReader: cardReader() });
+    const admin = await signIn(app, 'admin', 'start password 1');
+    await addUser(admin, 'brock', 'editor');
+    await addUser(admin, 'misty', 'viewer');
+    const editor = await signIn(app, 'brock', 'a good password');
+    const viewer = await signIn(app, 'misty', 'a good password');
+    const shown = (await admin.get('/api/admin/card-reader').expect(200)).body;
+    expect(shown.today.limit).toBe(3);
+    expect(shown.dailyLimit).toEqual({ saved: null, serverDefault: 3 });
+    expect((await admin.put('/api/admin/card-reader/limit').send({ limit: 8 }).expect(200)).body.today.limit).toBe(8);
+    await editor.put('/api/admin/card-reader/limit').send({ limit: 9 }).expect(403);
+    await viewer.put('/api/admin/card-reader/limit').send({ limit: 9 }).expect(403);
+    await admin.put('/api/admin/card-reader/limit').send({ limit: -1 }).expect(400);
+    await admin.put('/api/admin/card-reader/limit').send({ limit: 1.5 }).expect(400);
+    await admin.put('/api/admin/card-reader/limit').send({ limit: 8, more: 1 }).expect(400);
+    const restarted = makeApp({ cardReader: cardReader(), config: new Config(dir) });
+    const again = await signIn(restarted, 'admin', 'start password 1');
+    expect((await again.get('/api/admin/card-reader').expect(200)).body.dailyLimit).toEqual({ saved: 8, serverDefault: 3 });
+    const back = (await again.put('/api/admin/card-reader/limit').send({ limit: null }).expect(200)).body;
+    expect(back.today.limit).toBe(3);
+    expect(back.dailyLimit.saved).toBeNull();
   });
 
   it('keeps open trades to editors and administrators, and from viewers\' live updates', async () => {

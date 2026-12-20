@@ -37,7 +37,11 @@ export interface AdminSettings {
   readonly problemsSeenAt?: string | null;
   /** Where price alert emails come from and go to; null or missing until they're set up. */
   readonly alerts?: AlertSettings | null;
+  /** Most readings with Claude a day, set under Administration → Scan; null or missing: CARD_READER_DAILY_LIMIT. */
+  readonly cardReaderDailyLimit?: number | null;
 }
+
+export const MAX_CARD_READER_LIMIT = 10000;
 
 export const DEFAULT_ADMIN_SETTINGS: AdminSettings = { backups: DEFAULT_RETENTION, pricing: { enabled: true, hour: 5 }, lastFullBackupAt: null };
 
@@ -65,6 +69,20 @@ export function checkPricingSchedule(input: unknown): Result<PricingSchedule, In
   );
   if (problem !== null || typeof enabled !== 'boolean' || typeof hour !== 'number') return invalid(problem ?? 'Invalid input');
   return ok({ enabled, hour });
+}
+
+/** The most readings with Claude a day as an administrator sent it: `{ limit }`, a whole number 0-10000, or null for the server's default. */
+export function checkCardReaderLimit(input: unknown): Result<number | null, InvalidSetting> {
+  if (!isRecord(input)) return invalid(expected('object', input));
+  const { limit } = input;
+  const problem = first(
+    () => (limit === null ? null : numberProblem(limit, { int: true, min: 0, max: MAX_CARD_READER_LIMIT })),
+    () => unrecognized(input, ['limit']),
+  );
+  if (problem !== null) return invalid(problem);
+  if (limit === null) return ok(null);
+  if (typeof limit !== 'number') return invalid('Invalid input');
+  return ok(limit);
 }
 
 /** A price method as an administrator sent it: weights 0-100 (at least one above 0), tolerance 1-1000%. */
@@ -123,6 +141,9 @@ export function adminSettingsFrom(saved: Readonly<Record<string, unknown>> | nul
   const pricing = isRecord(saved?.['pricing']) ? saved['pricing'] : {};
   const method = saved?.['priceMethod'];
   const priceMethod = method === undefined ? base.priceMethod : method === null ? null : priceMethodFrom(method);
+  const savedLimit = saved?.['cardReaderDailyLimit'];
+  const cardReaderDailyLimit =
+    savedLimit === undefined ? base.cardReaderDailyLimit : typeof savedLimit === 'number' && Number.isInteger(savedLimit) && savedLimit >= 0 && savedLimit <= MAX_CARD_READER_LIMIT ? savedLimit : null;
   const seen = timeOr(saved?.['problemsSeenAt'], base.problemsSeenAt);
   const alerts = saved && 'alerts' in saved ? alertSettingsFrom(saved['alerts']) : base.alerts;
   return {
@@ -135,5 +156,6 @@ export function adminSettingsFrom(saved: Readonly<Record<string, unknown>> | nul
     lastFullBackupAt: timeOr(saved?.['lastFullBackupAt'], base.lastFullBackupAt),
     ...(seen === undefined ? {} : { problemsSeenAt: seen }),
     ...(alerts === undefined ? {} : { alerts }),
+    ...(cardReaderDailyLimit === undefined ? {} : { cardReaderDailyLimit }),
   };
 }

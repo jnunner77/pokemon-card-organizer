@@ -34,10 +34,10 @@ describe("the Anthropic key in Administration → Scan", () => {
     a.anthropicKey.write(KEY);
     a.counter.saved = { day: '2026-10-03', reads: 7 };
     const r = a.readCardReader.execute();
-    assert.deepEqual(r, { ok: true, value: { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 7, limit: 100 } } });
+    assert.deepEqual(r, { ok: true, value: { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 7, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 } } });
     assert.ok(!JSON.stringify(r).includes(KEY));
     a.counter.saved = { day: '2026-10-02', reads: 99 };
-    assert.deepEqual(a.readCardReader.execute().ok && a.readCardReader.execute(), { ok: true, value: { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 0, limit: 100 } } });
+    assert.deepEqual(a.readCardReader.execute().ok && a.readCardReader.execute(), { ok: true, value: { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 0, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 } } });
   });
 
   it('is unavailable on a server without Claude card reading', async () => {
@@ -46,5 +46,32 @@ describe("the Anthropic key in Administration → Scan", () => {
     assert.deepEqual(a.readCardReader.execute(), gone);
     assert.deepEqual(await a.saveKey.execute({ actor: 'ash', body: { key: KEY } }), gone);
     assert.deepEqual(a.removeKey.execute({ actor: 'ash' }), gone);
+    assert.deepEqual(a.changeLimit.execute({ actor: 'ash', body: { limit: 5 } }), gone);
+  });
+
+  it('has its daily limit changed, back to the server default, and logged', () => {
+    const a = setUp();
+    a.counter.saved = { day: '2026-10-03', reads: 7 };
+    const saved = a.changeLimit.execute({ actor: 'ash', body: { limit: 250 } });
+    assert.ok(saved.ok);
+    assert.deepEqual(saved.value.today, { reads: 7, limit: 250 });
+    assert.deepEqual(saved.value.dailyLimit, { saved: 250, serverDefault: 100 });
+    assert.equal(a.settings.get().cardReaderDailyLimit, 250);
+    const back = a.changeLimit.execute({ actor: 'ash', body: { limit: null } });
+    assert.ok(back.ok);
+    assert.deepEqual(back.value.today, { reads: 7, limit: 100 });
+    assert.deepEqual(back.value.dailyLimit, { saved: null, serverDefault: 100 });
+    assert.deepEqual(a.log.query({ cat: 'admin' }).map((e) => e.msg).reverse(), ['ash set the most readings with Claude a day to 250', "ash set the readings with Claude a day back to the server's default (100)"]);
+  });
+
+  it('refuses a bad daily limit and changes nothing', () => {
+    const a = setUp();
+    a.changeLimit.execute({ actor: 'ash', body: { limit: 5 } });
+    for (const body of [{ limit: -1 }, { limit: 1.5 }, { limit: 10001 }, { limit: 'x' }, { limit: 1, extra: true }, 'x']) {
+      const r = a.changeLimit.execute({ actor: 'ash', body });
+      assert.ok(!r.ok && r.error.code === 'INVALID_SETTING', JSON.stringify(body));
+    }
+    assert.equal(a.settings.get().cardReaderDailyLimit, 5);
+    assert.equal(a.log.query({ cat: 'admin' }).length, 1);
   });
 });
