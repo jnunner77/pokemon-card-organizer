@@ -29,11 +29,16 @@ const sandbox = {
       toGray: (p: Uint8ClampedArray, invert: boolean) => Uint8ClampedArray;
       firstAnswer: (q: string[], s: (q: string) => Promise<{ hits?: { id: string }[]; more?: boolean }>) => Promise<{ query: string; hits: { id: string }[]; more: boolean; error: string }>;
       STRIP: { top: number; bottom: number };
+      ZOOM: number;
+      cameraAsk: () => unknown;
+      cameraBasic: () => unknown;
+      cameraTune: (caps: unknown, settings: unknown) => { advanced: unknown[] } | null;
+      cameraNote: (w: number, h: number, zoom?: number) => string;
     };
   },
 };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scan.js'), 'utf8'), sandbox);
-const { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, phoneWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
+const { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, phoneWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP, cameraAsk, cameraBasic, cameraTune, cameraNote } = sandbox.window.BinderScan;
 
 describe('reading a card from its text', () => {
   it('takes the set code, number and language, and ignores the artist, regulation mark and rarity', () => {
@@ -248,5 +253,33 @@ describe('trying the searches in order', () => {
   it('stops on a failed search and reports it', async () => {
     const r = await firstAnswer(['a b', 'b'], async () => { throw new Error('down'); });
     expect(r).toEqual({ query: 'a b', hits: [], more: false, error: 'down' });
+  });
+});
+
+describe('camera settings', () => {
+  it('asks the back camera for a high-resolution 4:3 picture', () => {
+    expect(cameraAsk()).toEqual({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3264 }, height: { ideal: 2448 }, aspectRatio: { ideal: 4 / 3 }, zoom: true } });
+    expect(cameraBasic()).toEqual({ audio: false, video: { facingMode: { ideal: 'environment' } } });
+  });
+  it('turns on continuous focus and 2x zoom where supported', () => {
+    expect(cameraTune({ focusMode: ['manual', 'continuous'], zoom: { min: 1, max: 7 } }, { zoom: 1, focusMode: 'single-shot' })).toEqual({ advanced: [{ focusMode: 'continuous' }, { zoom: 2 }] });
+  });
+  it('keeps the zoom within what the camera allows', () => {
+    expect(cameraTune({ zoom: { min: 1, max: 1.5 } }, {})).toEqual({ advanced: [{ zoom: 1.5 }] });
+    expect(cameraTune({ zoom: { min: 2.5, max: 5 } }, {})).toEqual({ advanced: [{ zoom: 2.5 }] });
+    expect(cameraTune({ zoom: { min: 1, max: 1 } }, {})).toBeNull();
+  });
+  it('changes nothing that is already set, or not supported', () => {
+    expect(cameraTune({ focusMode: ['continuous'], zoom: { min: 1, max: 7 } }, { zoom: 2, focusMode: 'continuous' })).toBeNull();
+    expect(cameraTune({}, {})).toBeNull();
+    expect(cameraTune(null, null)).toBeNull();
+    expect(cameraTune({ focusMode: 'continuous', zoom: { min: 'a', max: 'b' } }, {})).toBeNull();
+  });
+  it('describes the picture and zoom', () => {
+    expect(cameraNote(3024, 4032, 2)).toBe('Camera 3024 × 4032 · 2× zoom');
+    expect(cameraNote(1080, 1920, 1)).toBe('Camera 1080 × 1920');
+    expect(cameraNote(1080, 1920, undefined)).toBe('Camera 1080 × 1920');
+    expect(cameraNote(0, 0, 2)).toBe('');
+    expect(cameraNote(3024, 4032, 2.25)).toMatch(/· 2\.3× zoom$/);
   });
 });

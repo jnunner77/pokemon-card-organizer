@@ -203,5 +203,36 @@
     return out;
   }
 
-  root.BinderScan = { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, phoneWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP };
+  /* How far the scanner zooms in when the camera can, so a card fills the outline from a distance the lens can focus at. */
+  const SCAN_ZOOM = 2;
+
+  /* What to ask the back camera for: a high-resolution 4:3 picture, so the 3:4 view isn't cropped. zoom:true asks Chrome for zoom access along with the camera; others ignore it. */
+  function cameraAsk() {
+    return { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 3264 }, height: { ideal: 2448 }, aspectRatio: { ideal: 4 / 3 }, zoom: true } };
+  }
+
+  /* The plain request, for browsers that reject the one above. */
+  function cameraBasic() {
+    return { audio: false, video: { facingMode: { ideal: "environment" } } };
+  }
+
+  /* The settings to apply once the camera is open, from its capabilities and current settings: continuous focus and the scan zoom, each only where supported and not already set; null when there is nothing to change. */
+  function cameraTune(caps, settings) {
+    const c = caps || {}, s = settings || {}, advanced = [];
+    if (Array.isArray(c.focusMode) && c.focusMode.includes("continuous") && s.focusMode !== "continuous") advanced.push({ focusMode: "continuous" });
+    const zr = c.zoom;
+    if (zr && typeof zr.min === "number" && typeof zr.max === "number" && zr.max > 1) {
+      const z = Math.min(zr.max, Math.max(zr.min, SCAN_ZOOM));
+      if (Math.abs(z - (typeof s.zoom === "number" ? s.zoom : 1)) > 0.01) advanced.push({ zoom: z });
+    }
+    return advanced.length ? { advanced } : null;
+  }
+
+  /* The small line under the camera: the picture's real size, and the zoom when there is one. */
+  function cameraNote(w, h, zoom) {
+    if (!w || !h) return "";
+    return `Camera ${w} × ${h}` + (typeof zoom === "number" && zoom > 1.01 ? ` · ${+zoom.toFixed(1)}× zoom` : "");
+  }
+
+  root.BinderScan = { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, phoneWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP, ZOOM: SCAN_ZOOM, cameraAsk, cameraBasic, cameraTune, cameraNote };
 })(window);

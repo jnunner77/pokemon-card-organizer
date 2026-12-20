@@ -4904,6 +4904,7 @@ function scanStop(){
   if(SCAN.stream) SCAN.stream.getTracks().forEach(t => t.stop());
   SCAN.stream = null;
   const v = $("#scanVideo"); if(v) v.srcObject = null;
+  scanCamInfoOff(v, $("#scanCamInfo"));
 }
 /* Everything the scan holds is let go: the camera and the reader's worker. */
 function scanEnd(){
@@ -4929,6 +4930,7 @@ function scanOpen(){
   SCAN.open = true; SCAN.busy = false; SCAN.label = ""; const gen = ++SCAN.gen;
   scanSayTo = {say:scanSay, st:SCAN};
   panel.innerHTML = `<div class="scan-view"><video id="scanVideo" playsinline muted autoplay></video><div class="scan-frame" id="scanFrame"><div class="scan-strip"></div></div></div>
+    <p class="hint scan-caminfo" id="scanCamInfo" hidden></p>
     <p class="hint" id="scanStatus" aria-live="polite"></p>
     <p class="hint" id="scanClaudeNote" hidden></p>
     <div class="scan-acts"><button type="button" class="btn primary sm" data-find="scanread" disabled>Read card</button><span class="btn sm filebtn"><span id="scanFileText">Choose a photo</span><input data-scanfile type="file" accept="image/*" aria-label="Take or choose a photo of the card"></span><button type="button" class="btn sm ghost" data-find="scanclose">Cancel</button></div>`;
@@ -4945,6 +4947,7 @@ function scanOpen(){
 }
 function scanNoCamera(){
   const v = document.querySelector("#findScan .scan-view"); if(v) v.hidden = true;
+  scanCamInfoOff($("#scanVideo"), $("#scanCamInfo"));
   const r = document.querySelector("#findScan [data-find=scanread]"); if(r) r.hidden = true;
   const t = $("#scanFileText"); if(t) t.textContent = "Take or choose a photo";
   SCAN.base = SCAN_NOCAM; scanSay(SCAN_NOCAM); scanSync();
@@ -4960,15 +4963,37 @@ function scanCheckClaude(st, live, then){
   }, () => { if(live()){ st.claudeKnown = true; then(null); } });
   else{ st.claudeKnown = true; then(null); }
 }
-const scanGetCamera = () => navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:2560}, height:{ideal:1440}}, audio:false});
+/* Opens the back camera for both scanners: a sharp 4:3 picture, continuous focus and zoom where the browser allows (see BinderScan.cameraTune), the plain request when the browser rejects the sharp one. */
+async function scanOpenCamera(){
+  const BS = window.BinderScan; let stream;
+  try{ stream = await navigator.mediaDevices.getUserMedia(BS.cameraAsk()); }
+  catch(err){ if(err?.name==="NotAllowedError" || err?.name==="SecurityError") throw err; stream = await navigator.mediaDevices.getUserMedia(BS.cameraBasic()); }
+  const track = stream.getVideoTracks()[0];
+  try{
+    const tune = track && track.getCapabilities ? BS.cameraTune(track.getCapabilities() || {}, track.getSettings ? track.getSettings() : {}) : null;
+    if(tune) await track.applyConstraints(tune);
+  }catch(_){}
+  return stream;
+}
+/* Shows the picture's actual size and zoom in el, and keeps it right when the camera changes size. */
+function scanCamInfo(v, el, stream){
+  if(!v || !el) return;
+  const show = () => { const t = stream.getVideoTracks()[0], s = t && t.getSettings ? t.getSettings() : {}; const text = window.BinderScan.cameraNote(v.videoWidth, v.videoHeight, s.zoom); el.textContent = text; el.hidden = !text; };
+  v.onresize = show; v.onloadedmetadata = show; show();
+}
+function scanCamInfoOff(v, el){
+  if(v){ v.onresize = null; v.onloadedmetadata = null; }
+  if(el){ el.textContent = ""; el.hidden = true; }
+}
 async function scanCamera(gen){
   scanSay("Opening the camera…");
   try{
-    const stream = await scanGetCamera();
+    const stream = await scanOpenCamera();
     if(!SCAN.open || gen!==SCAN.gen){ stream.getTracks().forEach(t => t.stop()); return; }
     const v = $("#scanVideo"); if(!v){ stream.getTracks().forEach(t => t.stop()); return; }
     SCAN.stream = stream; v.srcObject = stream;
     try{ await v.play(); }catch(_){}
+    scanCamInfo(v, $("#scanCamInfo"), stream);
     SCAN.base = SCAN_LINEUP; if(!SCAN.busy) scanSay(SCAN_LINEUP);
     scanSync();
   }catch(_){
@@ -5094,14 +5119,14 @@ function scanGrabVideo(v, f, st){
   const r = BS.cropRect(vid, view, frame, BS.STRIP);
   const strip = document.createElement("canvas");
   strip.width = 1600; strip.height = Math.max(1, Math.round(r.sh * 1600 / r.sw));
-  strip.getContext("2d").drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, strip.width, strip.height);
+  const sctx = strip.getContext("2d"); sctx.imageSmoothingQuality = "high"; sctx.drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, strip.width, strip.height);
   let whole = null;
   if(scanWantWhole(st)){
     const w = BS.cropRect(vid, view, frame, {top:0, bottom:1});
     const d = BS.fitWithin(w.sw, w.sh, 1568);
     whole = document.createElement("canvas");
     whole.width = d.w; whole.height = d.h;
-    whole.getContext("2d").drawImage(v, w.sx, w.sy, w.sw, w.sh, 0, 0, d.w, d.h);
+    const wctx = whole.getContext("2d"); wctx.imageSmoothingQuality = "high"; wctx.drawImage(v, w.sx, w.sy, w.sw, w.sh, 0, 0, d.w, d.h);
   }
   return {strip, whole};
 }
@@ -5111,13 +5136,13 @@ async function scanGrabFile(file, st){
   const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
   const strip = document.createElement("canvas");
   strip.width = Math.max(1, Math.round(bmp.width * k)); strip.height = Math.max(1, Math.round(bmp.height * k));
-  strip.getContext("2d").drawImage(bmp, 0, 0, strip.width, strip.height);
+  const sctx = strip.getContext("2d"); sctx.imageSmoothingQuality = "high"; sctx.drawImage(bmp, 0, 0, strip.width, strip.height);
   let whole = null;
   if(scanWantWhole(st)){
     const d = window.BinderScan.fitWithin(bmp.width, bmp.height, 1568);
     whole = document.createElement("canvas");
     whole.width = d.w; whole.height = d.h;
-    whole.getContext("2d").drawImage(bmp, 0, 0, d.w, d.h);
+    const wctx = whole.getContext("2d"); wctx.imageSmoothingQuality = "high"; wctx.drawImage(bmp, 0, 0, d.w, d.h);
   }
   bmp.close();
   return {strip, whole};
@@ -5204,6 +5229,7 @@ function bulkOpen(target){
     <div class="bscan-body">
       <div class="bscan-cam" id="bscanCam">
         <div class="scan-view" id="bscanView"><video id="bscanVideo" playsinline muted autoplay></video><div class="scan-frame" id="bscanFrame"><div class="scan-strip"></div></div></div>
+        <p class="hint scan-caminfo" id="bscanCamInfo" hidden></p>
         <p class="hint" id="bscanStatus" aria-live="polite"></p>
         <p class="hint" id="bscanClaudeNote" hidden></p>
         <div class="scan-acts"><button type="button" class="btn primary" data-bscan="read" disabled>${camIcon} Read card</button><button type="button" class="btn" data-bscan="camera" hidden>Turn the camera on</button><span class="btn filebtn"><span id="bscanFileText">Choose a photo</span><input data-bscanfile type="file" accept="image/*" aria-label="Take or choose a photo of a card"></span></div>
@@ -5232,6 +5258,7 @@ function bulkNote(){
 function bulkNoCamera(){
   BULK.cam = false;
   const v = $("#bscanView"); if(v) v.hidden = true;
+  scanCamInfoOff($("#bscanVideo"), $("#bscanCamInfo"));
   const r = document.querySelector("#scanRoot [data-bscan=read]"); if(r) r.hidden = true;
   const c = document.querySelector("#scanRoot [data-bscan=camera]"); if(c) c.hidden = true;
   const t = $("#bscanFileText"); if(t) t.textContent = "Take or choose a photo";
@@ -5240,11 +5267,12 @@ function bulkNoCamera(){
 async function bulkCamera(gen){
   bulkSay("Opening the camera…");
   try{
-    const stream = await scanGetCamera();
+    const stream = await scanOpenCamera();
     if(!bulkLive(gen)()){ stream.getTracks().forEach(t => t.stop()); return; }
     const v = $("#bscanVideo"); if(!v){ stream.getTracks().forEach(t => t.stop()); return; }
     BULK.stream = stream; BULK.hidden = false; v.srcObject = stream;
     try{ await v.play(); }catch(_){}
+    scanCamInfo(v, $("#bscanCamInfo"), stream);
     BULK.base = "Line a card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card. The camera stays on for the next one.";
     bulkSay(BULK.base);
     bulkSync();
@@ -5257,6 +5285,7 @@ function bulkStopCamera(){
   if(BULK.stream) BULK.stream.getTracks().forEach(t => t.stop());
   BULK.stream = null;
   const v = $("#bscanVideo"); if(v) v.srcObject = null;
+  scanCamInfoOff(v, $("#bscanCamInfo"));
 }
 function bulkSync(){
   const r = document.querySelector("#scanRoot [data-bscan=read]"); if(r && BULK.cam) r.disabled = !BULK.stream || BULK.adding;
