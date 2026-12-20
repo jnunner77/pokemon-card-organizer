@@ -1,4 +1,5 @@
 import { AdminOverview } from '#application/admin/admin-overview.ts';
+import { ChangeCardReaderModel } from '#application/admin/change-card-reader-model.ts';
 import { ChangeCardReaderLimit } from '#application/admin/change-card-reader-limit.ts';
 import { ChangePriceMethod } from '#application/admin/change-price-method.ts';
 import { ChangePriceSchedule } from '#application/admin/change-price-schedule.ts';
@@ -58,7 +59,7 @@ export function setUp(o: { readonly prices?: boolean; readonly pricecharting?: b
     prices: o.prices === false ? null : prices,
     priceRecord,
     pricecharting: o.pricecharting === false ? null : { token, account },
-    cardReader: o.cardReader === false ? null : { key: anthropicKey, account: anthropic, counter, model: 'claude-sonnet-5-5', defaultLimit: 100 },
+    cardReader: o.cardReader === false ? null : { key: anthropicKey, account: anthropic, counter, defaultModel: 'claude-sonnet-5-5', defaultLimit: 100 },
   };
   const checks = new OverviewChecks(deps);
   return {
@@ -88,6 +89,7 @@ export function setUp(o: { readonly prices?: boolean; readonly pricecharting?: b
     removeToken: new RemovePriceChartingToken(deps),
     readCardReader: new ReadCardReaderSettings(deps),
     changeLimit: new ChangeCardReaderLimit(deps),
+    changeModel: new ChangeCardReaderModel(deps),
     saveKey: new SaveAnthropicKey(deps),
     removeKey: new RemoveAnthropicKey(deps),
     listProblems: new ListProblems(deps),

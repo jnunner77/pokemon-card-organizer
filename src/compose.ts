@@ -10,6 +10,7 @@ import { RemoveAlertSettings } from '#application/alerts/remove-alert-settings.t
 import { SaveAlertSettings } from '#application/alerts/save-alert-settings.ts';
 import { SendTestAlert } from '#application/alerts/send-test-alert.ts';
 import { AdminOverview } from '#application/admin/admin-overview.ts';
+import { ChangeCardReaderModel } from '#application/admin/change-card-reader-model.ts';
 import { ChangeCardReaderLimit } from '#application/admin/change-card-reader-limit.ts';
 import { ChangePriceMethod } from '#application/admin/change-price-method.ts';
 import { ChangePriceSchedule } from '#application/admin/change-price-schedule.ts';
@@ -118,6 +119,7 @@ import { OpenPhoto } from '#application/photos/open-photo.ts';
 import { UploadPhoto } from '#application/photos/upload-photo.ts';
 import type { ServerLog } from '#application/logging.ts';
 import type { ActivityLog, EventPublisher } from '#application/ports.ts';
+import type { CardReaderModelId } from '#domain/catalog/card-reader-models.ts';
 import type { Category } from '#domain/admin/log.ts';
 import { FileAccountStore } from '#infrastructure/accounts/auth-file.ts';
 import { AdminFile } from '#infrastructure/admin/admin-file.ts';
@@ -555,14 +557,15 @@ export interface CardReaderOptions {
   readonly key: TokenVault;
   readonly api: CardPhotoReader & AnthropicAccount;
   readonly counter: PhotoReadCounter;
-  readonly model: string;
+  /** CARD_READER_MODEL: the model until an administrator saves one under Administration → Scan. */
+  readonly defaultModel: CardReaderModelId;
   /** CARD_READER_DAILY_LIMIT: the daily limit until an administrator saves one under Administration → Scan. */
   readonly defaultLimit: number;
 }
 
 /** Reading a scanned card's photo with Claude, as the Scan routes use it. */
 function createCardPhotoReader(o: CardReaderOptions, config: AdminSettingsStore, log: ServerLog, now: () => Date) {
-  const deps = { key: o.key, reader: o.api, counter: o.counter, clock: { now }, log: activityLog(log, 'app'), settings: config, defaultLimit: o.defaultLimit };
+  const deps = { key: o.key, reader: o.api, counter: o.counter, clock: { now }, log: activityLog(log, 'app'), settings: config, defaultLimit: o.defaultLimit, defaultModel: o.defaultModel };
   return { read: new ReadCardPhoto(deps), show: new ShowPhotoReader(deps) };
 }
 
@@ -584,7 +587,7 @@ export function createAdmin(o: CreateAdminOptions) {
     prices: o.updater ? priceUpdates(o.updater) : null,
     priceRecord: new StorePriceUpdateRecord(o.store),
     pricecharting: o.pricecharting ? { token: o.pricecharting.token, account: priceChartingAccount(o.pricecharting.api) } : null,
-    cardReader: o.cardReader ? { key: o.cardReader.key, account: o.cardReader.api, counter: o.cardReader.counter, model: o.cardReader.model, defaultLimit: o.cardReader.defaultLimit } : null,
+    cardReader: o.cardReader ? { key: o.cardReader.key, account: o.cardReader.api, counter: o.cardReader.counter, defaultModel: o.cardReader.defaultModel, defaultLimit: o.cardReader.defaultLimit } : null,
   };
   const checks = new OverviewChecks(deps);
   return {
@@ -597,6 +600,7 @@ export function createAdmin(o: CreateAdminOptions) {
     removePriceChartingToken: new RemovePriceChartingToken(deps),
     readCardReaderSettings: new ReadCardReaderSettings(deps),
     changeCardReaderLimit: new ChangeCardReaderLimit(deps),
+    changeCardReaderModel: new ChangeCardReaderModel(deps),
     saveAnthropicKey: new SaveAnthropicKey(deps),
     removeAnthropicKey: new RemoveAnthropicKey(deps),
     listProblems: new ListProblems(deps),

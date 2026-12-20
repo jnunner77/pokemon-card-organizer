@@ -128,7 +128,7 @@ docker compose --profile caddy up -d --build
 | `PRICE_UPDATE_HOUR` | `5` | Starting hour for the daily update (then set under Administration → Prices) |
 | `PRICE_UPDATES` | `on` | `off` starts with the daily update turned off (Administration → Prices turns it on) |
 | `SECRETS_DIR` | `/secrets` in Docker, else `<DATA_DIR>/secrets` | Where PriceCharting's API token (Administration → Prices), the Anthropic API key for reading scanned cards (Administration → Scan) and the Gmail app password for price alerts (Administration → Alerts) are kept |
-| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The Claude model that reads scanned cards first (Administration → Scan); the phone reads them when Claude can't |
+| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The server's default for the Claude model that reads scanned cards first, used until an administrator chooses one under Administration → Scan; one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2`, anything else stops the server starting; the phone reads them when Claude can't |
 | `CARD_READER_DAILY_LIMIT` | `100` | The server's default for the most readings with Claude a day (UTC), used until an administrator sets one under Administration → Scan; counted across restarts; about $0.01 each. `0` turns reading with Claude off; anything but a whole number stops the server starting |
 | `DOMAIN` | | Host name, only with `--profile caddy` |
 | `BOARDS_NETWORK` | `agile-development-operations_default` | Boards' Docker network, only with `deploy/with-boards.yml` |

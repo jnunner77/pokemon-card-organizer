@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { CARD_READER_MODELS } from '#domain/catalog/card-reader-models.ts';
 import { setUp } from './fixtures.ts';
 
 const KEY = 'sk-ant-test-' + 'x'.repeat(24);
@@ -34,10 +35,10 @@ describe("the Anthropic key in Administration → Scan", () => {
     a.anthropicKey.write(KEY);
     a.counter.saved = { day: '2026-10-03', reads: 7 };
     const r = a.readCardReader.execute();
-    assert.deepEqual(r, { ok: true, value: { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 7, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 } } });
+    assert.deepEqual(r, { ok: true, value: { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 7, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 }, readerModel: { saved: null, serverDefault: 'claude-sonnet-5-5', choices: CARD_READER_MODELS } } });
     assert.ok(!JSON.stringify(r).includes(KEY));
     a.counter.saved = { day: '2026-10-02', reads: 99 };
-    assert.deepEqual(a.readCardReader.execute().ok && a.readCardReader.execute(), { ok: true, value: { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 0, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 } } });
+    assert.deepEqual(a.readCardReader.execute().ok && a.readCardReader.execute(), { ok: true, value: { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 0, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 }, readerModel: { saved: null, serverDefault: 'claude-sonnet-5-5', choices: CARD_READER_MODELS } } });
   });
 
   it('is unavailable on a server without Claude card reading', async () => {
@@ -47,6 +48,7 @@ describe("the Anthropic key in Administration → Scan", () => {
     assert.deepEqual(await a.saveKey.execute({ actor: 'ash', body: { key: KEY } }), gone);
     assert.deepEqual(a.removeKey.execute({ actor: 'ash' }), gone);
     assert.deepEqual(a.changeLimit.execute({ actor: 'ash', body: { limit: 5 } }), gone);
+    assert.deepEqual(a.changeModel.execute({ actor: 'ash', body: { model: 'claude-haiku-5-5' } }), gone);
   });
 
   it('has its daily limit changed, back to the server default, and logged', () => {
@@ -72,6 +74,31 @@ describe("the Anthropic key in Administration → Scan", () => {
       assert.ok(!r.ok && r.error.code === 'INVALID_SETTING', JSON.stringify(body));
     }
     assert.equal(a.settings.get().cardReaderDailyLimit, 5);
+    assert.equal(a.log.query({ cat: 'admin' }).length, 1);
+  });
+
+  it('has its model chosen, back to the server default, and logged', () => {
+    const a = setUp();
+    const saved = a.changeModel.execute({ actor: 'ash', body: { model: 'claude-haiku-5-5' } });
+    assert.ok(saved.ok);
+    assert.equal(saved.value.model, 'claude-haiku-5-5');
+    assert.deepEqual(saved.value.readerModel, { saved: 'claude-haiku-5-5', serverDefault: 'claude-sonnet-5-5', choices: CARD_READER_MODELS });
+    assert.equal(a.settings.get().cardReaderModel, 'claude-haiku-5-5');
+    const back = a.changeModel.execute({ actor: 'ash', body: { model: null } });
+    assert.ok(back.ok);
+    assert.equal(back.value.model, 'claude-sonnet-5-5');
+    assert.equal(back.value.readerModel.saved, null);
+    assert.deepEqual(a.log.query({ cat: 'admin' }).map((e) => e.msg).reverse(), ['ash set the model that reads scanned cards to Claude Haiku 5.5 (claude-haiku-5-5)', "ash set the model that reads scanned cards back to the server's default (claude-sonnet-5-5)"]);
+  });
+
+  it('refuses a model that is not on the list and changes nothing', () => {
+    const a = setUp();
+    a.changeModel.execute({ actor: 'ash', body: { model: 'claude-opus-5-5' } });
+    for (const body of [{ model: 'gpt-4o' }, { model: 5 }, {}, { model: 'claude-haiku-5-5', extra: true }, 'x']) {
+      const r = a.changeModel.execute({ actor: 'ash', body });
+      assert.ok(!r.ok && r.error.code === 'INVALID_SETTING', JSON.stringify(body));
+    }
+    assert.equal(a.settings.get().cardReaderModel, 'claude-opus-5-5');
     assert.equal(a.log.query({ cat: 'admin' }).length, 1);
   });
 });

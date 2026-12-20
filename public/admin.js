@@ -353,24 +353,36 @@
   // ---- Scan: Claude reading scanned cards, the phone as backup ------------------------------------
   async function scan() {
     const c = await api("GET", "admin/card-reader");
+    const rm = c.readerModel, cur = rm.choices.find(m => m.id === c.model) || { name: c.model, usdPerReading: 0 }, dfl = rm.choices.find(m => m.id === rm.serverDefault) || { name: rm.serverDefault };
+    const cost = usd => usd < 0.001 ? "under $0.001" : "about $" + (usd < 0.01 ? usd.toFixed(3) : usd.toFixed(2));
+    const modelOrigin = rm.saved !== null ? "set here" : `server default, CARD_READER_MODEL=${rm.serverDefault}`;
     const k = c.key, dl = c.dailyLimit, origin = dl.saved !== null ? "set here" : `server default, CARD_READER_DAILY_LIMIT=${dl.serverDefault}`, pct = c.today.limit ? Math.min(100, Math.round(c.today.reads / c.today.limit * 100)) : 0;
     return `<form class="adminform" id="scanForm" autocomplete="off"><h3>Reading scanned cards with Claude</h3>
       <p>${k.set ? `${chip("pass", "API key saved")} <span class="hint">on ${esc(when(k.savedAt))}</span>` : chip("info", "No API key")}</p>
-      <p class="pcusage"><span>Model: <b class="mono">${esc(c.model)}</b></span><span class="hint">(CARD_READER_MODEL)</span></p>
+      <p class="pcusage"><span>Model: <b>${esc(cur.name)}</b></span><span class="hint">(${esc(modelOrigin)})</span></p>
       ${c.today.limit ? `<p class="pcusage"><span>Today: <b>${c.today.reads}</b> of ${c.today.limit} readings (UTC)</span><span class="meter" role="img" aria-label="${pct}% of today's readings used"><span style="width:${pct}%" class="${pct >= 80 ? "hi" : ""}"></span></span><span class="hint">(${esc(origin)})</span></p>` : `<p class="pcusage">${chip("warn", "Reading with Claude is turned off")} <span class="hint">(${esc(origin)})</span></p>`}
-      <p class="hint">When an editor scans a card, the photo of the card is sent to Anthropic's Claude to read it, once per scan; the phone's own reader is the backup when Claude can't read it or today's readings are used up. The binder doesn't store the photo. Each scan uses a reading, about $0.01 with Claude Sonnet 5.5, up to the daily limit below. The key is kept in its own file on the server, never shown again, logged, or put in backups or exports.</p>
+      <p class="hint">When an editor scans a card, the photo of the card is sent to Anthropic's Claude to read it, once per scan; the phone's own reader is the backup when Claude can't read it or today's readings are used up. The binder doesn't store the photo. Each scan uses a reading, ${esc(cost(cur.usdPerReading))} with ${esc(cur.name)}, up to the daily limit below. The key is kept in its own file on the server, never shown again, logged, or put in backups or exports.</p>
       <p class="hint">Make a key on the Claude Console's <b>API keys</b> page (it starts with sk-ant-) and paste it here. Saving checks it with Anthropic: a key it refuses isn't saved.${k.set ? "" : " Without a key, scanned cards are only read on the phone."}</p>
       <div class="tokenrow"><input name="key" type="password" maxlength="300" spellcheck="false" autocapitalize="off" autocomplete="new-password" placeholder="${k.set ? "Paste a new key to replace it" : "Paste the API key (sk-ant-…)"}" aria-label="Anthropic API key" required><button class="btn primary" type="submit">${k.set ? "Replace key" : "Save key"}</button></div>
       <div class="formfoot"><span class="hint">Viewers and guests never trigger a reading.</span><span style="display:flex;gap:8px;flex-wrap:wrap">${k.set ? `<button class="btn" type="button" id="scanRemove">Remove key</button>` : ""}</span></div>
     </form>
+    <form class="adminform" id="scanModelForm" autocomplete="off"><h3>Model</h3>
+      <p class="hint">The Claude model that reads each scanned card. Takes effect at once, for the next scan. Smaller models cost less and read clear photos well; larger ones cost more and do better with worn, shiny or angled cards. Costs are rough, from Anthropic's prices for one photo.</p>
+      <div class="field"><label for="scan_model">Model</label><select id="scan_model" name="model" style="max-width:100%">${rm.choices.map(m => `<option value="${esc(m.id)}" ${m.id === c.model ? "selected" : ""}>${esc(m.name)} — ${esc(cost(m.usdPerReading))} a reading${m.id === rm.serverDefault ? " (server default)" : ""}</option>`).join("")}</select></div>
+      <div class="tokenrow"><button class="btn primary" type="submit">Save model</button>${rm.saved !== null ? `<button class="btn" type="button" id="scanModelDefault">Use the server's default (${esc(dfl.name)})</button>` : ""}</div>
+    </form>
     <form class="adminform" id="scanLimitForm" autocomplete="off"><h3>Daily limit</h3>
-      <p class="hint">The most readings with Claude a day. Takes effect at once, for the next scan. 0 turns reading with Claude off. Counted per UTC day; lowering it below today's count stops readings until tomorrow.</p>
+      <p class="hint">The most readings with Claude a day. Takes effect at once, for the next scan. 0 turns reading with Claude off. Counted per UTC day; lowering it below today's count stops readings until tomorrow.${c.today.limit > 0 ? ` At most $${(c.today.limit * cur.usdPerReading).toFixed(2)} a day at this limit with ${esc(cur.name)}.` : ""}</p>
       <div class="tokenrow"><input name="limit" type="number" inputmode="numeric" min="0" max="10000" step="1" required value="${c.today.limit}" aria-label="Most readings with Claude a day"><button class="btn primary" type="submit">Save limit</button>${dl.saved !== null ? `<button class="btn" type="button" id="scanLimitDefault">Use the server's default (${dl.serverDefault})</button>` : ""}</div>
     </form>`;
   }
   function wireScan() {
     const f = $("#scanForm"); if (!f) return;
     f.onsubmit = e => { e.preventDefault(); const input = e.target.elements.key; const key = input.value.trim(); input.value = ""; act(() => api("PUT", "admin/card-reader/key", { key }), "Anthropic accepted the key; it's saved"); };
+    const mf = $("#scanModelForm");
+    mf.onsubmit = e => { e.preventDefault(); act(() => api("PUT", "admin/card-reader/model", { model: mf.elements.model.value }), "Model saved"); };
+    const mdef = $("#scanModelDefault");
+    if (mdef) mdef.onclick = () => act(() => api("PUT", "admin/card-reader/model", { model: null }), "Using the server's default");
     const lf = $("#scanLimitForm");
     lf.onsubmit = e => { e.preventDefault(); act(() => api("PUT", "admin/card-reader/limit", { limit: Number(lf.elements.limit.value) }), "Daily limit saved"); };
     const dflt = $("#scanLimitDefault");
