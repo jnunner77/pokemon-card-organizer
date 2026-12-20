@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { type Caller, requireRole, type Role } from '#application/access.ts';
 import type { AdminOverview } from '#application/admin/admin-overview.ts';
+import type { ChangeCardReaderModel } from '#application/admin/change-card-reader-model.ts';
 import type { ChangeCardReaderLimit } from '#application/admin/change-card-reader-limit.ts';
 import type { ReadCardReaderSettings } from '#application/admin/read-card-reader-settings.ts';
 import type { RemoveAnthropicKey } from '#application/admin/remove-anthropic-key.ts';
@@ -46,6 +47,7 @@ export interface AdminRouteDeps {
   readonly savePriceChartingToken: Pick<SavePriceChartingToken, 'execute'>;
   readonly removePriceChartingToken: Pick<RemovePriceChartingToken, 'execute'>;
   readonly changeCardReaderLimit: Pick<ChangeCardReaderLimit, 'execute'>;
+  readonly changeCardReaderModel: Pick<ChangeCardReaderModel, 'execute'>;
   readonly readCardReaderSettings: Pick<ReadCardReaderSettings, 'execute'>;
   readonly saveAnthropicKey: Pick<SaveAnthropicKey, 'execute'>;
   readonly removeAnthropicKey: Pick<RemoveAnthropicKey, 'execute'>;
@@ -168,6 +170,15 @@ export function adminRoutes(deps: AdminRouteDeps): Router {
       const sent = await body(req, res);
       if (!sent) return;
       const r = deps.changeCardReaderLimit.execute({ actor: caller.name, body: sent.value });
+      if (r.ok) sendJson(res, 200, r.value);
+      else sendFailure(res, adminFailure(r.error));
+    })
+    .add('PUT', '/admin/card-reader/model', async (req, res) => {
+      const caller = allowed(req, res, 'admin');
+      if (!caller) return;
+      const sent = await body(req, res);
+      if (!sent) return;
+      const r = deps.changeCardReaderModel.execute({ actor: caller.name, body: sent.value });
       if (r.ok) sendJson(res, 200, r.value);
       else sendFailure(res, adminFailure(r.error));
     })

@@ -1,3 +1,4 @@
+import { CARD_READER_MODELS } from '#domain/catalog/card-reader-models.ts';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Readable } from 'node:stream';
@@ -35,8 +36,9 @@ async function setUp(over: Partial<AdminRouteDeps> = {}) {
     changePriceMethod: record(err({ code: 'INVALID_SETTING' as const, message: 'Give at least one source a weight.' })),
     savePriceChartingToken: { execute: async (input) => (asked.push(input), err({ code: 'TOKEN_CHECK_FAILED' as const, message: 'timed out' })) },
     removePriceChartingToken: record(err({ code: 'PRICECHARTING_UNAVAILABLE' as const })),
-    readCardReaderSettings: { execute: () => ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 } }) },
-    changeCardReaderLimit: record(ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 50 }, dailyLimit: { saved: 50, serverDefault: 100 } })),
+    readCardReaderSettings: { execute: () => ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 }, readerModel: { saved: null, serverDefault: 'claude-sonnet-5-5' as const, choices: CARD_READER_MODELS } }) },
+    changeCardReaderLimit: record(ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 50 }, dailyLimit: { saved: 50, serverDefault: 100 }, readerModel: { saved: null, serverDefault: 'claude-sonnet-5-5' as const, choices: CARD_READER_MODELS } })),
+    changeCardReaderModel: record(ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-haiku-5-5' as const, today: { reads: 3, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 }, readerModel: { saved: 'claude-haiku-5-5' as const, serverDefault: 'claude-sonnet-5-5' as const, choices: CARD_READER_MODELS } })),
     saveAnthropicKey: { execute: async (input) => (asked.push(input), ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' } })) },
     removeAnthropicKey: record(ok({ key: { set: false, savedAt: null } })),
     listProblems: record(feed),
@@ -60,7 +62,7 @@ const answer = async (r: Response) => [r.status, await r.json()];
 describe('admin routes', () => {
   it('are for administrators only, checked before the request is read', async () => {
     const { base, asked } = await setUp();
-    for (const [method, path] of [['GET', '/admin/overview'], ['GET', '/admin/pricing'], ['PUT', '/admin/pricing'], ['PUT', '/admin/pricing/method'], ['PUT', '/admin/pricing/pricecharting-token'], ['DELETE', '/admin/pricing/pricecharting-token'], ['GET', '/admin/card-reader'], ['PUT', '/admin/card-reader/limit'], ['PUT', '/admin/card-reader/key'], ['DELETE', '/admin/card-reader/key'], ['GET', '/admin/problems'], ['POST', '/admin/problems/seen'], ['GET', '/admin/logs'], ['GET', '/admin/logs/files/2026-10-03.jsonl']] as const) {
+    for (const [method, path] of [['GET', '/admin/overview'], ['GET', '/admin/pricing'], ['PUT', '/admin/pricing'], ['PUT', '/admin/pricing/method'], ['PUT', '/admin/pricing/pricecharting-token'], ['DELETE', '/admin/pricing/pricecharting-token'], ['GET', '/admin/card-reader'], ['PUT', '/admin/card-reader/limit'], ['PUT', '/admin/card-reader/model'], ['PUT', '/admin/card-reader/key'], ['DELETE', '/admin/card-reader/key'], ['GET', '/admin/problems'], ['POST', '/admin/problems/seen'], ['GET', '/admin/logs'], ['GET', '/admin/logs/files/2026-10-03.jsonl']] as const) {
       const r = await fetch(`${base}${path}`, as('editor', method === 'GET' || method === 'DELETE' ? { method } : json({}, method)));
       assert.deepEqual(await answer(r), [403, { error: 'Only administrators can do this.', code: 'forbidden' }], `${method} ${path}`);
       assert.equal((await fetch(`${base}${path}`, { method })).status, 401);
@@ -99,7 +101,7 @@ describe('admin routes', () => {
   it("show, save and remove the Anthropic key, never answering with the key", async () => {
     const KEY = 'sk-ant-test-' + 'x'.repeat(24);
     const { base, asked, routes } = await setUp();
-    assert.deepEqual(await answer(await fetch(`${base}/admin/card-reader`, as('admin'))), [200, { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 } }]);
+    assert.deepEqual(await answer(await fetch(`${base}/admin/card-reader`, as('admin'))), [200, { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 }, readerModel: { saved: null, serverDefault: 'claude-sonnet-5-5', choices: CARD_READER_MODELS } }]);
     const saved = await fetch(`${base}/admin/card-reader/key`, as('admin', json({ key: KEY }, 'PUT')));
     assert.deepEqual(await answer(saved), [200, { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' } }]);
     assert.deepEqual(asked, [{ actor: 'justin', body: { key: KEY } }]);
@@ -128,6 +130,18 @@ describe('admin routes', () => {
     assert.equal((await fetch(`${bad.base}/admin/card-reader/limit`, as('admin', json({ limit: 99999 }, 'PUT')))).status, 400);
     const gone = await setUp({ changeCardReaderLimit: { execute: () => err({ code: 'CARD_READER_UNAVAILABLE' as const }) } });
     assert.equal((await fetch(`${gone.base}/admin/card-reader/limit`, as('admin', json({ limit: 5 }, 'PUT')))).status, 503);
+  });
+
+  it('choose the model that reads scanned cards', async () => {
+    const { base, asked } = await setUp();
+    const r = await fetch(`${base}/admin/card-reader/model`, as('admin', json({ model: 'claude-haiku-5-5' }, 'PUT')));
+    assert.equal(r.status, 200);
+    assert.equal(((await r.json()) as { model: unknown }).model, 'claude-haiku-5-5');
+    assert.deepEqual(asked, [{ actor: 'justin', body: { model: 'claude-haiku-5-5' } }]);
+    const bad = await setUp({ changeCardReaderModel: { execute: () => err({ code: 'INVALID_SETTING' as const, message: 'Invalid option' }) } });
+    assert.equal((await fetch(`${bad.base}/admin/card-reader/model`, as('admin', json({ model: 'gpt-4o' }, 'PUT')))).status, 400);
+    const gone = await setUp({ changeCardReaderModel: { execute: () => err({ code: 'CARD_READER_UNAVAILABLE' as const }) } });
+    assert.equal((await fetch(`${gone.base}/admin/card-reader/model`, as('admin', json({ model: null }, 'PUT')))).status, 503);
   });
 
   it('list problems (all with ?all=1) and mark them seen', async () => {

@@ -17,7 +17,7 @@ function setUp(o: { readonly key?: string | null; readonly limit?: number } = {}
   const settings = new MemoryAdminSettings();
   const logged: string[] = [];
   const clock = { now: () => new Date('2026-10-03T12:00:00.000Z') };
-  const deps = { key, reader, counter, clock, log: { info: (m: string) => void logged.push(`info ${m}`), warn: (m: string) => void logged.push(`warn ${m}`) }, settings, defaultLimit: o.limit ?? 100 };
+  const deps = { key, reader, counter, clock, log: { info: (m: string) => void logged.push(`info ${m}`), warn: (m: string) => void logged.push(`warn ${m}`) }, settings, defaultLimit: o.limit ?? 100, defaultModel: 'claude-sonnet-5-5' as const };
   return { reader, counter, settings, logged, read: new ReadCardPhoto(deps), show: new ShowPhotoReader(deps) };
 }
 
@@ -27,8 +27,19 @@ describe('reading a card photo with Claude', () => {
     const r = await a.read.execute({ actor: 'ash', bytes: JPEG });
     assert.deepEqual(r, { ok: true, value: { reading: { name: 'Pikachu', setCode: 'SVI', number: '063/198', language: 'en' }, readsLeft: 99 } });
     assert.deepEqual(a.counter.saved, { day: '2026-10-03', reads: 1 });
-    assert.deepEqual(a.logged, ['info ash read a card photo with Claude (1 of 100 today)']);
+    assert.deepEqual(a.logged, ['info ash read a card photo with Claude (claude-sonnet-5-5, 1 of 100 today)']);
     assert.equal(a.reader.asked[0]?.key, KEY);
+    assert.equal(a.reader.asked[0]?.model, 'claude-sonnet-5-5');
+  });
+
+  it('reads with the model an administrator saved, from the next scan on, and the default again once it is cleared', async () => {
+    const a = setUp();
+    a.settings.set({ cardReaderModel: 'claude-haiku-5-5' });
+    await a.read.execute({ actor: 'ash', bytes: JPEG });
+    a.settings.set({ cardReaderModel: null });
+    await a.read.execute({ actor: 'ash', bytes: JPEG });
+    assert.deepEqual(a.reader.asked.map((q) => q.model), ['claude-haiku-5-5', 'claude-sonnet-5-5']);
+    assert.match(a.logged[0] ?? '', /\(claude-haiku-5-5, 1 of 100 today\)/);
   });
 
   it('is off without a key, and asks nobody', async () => {
@@ -132,7 +143,7 @@ describe('whether reading with Claude is on', () => {
     assert.deepEqual(a.show.execute(), { available: true, readsLeft: 3 });
     const r = await a.read.execute({ actor: 'ash', bytes: JPEG });
     assert.ok(r.ok && r.value.readsLeft === 2);
-    assert.deepEqual(a.logged, ['info ash read a card photo with Claude (3 of 5 today)']);
+    assert.deepEqual(a.logged, ['info ash read a card photo with Claude (claude-sonnet-5-5, 3 of 5 today)']);
   });
 
   it('is off when the saved limit is 0, and back on when it is raised', () => {

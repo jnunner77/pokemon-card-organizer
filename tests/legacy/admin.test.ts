@@ -142,7 +142,7 @@ describe('people and sign-in', () => {
   });
 
   it('lets administrators change the daily limit of readings with Claude, kept across restarts and away from editors', async () => {
-    const cardReader = () => ({ key: new MemoryTokenVault(), api: Object.assign(new FakeCardPhotoReader(), { check: new FakeAnthropicAccount().check }), counter: new MemoryReadCounter(), model: 'claude-sonnet-5-5', defaultLimit: 3 });
+    const cardReader = () => ({ key: new MemoryTokenVault(), api: Object.assign(new FakeCardPhotoReader(), { check: new FakeAnthropicAccount().check }), counter: new MemoryReadCounter(), defaultModel: 'claude-sonnet-5-5' as const, defaultLimit: 3 });
     const app = makeApp({ cardReader: cardReader() });
     const admin = await signIn(app, 'admin', 'start password 1');
     await addUser(admin, 'brock', 'editor');
@@ -164,6 +164,39 @@ describe('people and sign-in', () => {
     const back = (await again.put('/api/admin/card-reader/limit').send({ limit: null }).expect(200)).body;
     expect(back.today.limit).toBe(3);
     expect(back.dailyLimit.saved).toBeNull();
+  });
+
+  it('lets administrators choose the model that reads scanned cards, kept across restarts and away from editors', async () => {
+    const make = () => {
+      const api = Object.assign(new FakeCardPhotoReader(), { check: new FakeAnthropicAccount().check });
+      const key = new MemoryTokenVault();
+      key.write('sk-ant-test-' + 'x'.repeat(24));
+      return { api, key, counter: new MemoryReadCounter(), defaultModel: 'claude-sonnet-5-5' as const, defaultLimit: 3 };
+    };
+    const first = make();
+    const app = makeApp({ cardReader: first });
+    const admin = await signIn(app, 'admin', 'start password 1');
+    await addUser(admin, 'brock', 'editor');
+    await addUser(admin, 'misty', 'viewer');
+    const editor = await signIn(app, 'brock', 'a good password');
+    const viewer = await signIn(app, 'misty', 'a good password');
+    const shown = (await admin.get('/api/admin/card-reader').expect(200)).body;
+    expect(shown.model).toBe('claude-sonnet-5-5');
+    expect(shown.readerModel.saved).toBeNull();
+    expect(shown.readerModel.choices.map((m: { id: string }) => m.id)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2']);
+    expect((await admin.put('/api/admin/card-reader/model').send({ model: 'claude-haiku-5-5' }).expect(200)).body.model).toBe('claude-haiku-5-5');
+    await editor.put('/api/admin/card-reader/model').send({ model: 'claude-opus-5-5' }).expect(403);
+    await viewer.put('/api/admin/card-reader/model').send({ model: 'claude-opus-5-5' }).expect(403);
+    await admin.put('/api/admin/card-reader/model').send({ model: 'gpt-4o' }).expect(400);
+    await admin.put('/api/admin/card-reader/model').send({ model: 5 }).expect(400);
+    await admin.put('/api/admin/card-reader/model').send({ model: 'claude-haiku-5-5', more: 1 }).expect(400);
+    const second = make();
+    const restarted = makeApp({ cardReader: second, config: new Config(dir) });
+    const again = await signIn(restarted, 'admin', 'start password 1');
+    expect((await again.get('/api/admin/card-reader').expect(200)).body.readerModel).toMatchObject({ saved: 'claude-haiku-5-5', serverDefault: 'claude-sonnet-5-5' });
+    const back = (await again.put('/api/admin/card-reader/model').send({ model: null }).expect(200)).body;
+    expect(back.model).toBe('claude-sonnet-5-5');
+    expect(back.readerModel.saved).toBeNull();
   });
 
   it('keeps open trades to editors and administrators, and from viewers\' live updates', async () => {

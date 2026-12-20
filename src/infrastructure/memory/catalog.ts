@@ -277,10 +277,10 @@ export class MemoryReadCounter implements PhotoReadCounter {
 export class FakeCardPhotoReader implements CardPhotoReader {
   answer: PhotoReadAnswer = { outcome: 'read', raw: { name: 'Pikachu', setCode: 'SVI', number: '063/198', language: 'en' } };
   failure: Error | null = null;
-  readonly asked: { readonly bytes: Uint8Array; readonly key: string }[] = [];
+  readonly asked: { readonly bytes: Uint8Array; readonly key: string; readonly model: string }[] = [];
 
-  async read(jpeg: Uint8Array, key: string): Promise<PhotoReadAnswer> {
-    this.asked.push({ bytes: jpeg, key });
+  async read(jpeg: Uint8Array, key: string, model: string): Promise<PhotoReadAnswer> {
+    this.asked.push({ bytes: jpeg, key, model });
     if (this.failure) throw this.failure;
     return this.answer;
   }

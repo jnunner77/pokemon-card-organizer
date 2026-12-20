@@ -1,4 +1,5 @@
 import type { AdminSettingsStore, TokenVault } from '../admin/ports.ts';
+import { type CardReaderModelId, cardReaderModelNow } from '#domain/catalog/card-reader-models.ts';
 import { type CardReading, cardReadingFrom, checkCardPhoto, type NotAJpeg, type NotRead } from '#domain/catalog/card-reading.ts';
 import { type DailyLimitReached, dailyLimitNow, spendRead } from '#domain/catalog/photo-reads.ts';
 import { err, ok, type Result } from '#shared/result.ts';
@@ -24,6 +25,8 @@ export interface ReadCardPhotoDeps {
   readonly settings: Pick<AdminSettingsStore, 'get'>;
   /** CARD_READER_DAILY_LIMIT: the limit until an administrator saves one. */
   readonly defaultLimit: number;
+  /** CARD_READER_MODEL: the model until an administrator saves one. */
+  readonly defaultModel: CardReaderModelId;
 }
 
 /**
@@ -45,12 +48,13 @@ export class ReadCardPhoto {
     const photo = checkCardPhoto(input.bytes);
     if (!photo.ok) return photo;
     const limit = dailyLimitNow(d.settings.get().cardReaderDailyLimit, d.defaultLimit);
+    const model = cardReaderModelNow(d.settings.get().cardReaderModel, d.defaultModel);
     const spent = spendRead(d.counter.load(), d.clock.now(), limit);
     if (!spent.ok) return spent;
     d.counter.save(spent.value);
     let answer;
     try {
-      answer = await d.reader.read(photo.value, key);
+      answer = await d.reader.read(photo.value, key, model);
     } catch (error) {
       if (!(error instanceof SourceUnavailable)) throw error;
       if (error.status === 401 || error.status === 403) {
@@ -62,7 +66,7 @@ export class ReadCardPhoto {
     if (answer.outcome === 'not-read') return err({ code: 'NOT_READ' });
     const reading = cardReadingFrom(answer.raw);
     if (!reading.ok) return reading;
-    d.log.info(`${input.actor} read a card photo with Claude (${spent.value.reads} of ${limit} today)`);
+    d.log.info(`${input.actor} read a card photo with Claude (${model}, ${spent.value.reads} of ${limit} today)`);
     return ok({ reading: reading.value, readsLeft: limit - spent.value.reads });
   }
 }

@@ -3,7 +3,7 @@ import { type CardPhotoReader, type PhotoReadAnswer, SourceUnavailable } from '#
 import type { Fetcher } from '../http/get.ts';
 
 // Anthropic's Messages API (https://api.anthropic.com), asked with Node's own fetch: the official
-// SDK would be a runtime dependency. It reads one photo of a card and answers in JSON, and the
+// SDK would be a runtime dependency. It reads one photo of a card with the model it's given and answers in JSON, and the
 // same class checks an API key when an administrator saves it (a free call that lists models).
 
 const HOST = 'https://api.anthropic.com';
@@ -43,19 +43,15 @@ async function problemOf(res: Response): Promise<string> {
 }
 
 export interface AnthropicOptions {
-  /** The model that reads the cards (claude-sonnet-5-5 by default in main.ts). */
-  readonly model: string;
   /** fetch, unless a test gives another. */
   readonly fetch?: Fetcher | undefined;
 }
 
 /** Claude reading card photos, and Anthropic checking API keys. */
 export class AnthropicApi implements CardPhotoReader, AnthropicAccount {
-  readonly #model: string;
   readonly #fetch: Fetcher;
 
-  constructor(o: AnthropicOptions) {
-    this.#model = o.model;
+  constructor(o: AnthropicOptions = {}) {
     this.#fetch = o.fetch ?? ((url, init) => globalThis.fetch(url, init));
   }
 
@@ -63,10 +59,11 @@ export class AnthropicApi implements CardPhotoReader, AnthropicAccount {
     return { 'x-api-key': key, 'anthropic-version': VERSION, 'content-type': 'application/json' };
   }
 
-  async read(jpeg: Uint8Array, key: string): Promise<PhotoReadAnswer> {
+  async read(jpeg: Uint8Array, key: string, model: string): Promise<PhotoReadAnswer> {
     const body = {
-      model: this.#model,
-      max_tokens: 2000,
+      model,
+      // Room for models that always think before answering (Claude Fable 5.2): the cap isn't billed, only what's used.
+      max_tokens: 4000,
       messages: [
         {
           role: 'user',

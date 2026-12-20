@@ -24,6 +24,8 @@ describe('AdminFile', () => {
     assert.equal(new AdminFile(dir).get().cardReaderDailyLimit, 7);
     new AdminFile(dir).set({ cardReaderDailyLimit: null });
     assert.equal(new AdminFile(dir).get().cardReaderDailyLimit, null);
+    new AdminFile(dir).set({ cardReaderModel: 'claude-opus-5-5' });
+    assert.equal(new AdminFile(dir).get().cardReaderModel, 'claude-opus-5-5');
   });
 
 

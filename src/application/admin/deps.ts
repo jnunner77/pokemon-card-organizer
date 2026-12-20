@@ -2,6 +2,7 @@ import type { AccountsHealth } from '../accounts/accounts-health.ts';
 import type { EnvPasswordWorks } from '../accounts/env-password-works.ts';
 import type { BackupHealth } from '../backups/backup-health.ts';
 import type { LedgerReader } from '../ledger/ledger-reader.ts';
+import type { CardReaderModelId } from '#domain/catalog/card-reader-models.ts';
 import type { ServerLog } from '../logging.ts';
 import type { PhotoReadCounter } from '../catalog/ports.ts';
 import type { PhotoStore } from '../photos/ports.ts';
@@ -39,7 +40,8 @@ export interface AdminDeps {
     readonly key: TokenVault;
     readonly account: AnthropicAccount;
     readonly counter: PhotoReadCounter;
-    readonly model: string;
+    /** CARD_READER_MODEL: the model until an administrator saves one. */
+    readonly defaultModel: CardReaderModelId;
     /** CARD_READER_DAILY_LIMIT: the limit until an administrator saves one. */
     readonly defaultLimit: number;
   } | null;

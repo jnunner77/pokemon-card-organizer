@@ -949,7 +949,7 @@ when you've rearranged the binder and want to keep the new layout instead.
   **Claude reads first.** When an administrator has saved an Anthropic API key (*Administration →
   Scan*), the daily limit isn't 0 and readings are left today, an editor's scan sends the photo of the
   whole card (one JPEG, at most 1568 px across and 2 MB) to the binder's server, which asks Claude
-  (Claude Sonnet 5.5 by default, `CARD_READER_MODEL`) for the card's name, set code, number and
+  (Claude Sonnet 5.5 by default; the model is chosen under *Administration → Scan*) for the card's name, set code, number and
   language. The panel says "Reading with Claude…" for a few seconds, then what Claude read goes in
   the box and is searched, and the note begins "Read by Claude". The scan panel says that card photos
   are sent to Anthropic and that the binder doesn't keep them.
@@ -978,7 +978,17 @@ when you've rearranged the binder and want to keep the new layout instead.
   UTC day; the count isn't reset. *Use the server's default* clears the saved limit. It is saved in
   `admin.json`, so it survives restarts and restoring a backup, and each change is written to the
   admin log. The API is `PUT /api/admin/card-reader/limit` with `{ "limit": 250 }` or
-  `{ "limit": null }` (administrators only; anything else is a 400).
+  `{ "limit": null }` (administrators only; anything else is a 400). With a limit above 0, the form
+  also shows the most a day could cost at that limit with the model in use.
+  **The model** is chosen in the same tab, with no restart: *Model* offers Claude Haiku 5.5 (under
+  $0.001 a reading), Claude Sonnet 5.5 (about $0.01), Claude Opus 5.5 (about $0.02) and Claude Fable
+  5.2 (about $0.04); the costs are rough. It applies from the next scan, and the tab says whether the
+  model in use was set there or is the server's default (`CARD_READER_MODEL`). *Use the server's
+  default* clears the saved choice. It is saved in `admin.json` like the limit and each change is
+  written to the admin log. The API is `PUT /api/admin/card-reader/model` with
+  `{ "model": "claude-haiku-5-5" }` or `{ "model": null }` (administrators only; a model that isn't
+  on the list is a 400). Every listed model reads a card; a refusal, or an answer that runs out of
+  room, falls back to the phone as before.
 - **Scan several cards** (**Scan cards**, next to *+ Add card* on a binder or display case; editors
   only): opens a full-screen scanner that keeps the camera on. Each tap of **Read card** (or each
   photo chosen) adds a row to the list at once ("Reading…") and the next card can be lined up straight
@@ -1246,7 +1256,7 @@ the existing free Google Cloud VM, at `binder.nunner.duckdns.org`).
 | `TZ` | `America/Vancouver` | Calendar for the price log and the daily run |
 | `PRICE_UPDATE_HOUR` | `5` | Daily update starts after this hour |
 | `PRICECHARTING_DAILY_LIMIT` | `2000` | Most PriceCharting API calls a day (UTC), counted across restarts |
-| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The Claude model that reads scanned cards first (*Administration → Scan*); the phone reads them when Claude can't |
+| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The server's default for the Claude model that reads scanned cards first, used until an administrator chooses one under *Administration → Scan*; one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2`, anything else stops the server starting; the phone reads them when Claude can't |
 | `CARD_READER_DAILY_LIMIT` | `100` | The server's default for the most readings with Claude a day (UTC), used until an administrator sets one under Administration → Scan; counted across restarts; about $0.01 each, and each editor's scan uses one. `0` turns reading with Claude off; anything but a whole number stops the server starting |
 | `PRICE_UPDATES` | `on` | `off` turns automatic prices and pictures off |
 | `CARD_LOOKUPS` | `on` | `off` turns card details lookups (TCGdex) off, and *Find a card*'s Any card |

@@ -159,7 +159,8 @@ export type PhotoReadAnswer = { readonly outcome: 'read'; readonly raw: unknown 
  * SourceUnavailable when it doesn't answer, with the status 401 or 403 when it refuses the key.
  */
 export interface CardPhotoReader {
-  read(jpeg: Uint8Array, key: string): Promise<PhotoReadAnswer>;
+  /** `model` is the model's id as Anthropic knows it; the use case picks it from the listed models. */
+  read(jpeg: Uint8Array, key: string, model: string): Promise<PhotoReadAnswer>;
 }
 
 /** How many readings were made today, kept across restarts. */
