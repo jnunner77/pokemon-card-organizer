@@ -934,7 +934,9 @@ when you've rearranged the binder and want to keep the new layout instead.
   what was read and a note asks you to type the number. A photo can't tell holo from reverse holo, so
   choose the printing before adding. Language marks (EN), regulation marks, rarity letters and
   copyright years are ignored, Japanese set codes (SV2a) are read, and the search uses the English or
-  Japanese choice beside the box. Where the camera can't be opened (it needs https or localhost, and
+  Japanese choice beside the box. The camera is asked for its sharpest 4:3 picture, keeps focusing and
+  zooms in to 2× where the browser allows it, so hold the card about 15 cm away; the small line under
+  the camera shows the picture's size and zoom (like "Camera 3024 × 4032 · 2× zoom"). Where the camera can't be opened (it needs https or localhost, and
   permission), **Take or choose a photo** reads a whole photo of the card instead. The camera turns
   off on Cancel, after reading, when Find a card closes and when the page is hidden.
   **Claude reads first.** When an administrator has saved an Anthropic API key (*Administration →
@@ -965,7 +967,9 @@ when you've rearranged the binder and want to keep the new layout instead.
   only): opens a full-screen scanner that keeps the camera on. Each tap of **Read card** (or each
   photo chosen) adds a row to the list at once ("Reading…") and the next card can be lined up straight
   away; the rows are read one at a time, in order, the same way as *Scan a card* (Claude first, the
-  phone as the backup). Each row ends up as the card found (picture, name, set and number), several
+  phone as the backup). The camera is set up the same way (sharp 4:3 picture, continuous focus, 2×
+  zoom where supported, with the size and zoom shown under it), and the zoom is set again after
+  **Turn the camera on**. Each row ends up as the card found (picture, name, set and number), several
   matches to tap one of, no match or no number read (a search box in the row with what was read:
   change it and press Enter or *Search*), or failed (*Try again*), and **✕** removes a row. In a
   binder the cards go in **Start at Page / Pocket** (the binder's first empty pocket to begin with,

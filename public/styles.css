@@ -794,6 +794,8 @@ tbody tr.sel{background:var(--accent-soft)}
 .scan-frame{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);height:86%;aspect-ratio:63/88;border:2px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 999px rgb(0 0 0/.45);box-sizing:border-box;pointer-events:none}
 .scan-strip{position:absolute;left:0;right:0;bottom:0;height:14%;border-top:2px solid var(--accent);background:rgba(255,255,255,.18);border-radius:0 0 8px 8px}
 .scan-acts{display:flex;flex-wrap:wrap;gap:8px}
+.scan-caminfo{font-size:12px;opacity:.75;margin:0}
+.scan-caminfo[hidden]{display:none}
 @media (max-width:640px){
   .scan-view{max-height:58vh}
   .scan-acts .btn{flex:1 1 100%;justify-content:center;text-align:center}
