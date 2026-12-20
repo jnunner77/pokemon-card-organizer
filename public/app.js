@@ -5007,9 +5007,9 @@ async function scanPasses(canvas){
   return second.number ? second : first;
 }
 /* Claude reads the whole card's photo first (when there is one), then the phone reads the strip if Claude couldn't. */
-async function scanRead(strip, photo, gen){
+async function scanRead(strip, {photo, why: firstWhy}, gen){
   SCAN.busy = true; scanSync();
-  const live = () => SCAN.open && gen===SCAN.gen; let why = "";
+  const live = () => SCAN.open && gen===SCAN.gen; let why = firstWhy;
   if(photo){
     SCAN.label = ""; scanSay("Reading with Claude…");
     const c = await scanAskClaude(photo); if(!live()) return;
@@ -5029,9 +5029,7 @@ async function scanRead(strip, photo, gen){
   }
 }
 /* One request to Claude, never thrown: {r, why} (see BinderScan.fromClaude). A late answer is dropped by the caller; the reading is still counted by the server. */
-async function scanAskClaude(photo){
-  const blob = await photo;
-  if(!blob) return {r:null, why:"Claude unavailable: the photo couldn't be prepared"};
+async function scanAskClaude(blob){
   let res;
   try{
     res = await window.BinderScan.inTime(window.ledgerApi.call("POST", "api/lookup/photo-reader", blob, "image/jpeg"), CLAUDE_WAIT_MS);
@@ -5048,11 +5046,17 @@ function scanJpeg(canvas){
 }
 /* Whether the whole card's picture should be drawn now: Claude is on, or may turn out to be (an editor whose answer isn't in yet). */
 const scanWantWhole = () => claudeOn() || (canEdit() && !SCAN.claudeKnown);
-/* After the picture is drawn: waits (at most 3 s) for the answer on whether Claude reads, then makes the JPEG only if it does. Null when the scan was closed meanwhile. */
+/* After the picture is drawn: waits (at most 3 s) for the answer on whether Claude reads, then makes the JPEG only if it does.
+   {photo: the JPEG or null, why: what the note says if the phone has to read, "" when Claude was never in play}; null when the scan was closed meanwhile. */
 async function scanPhotoIfClaude(whole, gen){
   if(whole && !SCAN.claudeKnown) await window.BinderScan.inTime(SCAN.claudeReady, 3000).catch(() => {});
   if(!SCAN.open || gen!==SCAN.gen) return null;
-  return whole && claudeOn() ? scanJpeg(whole) : null;
+  if(!whole) return {photo:null, why:""};
+  if(!SCAN.claudeKnown) return {photo:null, why:"couldn't check whether Claude is available"};
+  if(!claudeOn()) return {photo:null, why:""};
+  const photo = await scanJpeg(whole);
+  if(!SCAN.open || gen!==SCAN.gen) return null;
+  return photo ? {photo, why:""} : {photo:null, why:"Claude unavailable: the photo couldn't be prepared"};
 }
 async function scanCapture(){
   const v = $("#scanVideo"), f = $("#scanFrame");
@@ -5072,9 +5076,9 @@ async function scanCapture(){
     whole.getContext("2d").drawImage(v, w.sx, w.sy, w.sw, w.sh, 0, 0, d.w, d.h);
   }
   SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
-  const photo = await scanPhotoIfClaude(whole, gen);
-  if(!SCAN.open || gen!==SCAN.gen) return;
-  await scanRead(canvas, photo, gen);
+  const got = await scanPhotoIfClaude(whole, gen);
+  if(!got) return;
+  await scanRead(canvas, got, gen);
 }
 async function scanFile(file){
   if(SCAN.busy || !SCAN.open) return;
@@ -5096,9 +5100,9 @@ async function scanFile(file){
     whole.getContext("2d").drawImage(bmp, 0, 0, d.w, d.h);
   }
   bmp.close();
-  const photo = await scanPhotoIfClaude(whole, gen);
-  if(!SCAN.open || gen!==SCAN.gen) return;
-  await scanRead(canvas, photo, gen);
+  const got = await scanPhotoIfClaude(whole, gen);
+  if(!got) return;
+  await scanRead(canvas, got, gen);
 }
 /* What was read goes in the Any card search box, and is searched unless there's no number to search for. */
 function scanResult(r, by, why){
