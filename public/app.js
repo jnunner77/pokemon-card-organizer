@@ -291,14 +291,26 @@ function renderStats(){
   $("#vArrange").setAttribute("aria-pressed", S.view==="arrange");
   $("#vArrange").hidden = S.me?.user?.role==="viewer" || isCase(curBinder());
 }
+/* the selection bar's Select buttons: a binder's page view offers page and binder, everything else what is shown */
+const pickScopes = () => {
+  const b = curBinder(), paged = S.view==="pages" && !!b && !isCase(b);
+  return { paged, buttons: window.BinderPickAll.buttons({ paged, pageIds: S.shown, binderIds: paged ? cardsIn(b.id).map(c=>c.id) : [], pick: S.pick }) };
+};
+const pickAllBtn = s => {
+  const b = curBinder(), word = s.on ? "Clear" : "Select";
+  const title = s.scope==="page" ? `${word} every card on this page`
+    : s.scope==="binder" ? (s.on ? "Clear every card in this binder" : `Select all ${s.ids.length} cards in ${esc(b?.name||"this binder")}, on every page`)
+    : `${word} every card shown`;
+  return `<button class="btn sm" type="button" data-pickall="${s.scope}" ${s.ids.length?"":"disabled"} title="${title}">${s.label}</button>`;
+};
 function pickBar(){
   if(!S.pick) return "";
-  const n = S.pick.size, allOn = S.shown.length && S.shown.every(id=>S.pick.has(id));
+  const n = S.pick.size, ps = pickScopes(), off = ps.paged ? window.BinderPickAll.offPage(S.pick, S.shown) : 0;
   const t = window.BinderPickTotal.total(pickedCards(), valueOf, owned), note = window.BinderPickTotal.note(t);
   const right = S.pickConfirm
     ? `<span class="confirm">Delete ${n} card${n===1?"":"s"} and their price history? <button class="btn sm danger solid" type="button" id="pickDelYes">Delete ${n}</button><button class="btn sm" type="button" id="pickDelNo">Keep</button></span>`
-    : `<button class="btn sm" type="button" id="pickAll">${allOn?"Clear all":"Select all"}</button><button class="btn sm" type="button" id="pickCancel">Cancel</button><button class="btn sm primary" type="button" id="pickSell" ${nSellable()?"":"disabled"}>Quick sell${nSellable()?` ${nSellable()}`:""}</button><button class="btn sm" type="button" id="pickStatus" ${n?"":"disabled"} title="Set these cards' status: listed for sale, out for grading, back in the binder…">Status${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickPrice" ${n?"":"disabled"} title="Set the price guests see for these cards (the market price is still tracked)">Price${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickMove" ${n?"":"disabled"} title="Move to another binder, at the end or in a pocket you choose">Move${n?` ${n}`:""}</button>${pickUnits().length===2?`<button class="btn sm" type="button" id="pickSwap" title="The two selected cards (or pockets) trade places">Swap</button>`:""}<button class="btn sm" type="button" id="pickPh" ${n?"":"disabled"} title="${pickAllPh()?"You have these cards now: count them in your totals":"Hold these pockets for cards you don't have yet: not counted in your totals"}">${pickAllPh()?"Owned":"Placeholder"}${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickOwner" ${n?"":"disabled"} title="Set who these cards belong to">Owner${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickWatch" ${n?"":"disabled"} title="Get an email when these cards reach a price to buy or sell at">Watch${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickDup" ${n?"":"disabled"}>Duplicate${n?` ${n}`:""}</button><button class="btn sm danger solid" type="button" id="pickDel" ${n?"":"disabled"}>Delete${n?` ${n}`:""}</button>`;
-  return `<div class="pickbar" role="toolbar" aria-label="Selection"><span class="cnt">${n} selected${n ? ` <span class="picksum">· ${money(t.sum)}</span>${note ? ` <small class="picknote" title="Unpriced cards have no market price yet. Placeholders, sold or traded cards and watchlist-only cards aren't counted, as in Est. value held.">${esc(note)}</small>` : ""}` : ""}</span>${right}</div>`;
+    : `${ps.buttons.map(pickAllBtn).join("")}<button class="btn sm" type="button" id="pickCancel">Cancel</button><button class="btn sm primary" type="button" id="pickSell" ${nSellable()?"":"disabled"}>Quick sell${nSellable()?` ${nSellable()}`:""}</button><button class="btn sm" type="button" id="pickStatus" ${n?"":"disabled"} title="Set these cards' status: listed for sale, out for grading, back in the binder…">Status${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickPrice" ${n?"":"disabled"} title="Set the price guests see for these cards (the market price is still tracked)">Price${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickMove" ${n?"":"disabled"} title="Move to another binder, at the end or in a pocket you choose">Move${n?` ${n}`:""}</button>${pickUnits().length===2?`<button class="btn sm" type="button" id="pickSwap" title="The two selected cards (or pockets) trade places">Swap</button>`:""}<button class="btn sm" type="button" id="pickPh" ${n?"":"disabled"} title="${pickAllPh()?"You have these cards now: count them in your totals":"Hold these pockets for cards you don't have yet: not counted in your totals"}">${pickAllPh()?"Owned":"Placeholder"}${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickOwner" ${n?"":"disabled"} title="Set who these cards belong to">Owner${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickWatch" ${n?"":"disabled"} title="Get an email when these cards reach a price to buy or sell at">Watch${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickDup" ${n?"":"disabled"}>Duplicate${n?` ${n}`:""}</button><button class="btn sm danger solid" type="button" id="pickDel" ${n?"":"disabled"}>Delete${n?` ${n}`:""}</button>`;
+  return `<div class="pickbar" role="toolbar" aria-label="Selection"><span class="cnt">${n} selected${off ? ` <span class="pickoff">· ${off} on other pages</span>` : ""}${n ? ` <span class="picksum">· ${money(t.sum)}</span>${note ? ` <small class="picknote" title="Unpriced cards have no market price yet. Placeholders, sold or traded cards and watchlist-only cards aren't counted, as in Est. value held.">${esc(note)}</small>` : ""}` : ""}</span>${right}</div>`;
 }
 const nSellable = () => S.pick ? [...S.pick].filter(id => { const c = S.cards.find(x=>x.id===id); return c && owned(c); }).length : 0;
 /* the selection's placeholder button: mark them all, or all owned when every one is a placeholder */
@@ -427,7 +439,7 @@ function renderMainInner(){
       <div class="pageinfo">
         <span><b>${filled}</b> of ${n} pockets filled${pageCards.length!==filled?` · ${pageCards.length} cards`:""}</span>
         <span>Page value <b>${money(pst.val)}</b></span>
-        <span class="hint">${n}-pocket pages. Tap a card to price it or move it. Tap an empty pocket to add one. Tap Photos to flip through every picture full screen. Swipe left or right on the page to flip pages. Press and hold a card to quick sell it, set its status (list it for sale) or move it to another binder, or to select several to sell, list, price for guests, move, mark as placeholders, duplicate or delete. Press and hold a card's status badge to change just its status.${keyHint(n)}</span>
+        <span class="hint">${n}-pocket pages. Tap a card to price it or move it. Tap an empty pocket to add one. Tap Photos to flip through every picture full screen. Swipe left or right on the page to flip pages. Press and hold a card to quick sell it, set its status (list it for sale) or move it to another binder, or to select several (or a whole page or binder at once) to sell, list, price for guests, move, mark as placeholders, duplicate or delete. Press and hold a card's status badge to change just its status.${keyHint(n)}</span>
       </div>
     </aside></div>`;
 }
@@ -4278,7 +4290,7 @@ document.addEventListener("click", e => {
   if(suppressClick){ suppressClick=false; if(t.closest("[data-card]")){ e.preventDefault(); return; } }
   if(S.pick){
     if(t.closest("#pickCancel")) return endPick();
-    if(t.closest("#pickAll")){ const allOn = S.shown.every(id=>S.pick.has(id)); S.shown.forEach(id=> allOn?S.pick.delete(id):S.pick.add(id)); S.pickConfirm=false; S.kb=null; return renderMain(); }
+    const pa = t.closest("[data-pickall]"); if(pa){ const sc = pickScopes().buttons.find(x=>x.scope===pa.dataset.pickall); if(sc) togglePick(sc.ids); return renderMain(); }
     if(t.closest("#pickDel")){ S.pickConfirm=true; return renderMain(); }
     if(t.closest("#pickDelNo")){ S.pickConfirm=false; return renderMain(); }
     if(t.closest("#pickDelYes")) return void deletePicked();

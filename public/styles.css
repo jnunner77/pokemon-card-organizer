@@ -416,6 +416,7 @@ tbody tr.sel{background:var(--accent-soft)}
 .pickbar .cnt{font-weight:700;font-family:var(--f-mono);margin-right:auto}
 .pickbar .confirm{color:var(--ink)}
 .pickbar .picksum{white-space:nowrap}
+.pickbar .pickoff{font-weight:400;color:var(--ink-3);white-space:nowrap}
 .pickbar .picknote{font-weight:400;color:var(--ink-3);white-space:nowrap}
 @media (max-width:640px){.pickbar .cnt{flex-basis:100%}}
 .pocket .tick,.rowtick{display:none}
