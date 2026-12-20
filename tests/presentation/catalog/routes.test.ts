@@ -345,6 +345,12 @@ describe('reading a scanned card with Claude', () => {
     assert.deepEqual(r.asked, []);
   });
 
+  it('are off when the reader says so, as with a daily limit of 0', async () => {
+    const r = reader();
+    const { base } = await setUp({}, false, { ...r.photoReader, show: { execute: () => ({ available: false, readsLeft: 0 }) } } as NonNullable<CatalogRouteDeps['photoReader']>);
+    assert.deepEqual(await answer(await fetch(`${base}/lookup/photo-reader`, as('editor'))), [200, { available: false, readsLeft: 0 }]);
+  });
+
   it('refuse a photo over 2 MB', async () => {
     const r = reader();
     const { base } = await setUp({}, false, r.photoReader);
