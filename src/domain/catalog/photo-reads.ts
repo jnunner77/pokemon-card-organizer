@@ -28,7 +28,12 @@ export function spendRead(saved: ReadsToday | null, now: Date, limit: number): R
 
 export const DEFAULT_DAILY_LIMIT = 100;
 
-/** CARD_READER_DAILY_LIMIT: 100 when unset or empty, else a whole number of readings a day, 0 meaning none at all. */
+/** The limit in effect: the one an administrator saved, else the server's default (CARD_READER_DAILY_LIMIT). */
+export function dailyLimitNow(saved: number | null | undefined, serverDefault: number): number {
+  return saved ?? serverDefault;
+}
+
+/** CARD_READER_DAILY_LIMIT, the server's default until an administrator saves a limit: 100 when unset or empty, else a whole number of readings a day, 0 meaning none at all. */
 export function dailyLimitFrom(text: string | undefined): Result<number, { readonly code: 'INVALID_DAILY_LIMIT' }> {
   const t = (text ?? '').trim();
   if (t === '') return ok(DEFAULT_DAILY_LIMIT);

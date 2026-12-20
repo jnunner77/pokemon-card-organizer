@@ -1,6 +1,6 @@
-import type { TokenVault } from '../admin/ports.ts';
+import type { AdminSettingsStore, TokenVault } from '../admin/ports.ts';
 import { type CardReading, cardReadingFrom, checkCardPhoto, type NotAJpeg, type NotRead } from '#domain/catalog/card-reading.ts';
-import { type DailyLimitReached, spendRead } from '#domain/catalog/photo-reads.ts';
+import { type DailyLimitReached, dailyLimitNow, spendRead } from '#domain/catalog/photo-reads.ts';
 import { err, ok, type Result } from '#shared/result.ts';
 import type { ActivityLog, Clock } from '../ports.ts';
 import { messageOf } from './errors.ts';
@@ -21,7 +21,9 @@ export interface ReadCardPhotoDeps {
   readonly counter: PhotoReadCounter;
   readonly clock: Clock;
   readonly log: ActivityLog;
-  readonly dailyLimit: number;
+  readonly settings: Pick<AdminSettingsStore, 'get'>;
+  /** CARD_READER_DAILY_LIMIT: the limit until an administrator saves one. */
+  readonly defaultLimit: number;
 }
 
 /**
@@ -42,7 +44,8 @@ export class ReadCardPhoto {
     if (key === null) return err({ code: 'READER_OFF' });
     const photo = checkCardPhoto(input.bytes);
     if (!photo.ok) return photo;
-    const spent = spendRead(d.counter.load(), d.clock.now(), d.dailyLimit);
+    const limit = dailyLimitNow(d.settings.get().cardReaderDailyLimit, d.defaultLimit);
+    const spent = spendRead(d.counter.load(), d.clock.now(), limit);
     if (!spent.ok) return spent;
     d.counter.save(spent.value);
     let answer;
@@ -59,7 +62,7 @@ export class ReadCardPhoto {
     if (answer.outcome === 'not-read') return err({ code: 'NOT_READ' });
     const reading = cardReadingFrom(answer.raw);
     if (!reading.ok) return reading;
-    d.log.info(`${input.actor} read a card photo with Claude (${spent.value.reads} of ${d.dailyLimit} today)`);
-    return ok({ reading: reading.value, readsLeft: d.dailyLimit - spent.value.reads });
+    d.log.info(`${input.actor} read a card photo with Claude (${spent.value.reads} of ${limit} today)`);
+    return ok({ reading: reading.value, readsLeft: limit - spent.value.reads });
   }
 }
