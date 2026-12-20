@@ -19,6 +19,7 @@
 <script src="language.js" defer></script>
 <script src="lookup.js" defer></script>
 <script src="scan.js" defer></script>
+<script src="scanbatch.js" defer></script>
 <script src="sales.js" defer></script>
 <script src="status.js" defer></script>
 <script src="picktotal.js" defer></script>
@@ -93,6 +94,7 @@
         <button class="btn ghost" id="btnSortBinder" type="button" title="Put this binder's cards in order of release date or price"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></svg>Sort</button>
         <button class="btn ghost" id="btnBinderSettings" type="button">Rename / edit binder</button>
         <button class="btn" id="btnAddSealed" type="button" title="Add a booster box, Elite Trainer Box, pack or tin, priced at TCGplayer's market price">+ Add sealed</button>
+        <button class="btn" id="btnScanCards" type="button" title="Scan several cards with the camera and add them in order"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>Scan cards</button>
         <button class="btn primary" id="btnAdd" type="button">+ Add card</button>
       </div>
     </div>
@@ -105,6 +107,7 @@
 <div id="drawerRoot"></div>
 <div id="modalRoot"></div>
 <div id="findRoot"></div>
+<div id="scanRoot"></div>
 <div id="lbRoot"></div>
 <div id="toastRoot"></div>
 </body>

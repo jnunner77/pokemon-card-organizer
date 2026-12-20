@@ -1195,3 +1195,52 @@ html.tblopen,html.tblopen body{overflow:hidden}
 /* a pocket holding different cards says so in words (not only in the badge's tooltip) */
 .pocket .mixedtag{position:absolute;left:0;right:0;bottom:0;z-index:2;background:var(--bad,#c0392b);color:#fff;font-size:10px;font-weight:700;line-height:1.2;text-align:center;padding:3px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pocket.mixed .cap{padding-bottom:22px}
+
+/* Scan cards: a full-screen scanner above the trade dialog and Find a card (and under the picture viewer and toasts) */
+.bscan{position:fixed;inset:0;z-index:33;display:flex;flex-direction:column;background:var(--surface);color:var(--ink);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+.bscan-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.bscan-head h2{margin:0;font-size:17px;min-width:0;overflow-wrap:anywhere}
+.bscan-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(280px,420px) minmax(0,1fr);gap:16px;padding:14px 16px;overflow:hidden}
+.bscan-cam,.bscan-listwrap{display:flex;flex-direction:column;gap:10px;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.bscan-cam .hint{margin:0}
+.bscan-cam .scan-view{max-height:46vh}
+.bscan-start{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-weight:600}
+.bscan-start input{width:64px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);padding:8px 9px;font-size:16px}
+.bscan-start .hint{font-weight:400}
+.bscan-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.bscan-row{display:grid;grid-template-columns:24px 44px minmax(0,1fr) auto;gap:4px 10px;align-items:start;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--surface)}
+.bscan-row.bscan-found{border-color:var(--good)}
+.bscan-row.bscan-none,.bscan-row.bscan-unread,.bscan-row.bscan-failed{border-color:var(--warn)}
+.bscan-no{font-family:var(--f-mono);font-size:12px;color:var(--ink-3);padding-top:4px}
+.bscan-row .thumb{width:44px;height:61px;object-fit:cover;border-radius:4px;background:var(--surface-2);display:block}
+.bscan-info{display:flex;flex-direction:column;gap:4px;min-width:0}
+.bscan-info b,.bscan-info .mono{overflow-wrap:anywhere}
+.bscan-info .hint{margin:0}
+.bscan-info select{max-width:100%;padding:8px 9px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);font-size:16px}
+.bscan-spot{font-family:var(--f-mono);font-size:12px;font-weight:600;color:var(--good)}
+.bscan-fix{display:flex;gap:6px}
+.bscan-fix input{flex:1;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);padding:8px 9px;font-size:16px}
+.bscan-hits{display:flex;flex-direction:column;gap:6px}
+.bscan-hit{display:flex;align-items:center;gap:8px;text-align:left;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:6px;color:inherit;font:inherit;cursor:pointer;min-height:44px}
+.bscan-hit>span:last-child{display:flex;flex-direction:column;min-width:0}
+.bscan-hit .thumb{width:32px;height:44px;flex:none}
+.bscan-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:10px 16px;border-top:1px solid var(--line);background:var(--surface)}
+.bscan-foot .hint{margin:0}
+.bscan-acts{display:flex;gap:8px}
+.hint.err{color:var(--bad)}
+@media (max-width:820px){
+  .bscan-body{display:flex;flex-direction:column;overflow-y:auto;gap:12px;padding:10px 12px}
+  .bscan-cam,.bscan-listwrap{overflow:visible;flex:none}
+  .bscan-cam .scan-view{max-height:40vh}
+}
+@media (max-width:640px){
+  .bscan-head{padding:8px 12px}
+  .bscan-cam .scan-acts .btn{flex:1 1 100%;justify-content:center;min-height:44px}
+  .bscan-cam .scan-acts .filebtn{flex:1 1 100%}
+  .bscan-foot{padding:8px 12px}
+  .bscan-foot .hint{flex:1 1 100%}
+  .bscan-acts{flex:1 1 100%}
+  .bscan-acts .btn{flex:1;justify-content:center;min-height:44px;white-space:normal}
+  .bscan-row .bscan-x{min-width:40px;min-height:40px;justify-content:center}
+}
+.bscan-cam .find-lang{align-self:flex-start}
