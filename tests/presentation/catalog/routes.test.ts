@@ -365,7 +365,7 @@ describe('reading a scanned card with Claude', () => {
       [{ code: 'READER_OFF' }, 503, "Reading with Claude isn't set up.", 'unavailable'],
       [{ code: 'NOT_A_JPEG' }, 400, 'Send the card photo as a JPEG.', 'invalid_argument'],
       [{ code: 'DAILY_LIMIT_REACHED', limit: 100 }, 429, "Today's 100 readings with Claude are used up.", 'rate_limited'],
-      [{ code: 'NOT_READ' }, 422, "Claude couldn't read it either.", 'unreadable'],
+      [{ code: 'NOT_READ' }, 422, "Claude couldn't read it.", 'unreadable'],
       [{ code: 'READER_KEY_REFUSED' }, 502, "Anthropic refused the binder's API key; an administrator can replace it under Administration → Scan.", 'upstream_error'],
       [{ code: 'READER_UNAVAILABLE', message: "Couldn't reach Claude: timed out" }, 502, "Couldn't reach Claude: timed out", 'upstream_error'],
     ] as const;

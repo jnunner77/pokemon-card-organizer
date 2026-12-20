@@ -83,7 +83,7 @@ const catalog = cardDatabase ? new Catalog() : undefined;
 const pcToken = new FileSecret(secretsDir, 'pricecharting-token');
 // PRICECHARTING_DAILY_LIMIT: most PriceCharting calls a day (2000 by default); the count is kept across restarts.
 const pricecharting = new PriceCharting({ token: () => pcToken.read(), log, dailyLimit: Number(env['PRICECHARTING_DAILY_LIMIT']) || undefined, usageFile: path.join(dataDir, 'pricecharting-usage.json') });
-// Claude reading scanned cards the phone couldn't read, with the Anthropic API key administrators
+// Claude reading scanned cards (the phone reads them when Claude can't), with the Anthropic API key administrators
 // enter under Administration → Scan (a file of its own in SECRETS_DIR). CARD_READER_MODEL is the model
 // (claude-sonnet-5-5 by default); CARD_READER_DAILY_LIMIT the most readings a day (100), counted across restarts.
 const anthropicKey = new FileSecret(secretsDir, 'anthropic-api-key');

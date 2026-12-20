@@ -114,7 +114,7 @@ export function photoReadFailure(e: ReadCardPhotoError): Failure {
     case 'DAILY_LIMIT_REACHED':
       return { status: 429, code: 'rate_limited', message: `Today's ${e.limit} readings with Claude are used up.` };
     case 'NOT_READ':
-      return { status: 422, code: 'unreadable', message: "Claude couldn't read it either." };
+      return { status: 422, code: 'unreadable', message: "Claude couldn't read it." };
     case 'READER_KEY_REFUSED':
       return { status: 502, code: 'upstream_error', message: "Anthropic refused the binder's API key; an administrator can replace it under Administration → Scan." };
     case 'READER_UNAVAILABLE':

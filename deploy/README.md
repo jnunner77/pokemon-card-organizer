@@ -72,8 +72,8 @@ On the VM (`gcloud compute ssh boards --zone=us-central1-a --tunnel-through-iap`
    Load your collection with **Settings → Restore from backup** (or **Restore from a backup** on
    the empty first page), choosing the backup file exported from the artifact. With a
    PriceCharting subscription, paste its API token (PriceCharting's *Subscription* page → *API/Download*)
-   under **Administration → Prices → PriceCharting**. To have Claude read scanned cards the phone
-   can't, paste an Anthropic API key (the Claude Console's *API keys* page) under **Administration → Scan**. Then
+   under **Administration → Prices → PriceCharting**. To have Claude read scanned cards (the phone's reader is the backup),
+   paste an Anthropic API key (the Claude Console's *API keys* page) under **Administration → Scan**. Then
    **Administration → Prices → Update all prices now** (about 5 minutes for 120 cards), or wait
    for the morning run.
 
@@ -128,7 +128,7 @@ docker compose --profile caddy up -d --build
 | `PRICE_UPDATE_HOUR` | `5` | Starting hour for the daily update (then set under Administration → Prices) |
 | `PRICE_UPDATES` | `on` | `off` starts with the daily update turned off (Administration → Prices turns it on) |
 | `SECRETS_DIR` | `/secrets` in Docker, else `<DATA_DIR>/secrets` | Where PriceCharting's API token (Administration → Prices), the Anthropic API key for reading scanned cards (Administration → Scan) and the Gmail app password for price alerts (Administration → Alerts) are kept |
-| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The Claude model that reads scanned cards the phone can't read (Administration → Scan) |
+| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The Claude model that reads scanned cards first (Administration → Scan); the phone reads them when Claude can't |
 | `CARD_READER_DAILY_LIMIT` | `100` | Most readings with Claude a day (UTC), counted across restarts; about $0.01 each. `0` turns reading with Claude off; anything but a whole number stops the server starting |
 | `DOMAIN` | | Host name, only with `--profile caddy` |
 | `BOARDS_NETWORK` | `agile-development-operations_default` | Boards' Docker network, only with `deploy/with-boards.yml` |

@@ -1,8 +1,8 @@
 /* Find a card → Scan: what the phone's camera sees, as the page needs it. The text the card reader (Tesseract.js, which
    the binder serves itself, in app.js) finds along the card's bottom edge becomes the number printed there ("199/165",
    "TG10/TG30", "SWSH050"), the set code beside it ("MEW", "SV2a") and the searches to try, in order. Also which part of
-   the camera picture to read, and how to turn it to grey for the reader. When the phone can't read the card, what Claude
-   read from its photo (fromReading) is searched the same way.
+   the camera picture to read, and how to turn it to grey for the reader. When Claude is on it reads the whole card first and
+   what it read (fromReading) is searched the same way; the phone reads the strip as the backup.
    A plain script: the page uses window.BinderScan, and the tests load it the same way. */
 (function (root) {
   "use strict";
@@ -102,20 +102,54 @@
     return { number: base.number, code: base.code, lang: reading.language || base.lang, name: name || null, partial: !unique.length, box: unique[0] || "", queries: unique };
   }
 
-  /* Claude reading, as decisions on the scan's state (FIND.scanned in app.js: photo, claude "ready"|"spent"|"off", by, asking, claudeError, read, partial). */
-  const ASKING = "The phone couldn't read it; asking Claude…";
-  /* Claude is asked only while this scan still holds its photo (it's let go as it's sent, and Claude's own reading has none), it is on for the person, and no request is on its way. */
-  const shouldAskClaude = sc => !!(sc && sc.photo && sc.claude === "ready" && !sc.asking && sc.by !== "claude");
-  /* What a scan's note says after its usual message: Claude's failure, or that today's readings are used up; nothing when Claude is off. */
-  const claudeTail = sc => !sc ? "" : sc.claudeError ? " " + sc.claudeError : sc.claude === "spent" ? " Today's Claude readings are used up." : "";
+  /* Claude reads the whole card first when it's on for the person; the phone reads the strip as the backup. What the scan
+     keeps for the note (FIND.scanned in app.js) is {read, lang, partial, by: "claude"|"phone", why}. */
+
+  /* Whether Claude reads this person's scans: "ready" (an editor, the binder has a key and readings are left today), "spent" (no readings left today) or "off". */
+  function claudeState(info, editor) {
+    if (!(editor && info && info.available)) return "off";
+    return info.readsLeft > 0 ? "ready" : "spent";
+  }
+  /* What the scan panel says about it; null when there is nothing to say. */
+  function claudeNotice(state) {
+    if (state === "ready") return "Cards you scan are read by Anthropic's Claude: the photo of the card in the outline is sent to it, and the binder doesn't keep it. If Claude can't read it, the phone does.";
+    if (state === "spent") return "Today's Claude readings are used up, so the phone reads the card.";
+    return null;
+  }
+  /* Why Claude didn't help, as a fragment (no capital, no full stop) for the note. */
+  function claudeWhy(err) {
+    const code = err && err.code;
+    if (code === "rate_limited") return "today's Claude readings are used up";
+    if (code === "unreadable") return "Claude couldn't read it";
+    const msg = err && err.message ? String(err.message).replace(/\.\s*$/, "") : "it didn't answer";
+    return `Claude unavailable: ${msg}`;
+  }
+  /* The server's answer ({reading}) as a scan reading, or r null with the reason when it holds nothing to search by number. */
+  function fromClaude(res) {
+    const r = fromReading(res && res.reading);
+    if (r.partial) return { r: null, why: "Claude couldn't read a number" };
+    return { r: { ...r, read: [r.name, r.code, r.number].filter(Boolean).join(" ") }, why: "" };
+  }
+  /* The panel's status while the phone reads. */
+  function phoneStatus(why) {
+    return why ? why.charAt(0).toUpperCase() + why.slice(1) + "; reading it on the phone…" : "Reading…";
+  }
+  /* The promise's answer, or a rejection with code "timeout" after ms. */
+  function inTime(promise, ms) {
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(() => reject({ code: "timeout", message: "it took too long" }), ms); });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  }
   /* Who read the card, as the note begins. */
-  const readLead = sc => (sc && sc.by === "claude" ? "Read by Claude" : "Read from the card");
+  function readLead(sc) {
+    if (sc && sc.by === "claude") return "Read by Claude";
+    if (sc && sc.why) return `Read on the phone (${sc.why})`;
+    return "Read from the card";
+  }
   /* The note for a scan with no number to search: null when there is nothing special to say. */
   function scanNote(sc) {
-    if (!sc) return null;
-    if (sc.asking) return ASKING;
-    if (!sc.partial) return null;
-    return (sc.by === "claude" ? `Read by Claude: ${sc.read || "nothing usable"}. Couldn't read a number. ` : "Couldn't read the card's number. ") + "Type it in the box (like 199/165), or Scan again." + claudeTail(sc);
+    if (!sc || !sc.partial) return null;
+    return (sc.why ? `Read on the phone (${sc.why}). ` : "") + "Couldn't read the card's number. Type it in the box (like 199/165), or Scan again.";
   }
 
   /* A picture of w × h pixels made to fit with its longest side at most `max`: smaller pictures stay as they are. */
@@ -165,5 +199,5 @@
     return out;
   }
 
-  root.BinderScan = { read, fromReading, fitWithin, shouldAskClaude, claudeTail, readLead, scanNote, ASKING, cropRect, toGray, firstAnswer, STRIP };
+  root.BinderScan = { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP };
 })(window);

@@ -122,7 +122,7 @@ export function catalogRoutes(deps: CatalogRouteDeps): Router {
         editor,
       )
 
-      // ---- reading a scanned card's photo with Claude, when the phone couldn't: nothing is kept ----
+      // ---- reading a scanned card's photo with Claude (the page asks first; the phone is its backup): nothing is kept ----
       // Whether it's on for this person (a key is saved) and how many readings are left today.
       .add('GET', '/lookup/photo-reader', async (req, res) => {
         if (!allowed(req, res, 'editor')) return;
