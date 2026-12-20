@@ -590,6 +590,11 @@ Nothing in the ledger changes until you record it (step 4). You can have [severa
      you change the grade or printing again. *+ Type in a card* takes a card by hand: name, grader,
      grade and value.
    - *+ Type in a card* works on your side too, for a card that isn't in the ledger.
+   - **Scan cards** on either side scans a stack of cards (see *Scan several cards* under *Find a card*) onto
+     that side. Under *Dealer gives* they are found in the card database, as when you type them in;
+     under *I give* they are matched against your cards for sale, one copy each (a copy already in
+     the trade, or in another row, isn't matched again, and a card you own that isn't for sale says
+     so). **Add N cards to Dealer gives / I give** puts them in the trade, priced as cards typed in.
    - Card lookups need the server to reach the card database (and `CARD_LOOKUPS` on); without them,
      type the dealer's cards in.
 2. **Trade %:** when the dealer takes your cards at a percentage ("80%"), put it in *Dealer takes my
@@ -956,6 +961,24 @@ when you've rearranged the binder and want to keep the new layout instead.
   use and today's readings out of the daily limit, with a note that scan photos are sent to
   Anthropic. The key is kept in a file of its own in `SECRETS_DIR` (like PriceCharting's token): never
   shown again, logged, or put in backups or exports. *Remove key* turns Claude reading off.
+- **Scan several cards** (**Scan cards**, next to *+ Add card* on a binder or display case; editors
+  only): opens a full-screen scanner that keeps the camera on. Each tap of **Read card** (or each
+  photo chosen) adds a row to the list at once ("Reading…") and the next card can be lined up straight
+  away; the rows are read one at a time, in order, the same way as *Scan a card* (Claude first, the
+  phone as the backup). Each row ends up as the card found (picture, name, set and number), several
+  matches to tap one of, no match or no number read (a search box in the row with what was read:
+  change it and press Enter or *Search*), or failed (*Try again*), and **✕** removes a row. In a
+  binder the cards go in **Start at Page / Pocket** (the binder's first empty pocket to begin with,
+  change it if you like) and the pockets after it, in the order you scanned them: pockets that
+  already hold a card are skipped, and cards past the last page go on new pages. Each row shows the
+  pocket it will go in and, for a card with several printings, a chooser (a photo can't tell holo
+  from reverse holo). In a display case the cards just go in the case. Nothing is saved until
+  **Add N cards to** the binder, which is available once every row is found; afterwards the binder
+  turns to the first card's page. If one card can't be added, the ones before it stay added and the
+  rest stay in the list to try again. A scan holds at most 50 cards. Cancel, ✕ or Escape ask before
+  throwing away a list, and so does leaving the page; when the page is hidden the camera turns off
+  and the rows stay, with **Turn the camera on**. With Claude on, each card uses one reading, and the
+  scanner says how many are left today.
 - **Look up any card** (*Find a card* → **Any card**, or *Look up … in any card* under your own
   matches): any Pokémon card, yours or not, from the TCGdex card database (or, with **Japanese** chosen beside the search box, TCGplayer's Japanese catalog), by its name with its set
   or number to narrow it ("charizard base set 4", "pikachu 58/102", "SWSH050"), or, in English, by the set code and number printed on it ("SCR 141", or
