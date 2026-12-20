@@ -387,6 +387,13 @@ selected cards' total value (CAD, each copy counted) next to the count, updating
 deselect, and says how many selected cards are unpriced and how many aren't counted (placeholders,
 sold or traded cards and watchlist-only cards, as in *Est. value held*).
 
+In a binder's pages, the selection bar has *Select page* (every card on the page you're looking at, every copy
+of a stacked pocket) and *Select binder* (every card in the binder, on every page); each becomes *Clear page* /
+*Clear binder* once everything it covers is selected. The selection stays as you flip or swipe to other pages,
+and the bar says how many selected cards are on other pages ("12 selected · 9 on other pages"). When the whole
+binder fits on the page there is just *Select all*. The list view, display cases and the watchlist keep a single
+*Select all* for what's shown.
+
 ## Table
 
 *Table* (above the pages, next to *Photos*) opens every card (all binders, display cases and loose
