@@ -353,20 +353,28 @@
   // ---- Scan: Claude reading scanned cards, the phone as backup ------------------------------------
   async function scan() {
     const c = await api("GET", "admin/card-reader");
-    const k = c.key, pct = c.today.limit ? Math.min(100, Math.round(c.today.reads / c.today.limit * 100)) : 0;
+    const k = c.key, dl = c.dailyLimit, origin = dl.saved !== null ? "set here" : `server default, CARD_READER_DAILY_LIMIT=${dl.serverDefault}`, pct = c.today.limit ? Math.min(100, Math.round(c.today.reads / c.today.limit * 100)) : 0;
     return `<form class="adminform" id="scanForm" autocomplete="off"><h3>Reading scanned cards with Claude</h3>
       <p>${k.set ? `${chip("pass", "API key saved")} <span class="hint">on ${esc(when(k.savedAt))}</span>` : chip("info", "No API key")}</p>
       <p class="pcusage"><span>Model: <b class="mono">${esc(c.model)}</b></span><span class="hint">(CARD_READER_MODEL)</span></p>
-      ${c.today.limit ? `<p class="pcusage"><span>Today: <b>${c.today.reads}</b> of ${c.today.limit} readings (UTC)</span><span class="meter" role="img" aria-label="${pct}% of today's readings used"><span style="width:${pct}%" class="${pct >= 80 ? "hi" : ""}"></span></span><span class="hint">(CARD_READER_DAILY_LIMIT)</span></p>` : `<p class="pcusage">${chip("warn", "Reading with Claude is turned off")} <span class="hint">(CARD_READER_DAILY_LIMIT=0)</span></p>`}
-      <p class="hint">When an editor scans a card, the photo of the card is sent to Anthropic's Claude to read it, once per scan; the phone's own reader is the backup when Claude can't read it or today's readings are used up. The binder doesn't store the photo. Each scan uses a reading, about $0.01 with Claude Sonnet 5.5, at most 100 a day by default (CARD_READER_DAILY_LIMIT). The key is kept in its own file on the server, never shown again, logged, or put in backups or exports.</p>
+      ${c.today.limit ? `<p class="pcusage"><span>Today: <b>${c.today.reads}</b> of ${c.today.limit} readings (UTC)</span><span class="meter" role="img" aria-label="${pct}% of today's readings used"><span style="width:${pct}%" class="${pct >= 80 ? "hi" : ""}"></span></span><span class="hint">(${esc(origin)})</span></p>` : `<p class="pcusage">${chip("warn", "Reading with Claude is turned off")} <span class="hint">(${esc(origin)})</span></p>`}
+      <p class="hint">When an editor scans a card, the photo of the card is sent to Anthropic's Claude to read it, once per scan; the phone's own reader is the backup when Claude can't read it or today's readings are used up. The binder doesn't store the photo. Each scan uses a reading, about $0.01 with Claude Sonnet 5.5, up to the daily limit below. The key is kept in its own file on the server, never shown again, logged, or put in backups or exports.</p>
       <p class="hint">Make a key on the Claude Console's <b>API keys</b> page (it starts with sk-ant-) and paste it here. Saving checks it with Anthropic: a key it refuses isn't saved.${k.set ? "" : " Without a key, scanned cards are only read on the phone."}</p>
       <div class="tokenrow"><input name="key" type="password" maxlength="300" spellcheck="false" autocapitalize="off" autocomplete="new-password" placeholder="${k.set ? "Paste a new key to replace it" : "Paste the API key (sk-ant-…)"}" aria-label="Anthropic API key" required><button class="btn primary" type="submit">${k.set ? "Replace key" : "Save key"}</button></div>
       <div class="formfoot"><span class="hint">Viewers and guests never trigger a reading.</span><span style="display:flex;gap:8px;flex-wrap:wrap">${k.set ? `<button class="btn" type="button" id="scanRemove">Remove key</button>` : ""}</span></div>
+    </form>
+    <form class="adminform" id="scanLimitForm" autocomplete="off"><h3>Daily limit</h3>
+      <p class="hint">The most readings with Claude a day. Takes effect at once, for the next scan. 0 turns reading with Claude off. Counted per UTC day; lowering it below today's count stops readings until tomorrow.</p>
+      <div class="tokenrow"><input name="limit" type="number" inputmode="numeric" min="0" max="10000" step="1" required value="${c.today.limit}" aria-label="Most readings with Claude a day"><button class="btn primary" type="submit">Save limit</button>${dl.saved !== null ? `<button class="btn" type="button" id="scanLimitDefault">Use the server's default (${dl.serverDefault})</button>` : ""}</div>
     </form>`;
   }
   function wireScan() {
     const f = $("#scanForm"); if (!f) return;
     f.onsubmit = e => { e.preventDefault(); const input = e.target.elements.key; const key = input.value.trim(); input.value = ""; act(() => api("PUT", "admin/card-reader/key", { key }), "Anthropic accepted the key; it's saved"); };
+    const lf = $("#scanLimitForm");
+    lf.onsubmit = e => { e.preventDefault(); act(() => api("PUT", "admin/card-reader/limit", { limit: Number(lf.elements.limit.value) }), "Daily limit saved"); };
+    const dflt = $("#scanLimitDefault");
+    if (dflt) dflt.onclick = () => act(() => api("PUT", "admin/card-reader/limit", { limit: null }), "Using the server's default");
     const rm = $("#scanRemove");
     if (rm) rm.onclick = () => { if (confirm("Remove the Anthropic API key? Scanned cards are then only read on the phone.")) act(() => api("DELETE", "admin/card-reader/key"), "Key removed"); };
   }

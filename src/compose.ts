@@ -10,6 +10,7 @@ import { RemoveAlertSettings } from '#application/alerts/remove-alert-settings.t
 import { SaveAlertSettings } from '#application/alerts/save-alert-settings.ts';
 import { SendTestAlert } from '#application/alerts/send-test-alert.ts';
 import { AdminOverview } from '#application/admin/admin-overview.ts';
+import { ChangeCardReaderLimit } from '#application/admin/change-card-reader-limit.ts';
 import { ChangePriceMethod } from '#application/admin/change-price-method.ts';
 import { ChangePriceSchedule } from '#application/admin/change-price-schedule.ts';
 import type { AdminDeps } from '#application/admin/deps.ts';
@@ -549,18 +550,19 @@ export interface CreateAdminOptions {
   readonly cardReader?: CardReaderOptions | undefined;
 }
 
-/** Reading scanned cards with Claude: the Anthropic API key, the API client, today's count of readings, the model and the daily limit. */
+/** Reading scanned cards with Claude: the Anthropic API key, the API client, today's count of readings, the model and the server's default daily limit. */
 export interface CardReaderOptions {
   readonly key: TokenVault;
   readonly api: CardPhotoReader & AnthropicAccount;
   readonly counter: PhotoReadCounter;
   readonly model: string;
-  readonly dailyLimit: number;
+  /** CARD_READER_DAILY_LIMIT: the daily limit until an administrator saves one under Administration → Scan. */
+  readonly defaultLimit: number;
 }
 
 /** Reading a scanned card's photo with Claude, as the Scan routes use it. */
-function createCardPhotoReader(o: CardReaderOptions, log: ServerLog, now: () => Date) {
-  const deps = { key: o.key, reader: o.api, counter: o.counter, clock: { now }, log: activityLog(log, 'app'), dailyLimit: o.dailyLimit };
+function createCardPhotoReader(o: CardReaderOptions, config: AdminSettingsStore, log: ServerLog, now: () => Date) {
+  const deps = { key: o.key, reader: o.api, counter: o.counter, clock: { now }, log: activityLog(log, 'app'), settings: config, defaultLimit: o.defaultLimit };
   return { read: new ReadCardPhoto(deps), show: new ShowPhotoReader(deps) };
 }
 
@@ -582,7 +584,7 @@ export function createAdmin(o: CreateAdminOptions) {
     prices: o.updater ? priceUpdates(o.updater) : null,
     priceRecord: new StorePriceUpdateRecord(o.store),
     pricecharting: o.pricecharting ? { token: o.pricecharting.token, account: priceChartingAccount(o.pricecharting.api) } : null,
-    cardReader: o.cardReader ? { key: o.cardReader.key, account: o.cardReader.api, counter: o.cardReader.counter, model: o.cardReader.model, dailyLimit: o.cardReader.dailyLimit } : null,
+    cardReader: o.cardReader ? { key: o.cardReader.key, account: o.cardReader.api, counter: o.cardReader.counter, model: o.cardReader.model, defaultLimit: o.cardReader.defaultLimit } : null,
   };
   const checks = new OverviewChecks(deps);
   return {
@@ -594,6 +596,7 @@ export function createAdmin(o: CreateAdminOptions) {
     savePriceChartingToken: new SavePriceChartingToken(deps),
     removePriceChartingToken: new RemovePriceChartingToken(deps),
     readCardReaderSettings: new ReadCardReaderSettings(deps),
+    changeCardReaderLimit: new ChangeCardReaderLimit(deps),
     saveAnthropicKey: new SaveAnthropicKey(deps),
     removeAnthropicKey: new RemoveAnthropicKey(deps),
     listProblems: new ListProblems(deps),
@@ -688,7 +691,7 @@ export function createApp(options: CreateAppOptions) {
   const openTrades = givenOpenTrades ?? createOpenTrades({ dataDir: options.store.dataDir, log, now });
   const admin = createAdmin({ store: options.store, assets: options.assets, config, log, now, backups, accounts, envPassword, security: options.security, updater: options.updater, pricecharting: options.pricecharting, cardReader });
   // Reading photos goes with the card lookups: without them (CARD_LOOKUPS=off) there's nothing to search afterwards.
-  const photoReader = cardReader && lookups ? createCardPhotoReader(cardReader, log, now) : null;
+  const photoReader = cardReader && lookups ? createCardPhotoReader(cardReader, config, log, now) : null;
   const layeredRoutes = (c: LayeredContext): LayeredRoutes => {
     const photos = photoRoutes({ identify: c.identify, ...backups });
     return {
