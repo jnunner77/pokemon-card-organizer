@@ -117,5 +117,37 @@
     return `Added ${cards(n)} to ${where}${from ? `, from ${from}` : ""}. Looking up their prices and pictures…`;
   }
 
-  root.BinderScanBatch = { tradeSplit, tradeText, partialText, addedText, MAX, row, afterRead, afterSearch, choose, retype, counts, allReady, pockets, startPocket, addLabel, statusText };
+  /* Whether a row can be copied: it is found (and, for a binder, its printings are loaded so the copy can start with them). */
+  function canCopy(r, needPrintings) {
+    return r.state === "found" && !!r.pick && (!needPrintings || Array.isArray(r.printings));
+  }
+
+  /* Another copy of a found row, as an ordinary found row with its own key: same card, printings and chosen printing, nothing
+     read. `pick` replaces the match (a different one of my cards for sale). Null when the row can't be copied. */
+  function copyRow(r0, key, pick) {
+    if (!canCopy(r0, false)) return null;
+    const p = pick || r0.pick;
+    return { ...r0, key, copy: true, pick: p, hits: [p], by: "", read: "", why: "", error: "", printings: Array.isArray(r0.printings) ? r0.printings.slice() : r0.printings };
+  }
+
+  /* The rows with `row` put right after the row that has `key` (unchanged when there is none). */
+  function insertAfter(rows, key, row) {
+    const i = rows.findIndex(r => r.key === key);
+    if (i < 0) return rows;
+    return [...rows.slice(0, i + 1), row, ...rows.slice(i + 1)];
+  }
+
+  /* Another of my cards for sale to stand for `card`: the first of `cards` (already in order) that isn't `card`, isn't in `gone`
+     (a Set of ids) and is the same card as it (same(c, card)); as a match, or null. */
+  function copyPick(cards, card, same, gone) {
+    const c = cards.find(x => x.id !== card.id && !gone.has(x.id) && same(x, card));
+    return c ? { card: c, score: 0, copies: 1 } : null;
+  }
+
+  /* What is said when there is no other copy of a card to add. */
+  function noCopyText(name) {
+    return `You have no other copy of ${name || "this card"} for sale that isn't already in this trade or scan.`;
+  }
+
+  root.BinderScanBatch = { canCopy, copyRow, insertAfter, copyPick, noCopyText, tradeSplit, tradeText, partialText, addedText, MAX, row, afterRead, afterSearch, choose, retype, counts, allReady, pockets, startPocket, addLabel, statusText };
 })(typeof window !== "undefined" ? window : globalThis);

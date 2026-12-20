@@ -1221,6 +1221,7 @@ html.tblopen,html.tblopen body{overflow:hidden}
 .bscan-info .hint{margin:0}
 .bscan-info select{max-width:100%;padding:8px 9px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);font-size:16px}
 .bscan-spot{font-family:var(--f-mono);font-size:12px;font-weight:600;color:var(--good)}
+.bscan-copy{align-self:flex-start}
 .bscan-fix{display:flex;gap:6px}
 .bscan-fix input{flex:1;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);padding:8px 9px;font-size:16px}
 .bscan-hits{display:flex;flex-direction:column;gap:6px}
@@ -1245,5 +1246,6 @@ html.tblopen,html.tblopen body{overflow:hidden}
   .bscan-acts{flex:1 1 100%}
   .bscan-acts .btn{flex:1;justify-content:center;min-height:44px;white-space:normal}
   .bscan-row .bscan-x{min-width:40px;min-height:40px;justify-content:center}
+  .bscan-copy{min-height:44px}
 }
 .bscan-cam .find-lang{align-self:flex-start}

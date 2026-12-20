@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 interface Hit { id: string }
 interface Row {
   key: string; state: string; read: string; by: string; why: string; lang: string | null; queries: string[]; box: string;
-  hits: Hit[]; pick: Hit | null; error: string; printings: unknown[] | null; pi: number;
+  hits: Hit[]; pick: Hit | null; copy?: boolean; card?: unknown; error: string; printings: unknown[] | null; pi: number;
 }
 interface Reading { read: string; lang: 'en' | 'ja' | null; partial: boolean; box: string; queries: string[] }
 interface Counts { total: number; found: number; busy: number; attention: number }
@@ -31,6 +31,11 @@ const sandbox = {
       tradeText: (done: number, left: number, where: string, why: string, max: number) => string;
       partialText: (done: number) => string;
       addedText: (n: number, where: string, from: string) => string;
+      canCopy: (r: Row, needPrintings: boolean) => boolean;
+      copyRow: (r: Row, key: string, pick?: Hit | null) => Row | null;
+      insertAfter: (rows: Row[], key: string, row: Row) => Row[];
+      copyPick: (cards: { id: string }[], card: { id: string }, same: (a: { id: string }, b: { id: string }) => boolean, gone: Set<string>) => { card: { id: string }; score: number; copies: number } | null;
+      noCopyText: (name?: string) => string;
     };
   },
 };
@@ -176,5 +181,61 @@ describe('adding what was scanned', () => {
     expect(B.partialText(0)).toBe("Couldn't add them. Try Add again.");
     expect(B.addedText(2, 'Red', 'Page 1 · Pocket 3')).toBe('Added 2 cards to Red, from Page 1 · Pocket 3. Looking up their prices and pictures…');
     expect(B.addedText(1, 'Case', '')).toBe('Added 1 card to Case. Looking up their prices and pictures…');
+  });
+});
+
+describe('copies of a row', () => {
+  it('can be made of a found row only, with printings loaded for a binder', () => {
+    expect(B.canCopy(found('a'), false)).toBe(true);
+    for (const state of ['reading', 'searching', 'choose', 'none', 'unread', 'failed']) expect(B.canCopy({ ...found('a'), state }, false)).toBe(false);
+    expect(B.canCopy(found('a'), true)).toBe(false);
+    expect(B.canCopy(found('a', []), true)).toBe(true);
+  });
+
+  it('copyRow makes another found row with its own key', () => {
+    const r = { ...found('a', [{ label: 'holo' }]), pi: 1, by: 'claude', read: 'MEW 1', error: 'x', card: { n: 1 } };
+    const c = B.copyRow(r, 'b');
+    expect(c).toMatchObject({ key: 'b', copy: true, state: 'found', pick: { id: 'a' }, pi: 1, card: { n: 1 }, by: '', read: '', why: '', error: '' });
+    expect(c?.printings).toEqual(r.printings);
+    expect(c?.printings).not.toBe(r.printings);
+    expect(r.key).toBe('a');
+    expect(B.copyRow({ ...r, state: 'none' }, 'b')).toBeNull();
+    expect(B.copyRow(r, 'c', { id: 'z' })).toMatchObject({ pick: { id: 'z' }, hits: [{ id: 'z' }] });
+  });
+
+  it('insertAfter puts a row after its original without changing the list', () => {
+    const rows = [found('a'), found('b'), found('c')];
+    expect(B.insertAfter(rows, 'a', found('x')).map(r => r.key)).toEqual(['a', 'x', 'b', 'c']);
+    expect(B.insertAfter(rows, 'c', found('x')).map(r => r.key)).toEqual(['a', 'b', 'c', 'x']);
+    expect(B.insertAfter(rows, 'q', found('x'))).toBe(rows);
+    expect(rows).toHaveLength(3);
+  });
+
+  it('give each copy the next free pocket, across pages', () => {
+    const taken = (p: number, s: number) => p === 1 && (s === 1 || s === 2);
+    expect(B.pockets(9, taken, { page: 1, slot: 1 }, 4).map(p => p.slot)).toEqual([3, 4, 5, 6]);
+    expect(B.pockets(9, (p, s) => p === 1 && s === 2, { page: 1, slot: 1 }, 4).map(p => p.slot)).toEqual([1, 3, 4, 5]);
+    expect(B.pockets(4, () => false, { page: 1, slot: 3 }, 4)).toEqual([{ page: 1, slot: 3 }, { page: 1, slot: 4 }, { page: 2, slot: 1 }, { page: 2, slot: 2 }]);
+  });
+
+  it('copyPick takes the first other card that is the same and not gone', () => {
+    const cards = [{ id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }];
+    const yes = () => true;
+    expect(B.copyPick(cards, { id: '1' }, yes, new Set())?.card.id).toBe('2');
+    expect(B.copyPick(cards, { id: '1' }, yes, new Set(['2']))).toMatchObject({ card: { id: '3' }, score: 0, copies: 1 });
+    expect(B.copyPick(cards, { id: '1' }, (a, b) => a.id === '4' && b.id === '1', new Set())?.card.id).toBe('4');
+    expect(B.copyPick(cards, { id: '1' }, () => false, new Set())).toBeNull();
+    expect(B.copyPick([{ id: '1' }], { id: '1' }, yes, new Set())).toBeNull();
+  });
+
+  it('says there is no other copy', () => {
+    expect(B.noCopyText('Pikachu')).toContain('no other copy of Pikachu');
+    expect(B.noCopyText()).toContain('no other copy of this card');
+  });
+
+  it('counts copies as found and fills the 50', () => {
+    const rows = Array.from({ length: B.MAX }, (_, i) => (i ? B.copyRow(found('a', []), 'k' + i) : found('a', [])) as Row);
+    expect(B.counts(rows)).toMatchObject({ total: 50, found: 50, attention: 0 });
+    expect(B.allReady(rows, true)).toBe(true);
   });
 });
