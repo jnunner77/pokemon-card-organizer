@@ -922,6 +922,19 @@ when you've rearranged the binder and want to keep the new layout instead.
   flipping through all the matches. Copies of one card (same printing, variant, language and grade)
   show once, at the first copy's place, with "· 4 copies"; sold or traded copies and placeholders or
   watchlist entries are listed apart. Arrow keys and Enter (Shift+Enter for full screen) work too.
+- **Scan a card** (the **Scan** button in *Find a card*): opens the phone's back camera with a
+  card-shaped outline. Line the card up so its bottom edge sits in the highlighted strip, where the
+  set code and number are printed (MEW 199/165, TG10/TG30, SWSH050), and tap **Read card**. The
+  reading happens on the phone (Tesseract.js, which the binder serves itself, loaded the first time you
+  scan), so the photo is never uploaded and nothing else is contacted. What it read goes in the *Any
+  card* search box: one match opens that card, several show the list. If a digit was misread, fix it
+  in the box. If no number was read, the box gets what was read and a note asks you to type the number.
+  A photo can't tell holo from reverse holo, so choose the printing before adding. Language marks
+  (EN), regulation marks, rarity letters and copyright years are ignored, Japanese set codes (SV2a) are
+  read, and the search uses the English or Japanese choice beside the box. Where the camera can't be
+  opened (it needs https or localhost, and permission), **Take or choose a photo** reads a whole photo
+  of the card instead. The camera turns off on Cancel, after reading, when Find a card closes and
+  when the page is hidden.
 - **Look up any card** (*Find a card* → **Any card**, or *Look up … in any card* under your own
   matches): any Pokémon card, yours or not, from the TCGdex card database (or, with **Japanese** chosen beside the search box, TCGplayer's Japanese catalog), by its name with its set
   or number to narrow it ("charizard base set 4", "pikachu 58/102", "SWSH050"), or, in English, by the set code and number printed on it ("SCR 141", or
@@ -1153,6 +1166,8 @@ npm install
 BINDER_PASSWORD='a long password' npm start   # http://localhost:4100, sign in as "admin"
 AUTH=off npm start              # no sign-in at all (only on your own computer)
 ```
+
+`npm start` and `npm run dev` first copy Scan a card's reader (Tesseract.js and its English data, dev dependencies) into `public/vendor/ocr` (not committed; the Docker image does it in a build stage). Without it the binder still starts, and Scan says the reader isn't installed.
 
 To host it for free, see [`deploy/README.md`](deploy/README.md) (recommended: next to Boards on
 the existing free Google Cloud VM, at `binder.nunner.duckdns.org`).
