@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { adminSettingsFrom, checkPriceMethod, checkPricingSchedule, DEFAULT_ADMIN_SETTINGS } from '#domain/admin/settings.ts';
+import { adminSettingsFrom, checkCardReaderLimit, checkPriceMethod, checkPricingSchedule, DEFAULT_ADMIN_SETTINGS } from '#domain/admin/settings.ts';
 
 const refused = (r: { ok: boolean; error?: { message: string } }) => {
   assert.ok(!r.ok);
@@ -55,5 +55,21 @@ describe('admin settings', () => {
     assert.deepEqual(old.pricing, { enabled: true, hour: 7 });
     assert.deepEqual(old.priceMethod?.weights, { pricecharting: 40, tcgplayer: 40 });
     assert.equal(adminSettingsFrom({ priceMethod: null }, DEFAULT_ADMIN_SETTINGS).priceMethod, null);
+  });
+
+  it('take the most readings with Claude a day: a whole number 0-10000, or null for the server default', () => {
+    for (const limit of [0, 250, 10000]) assert.deepEqual(checkCardReaderLimit({ limit }), { ok: true, value: limit });
+    assert.deepEqual(checkCardReaderLimit({ limit: null }), { ok: true, value: null });
+    for (const bad of [{ limit: -1 }, { limit: 1.5 }, { limit: 10001 }, { limit: '5' }, {}, { limit: 5, x: 1 }, { limit: null, x: 1 }, 5, null, 'x']) {
+      assert.ok(refused(checkCardReaderLimit(bad)), JSON.stringify(bad));
+      assert.equal(checkCardReaderLimit(bad).ok, false);
+    }
+  });
+
+  it('keep a saved daily limit, or fall back to the server default when it is junk', () => {
+    assert.equal(adminSettingsFrom({ cardReaderDailyLimit: 0 }, DEFAULT_ADMIN_SETTINGS).cardReaderDailyLimit, 0);
+    assert.equal(adminSettingsFrom({ cardReaderDailyLimit: 42 }, DEFAULT_ADMIN_SETTINGS).cardReaderDailyLimit, 42);
+    for (const junk of [-1, 1.5, 10001, '5', null]) assert.equal(adminSettingsFrom({ cardReaderDailyLimit: junk }, DEFAULT_ADMIN_SETTINGS).cardReaderDailyLimit, null);
+    assert.equal(adminSettingsFrom({}, DEFAULT_ADMIN_SETTINGS).cardReaderDailyLimit, undefined);
   });
 });

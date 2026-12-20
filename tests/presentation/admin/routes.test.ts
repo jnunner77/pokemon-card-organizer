@@ -35,7 +35,8 @@ async function setUp(over: Partial<AdminRouteDeps> = {}) {
     changePriceMethod: record(err({ code: 'INVALID_SETTING' as const, message: 'Give at least one source a weight.' })),
     savePriceChartingToken: { execute: async (input) => (asked.push(input), err({ code: 'TOKEN_CHECK_FAILED' as const, message: 'timed out' })) },
     removePriceChartingToken: record(err({ code: 'PRICECHARTING_UNAVAILABLE' as const })),
-    readCardReaderSettings: { execute: () => ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 100 } }) },
+    readCardReaderSettings: { execute: () => ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 } }) },
+    changeCardReaderLimit: record(ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 50 }, dailyLimit: { saved: 50, serverDefault: 100 } })),
     saveAnthropicKey: { execute: async (input) => (asked.push(input), ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' } })) },
     removeAnthropicKey: record(ok({ key: { set: false, savedAt: null } })),
     listProblems: record(feed),
@@ -59,7 +60,7 @@ const answer = async (r: Response) => [r.status, await r.json()];
 describe('admin routes', () => {
   it('are for administrators only, checked before the request is read', async () => {
     const { base, asked } = await setUp();
-    for (const [method, path] of [['GET', '/admin/overview'], ['GET', '/admin/pricing'], ['PUT', '/admin/pricing'], ['PUT', '/admin/pricing/method'], ['PUT', '/admin/pricing/pricecharting-token'], ['DELETE', '/admin/pricing/pricecharting-token'], ['GET', '/admin/card-reader'], ['PUT', '/admin/card-reader/key'], ['DELETE', '/admin/card-reader/key'], ['GET', '/admin/problems'], ['POST', '/admin/problems/seen'], ['GET', '/admin/logs'], ['GET', '/admin/logs/files/2026-10-03.jsonl']] as const) {
+    for (const [method, path] of [['GET', '/admin/overview'], ['GET', '/admin/pricing'], ['PUT', '/admin/pricing'], ['PUT', '/admin/pricing/method'], ['PUT', '/admin/pricing/pricecharting-token'], ['DELETE', '/admin/pricing/pricecharting-token'], ['GET', '/admin/card-reader'], ['PUT', '/admin/card-reader/limit'], ['PUT', '/admin/card-reader/key'], ['DELETE', '/admin/card-reader/key'], ['GET', '/admin/problems'], ['POST', '/admin/problems/seen'], ['GET', '/admin/logs'], ['GET', '/admin/logs/files/2026-10-03.jsonl']] as const) {
       const r = await fetch(`${base}${path}`, as('editor', method === 'GET' || method === 'DELETE' ? { method } : json({}, method)));
       assert.deepEqual(await answer(r), [403, { error: 'Only administrators can do this.', code: 'forbidden' }], `${method} ${path}`);
       assert.equal((await fetch(`${base}${path}`, { method })).status, 401);
@@ -98,7 +99,7 @@ describe('admin routes', () => {
   it("show, save and remove the Anthropic key, never answering with the key", async () => {
     const KEY = 'sk-ant-test-' + 'x'.repeat(24);
     const { base, asked, routes } = await setUp();
-    assert.deepEqual(await answer(await fetch(`${base}/admin/card-reader`, as('admin'))), [200, { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 100 } }]);
+    assert.deepEqual(await answer(await fetch(`${base}/admin/card-reader`, as('admin'))), [200, { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 } }]);
     const saved = await fetch(`${base}/admin/card-reader/key`, as('admin', json({ key: KEY }, 'PUT')));
     assert.deepEqual(await answer(saved), [200, { key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' } }]);
     assert.deepEqual(asked, [{ actor: 'justin', body: { key: KEY } }]);
@@ -114,6 +115,19 @@ describe('admin routes', () => {
     assert.equal((await fetch(`${failing.base}/admin/card-reader`, as('admin'))).status, 503);
     const down = await setUp({ saveAnthropicKey: { execute: async () => err({ code: 'KEY_CHECK_FAILED' as const, message: 'timed out' }) } });
     assert.deepEqual(await answer(await fetch(`${down.base}/admin/card-reader/key`, as('admin', json({ key: KEY }, 'PUT')))), [502, { error: "Couldn't check the key with Anthropic: timed out. Try again.", code: 'upstream_error' }]);
+  });
+
+  it('change the daily limit for readings with Claude', async () => {
+    const { base, asked, routes } = await setUp();
+    const r = await fetch(`${base}/admin/card-reader/limit`, as('admin', json({ limit: 50 }, 'PUT')));
+    assert.equal(r.status, 200);
+    assert.deepEqual(((await r.json()) as { dailyLimit: unknown }).dailyLimit, { saved: 50, serverDefault: 100 });
+    assert.deepEqual(asked, [{ actor: 'justin', body: { limit: 50 } }]);
+    assert.equal(routes.heavyLimit('PUT', '/admin/card-reader/limit'), null);
+    const bad = await setUp({ changeCardReaderLimit: { execute: () => err({ code: 'INVALID_SETTING' as const, message: 'limit must be at most 10000' }) } });
+    assert.equal((await fetch(`${bad.base}/admin/card-reader/limit`, as('admin', json({ limit: 99999 }, 'PUT')))).status, 400);
+    const gone = await setUp({ changeCardReaderLimit: { execute: () => err({ code: 'CARD_READER_UNAVAILABLE' as const }) } });
+    assert.equal((await fetch(`${gone.base}/admin/card-reader/limit`, as('admin', json({ limit: 5 }, 'PUT')))).status, 503);
   });
 
   it('list problems (all with ?all=1) and mark them seen', async () => {

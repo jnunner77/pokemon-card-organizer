@@ -18,6 +18,15 @@ const tempDir = () => {
 const mode = (file: string) => fs.statSync(file).mode & 0o777;
 
 describe('AdminFile', () => {
+  it('keeps the saved daily limit for readings with Claude across restarts', () => {
+    const dir = tempDir();
+    new AdminFile(dir).set({ cardReaderDailyLimit: 7 });
+    assert.equal(new AdminFile(dir).get().cardReaderDailyLimit, 7);
+    new AdminFile(dir).set({ cardReaderDailyLimit: null });
+    assert.equal(new AdminFile(dir).get().cardReaderDailyLimit, null);
+  });
+
+
   it('reads an admin.json that still has Cardmarket settings, without them', () => {
     const dir = tempDir();
     fs.writeFileSync(path.join(dir, 'admin.json'), JSON.stringify({ pricing: { enabled: true, hour: 7, cardmarket: false }, priceMethod: { method: 'blend', weights: { pricecharting: 40, tcgplayer: 40, cardmarket: 20 }, tolerance: 25 } }));
