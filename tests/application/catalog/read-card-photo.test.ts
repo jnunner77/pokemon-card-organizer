@@ -108,6 +108,13 @@ describe('whether reading with Claude is on', () => {
     assert.deepEqual(setUp({ key: null }).show.execute(), { available: false, readsLeft: 100 });
   });
 
+  it('has none left when the limit is 0, and never asks Claude', async () => {
+    const a = setUp({ limit: 0 });
+    assert.deepEqual(a.show.execute(), { available: true, readsLeft: 0 });
+    assert.deepEqual(await a.read.execute({ actor: 'ash', bytes: JPEG }), { ok: false, error: { code: 'DAILY_LIMIT_REACHED', limit: 0 } });
+    assert.equal(a.reader.asked.length, 0);
+  });
+
   it('has none left at the limit', () => {
     const a = setUp({ limit: 5 });
     a.counter.saved = { day: '2026-10-03', reads: 5 };

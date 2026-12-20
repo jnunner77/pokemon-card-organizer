@@ -7,6 +7,8 @@ import type { Fetcher } from '../http/get.ts';
 // same class checks an API key when an administrator saves it (a free call that lists models).
 
 const HOST = 'https://api.anthropic.com';
+// API version 2026-10-21 (https://platform.claude.com/docs/en/api/migration-2026-10-21): it takes output_config.format
+// for structured output and rejects temperature, top_p and top_k, so none is sent.
 const VERSION = '2026-10-21';
 const TIMEOUT_MS = 45_000;
 

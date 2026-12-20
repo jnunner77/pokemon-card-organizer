@@ -25,3 +25,12 @@ export function spendRead(saved: ReadsToday | null, now: Date, limit: number): R
   if (reads >= limit) return err({ code: 'DAILY_LIMIT_REACHED', limit });
   return ok({ day, reads: reads + 1 });
 }
+
+export const DEFAULT_DAILY_LIMIT = 100;
+
+/** CARD_READER_DAILY_LIMIT: 100 when unset or empty, else a whole number of readings a day, 0 meaning none at all. */
+export function dailyLimitFrom(text: string | undefined): Result<number, { readonly code: 'INVALID_DAILY_LIMIT' }> {
+  const t = (text ?? '').trim();
+  if (t === '') return ok(DEFAULT_DAILY_LIMIT);
+  return /^\d{1,6}$/.test(t) ? ok(Number(t)) : err({ code: 'INVALID_DAILY_LIMIT' });
+}

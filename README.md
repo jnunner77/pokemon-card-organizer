@@ -1204,7 +1204,7 @@ the existing free Google Cloud VM, at `binder.nunner.duckdns.org`).
 | `PRICE_UPDATE_HOUR` | `5` | Daily update starts after this hour |
 | `PRICECHARTING_DAILY_LIMIT` | `2000` | Most PriceCharting API calls a day (UTC), counted across restarts |
 | `CARD_READER_MODEL` | `claude-sonnet-5-5` | The Claude model that reads scanned cards the phone can't read (*Administration → Scan*) |
-| `CARD_READER_DAILY_LIMIT` | `100` | Most readings with Claude a day (UTC), counted across restarts; about $0.01 each |
+| `CARD_READER_DAILY_LIMIT` | `100` | Most readings with Claude a day (UTC), counted across restarts; about $0.01 each. `0` turns reading with Claude off; anything but a whole number stops the server starting |
 | `PRICE_UPDATES` | `on` | `off` turns automatic prices and pictures off |
 | `CARD_LOOKUPS` | `on` | `off` turns card details lookups (TCGdex) off, and *Find a card*'s Any card |
 | `TRUST_PROXY` | _(unset)_ | Set behind a reverse proxy (`1`) |

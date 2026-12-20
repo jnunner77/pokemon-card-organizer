@@ -11,6 +11,7 @@ import { Logger } from '#infrastructure/logging/logger.ts';
 import { Store } from '#infrastructure/json-store/store.ts';
 import { PhotoFiles } from '#infrastructure/photos/photo-files.ts';
 import { Catalog } from '../server/pricing/catalog.ts';
+import { dailyLimitFrom } from '#domain/catalog/photo-reads.ts';
 import { AnthropicApi } from '#infrastructure/catalog/anthropic.ts';
 import { JsonReadCounter } from '#infrastructure/catalog/read-counter-file.ts';
 import { PriceCharting } from '../server/pricing/pricecharting.ts';
@@ -86,6 +87,11 @@ const pricecharting = new PriceCharting({ token: () => pcToken.read(), log, dail
 // enter under Administration → Scan (a file of its own in SECRETS_DIR). CARD_READER_MODEL is the model
 // (claude-sonnet-5-5 by default); CARD_READER_DAILY_LIMIT the most readings a day (100), counted across restarts.
 const anthropicKey = new FileSecret(secretsDir, 'anthropic-api-key');
+const cardReaderLimit = orStop('CARD_READER_DAILY_LIMIT', () => {
+  const r = dailyLimitFrom(env['CARD_READER_DAILY_LIMIT']);
+  if (!r.ok) throw new Error(`"${env['CARD_READER_DAILY_LIMIT']}" isn't a whole number of readings a day (0 turns reading with Claude off)`);
+  return r.value;
+});
 const cardReaderModel = env['CARD_READER_MODEL'] || 'claude-sonnet-5-5';
 // TCGplayer's own catalog from tcgcsv.com (free, no key), for what TCGdex lacks.
 const tcgcsv = catalog ? new TcgCsv() : undefined;
@@ -137,7 +143,7 @@ const app = createApp({
   guests,
   alerts,
   pricecharting: { token: pcToken, api: pricecharting },
-  cardReader: { key: anthropicKey, api: new AnthropicApi({ model: cardReaderModel }), counter: new JsonReadCounter(path.join(dataDir, 'card-reader-usage.json')), model: cardReaderModel, dailyLimit: Number(env['CARD_READER_DAILY_LIMIT']) || 100 },
+  cardReader: { key: anthropicKey, api: new AnthropicApi({ model: cardReaderModel }), counter: new JsonReadCounter(path.join(dataDir, 'card-reader-usage.json')), model: cardReaderModel, dailyLimit: cardReaderLimit },
   envPassword: env['BINDER_PASSWORD'],
   trustProxy: trust === undefined ? undefined : /^\d+$/.test(trust) ? Number(trust) : trust === 'true',
 });
