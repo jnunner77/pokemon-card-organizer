@@ -1,0 +1,141 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { describe, expect, it } from 'vitest';
+
+// public/scanbatch.js is a plain browser script; load it the way the page does.
+interface Hit { id: string }
+interface Row {
+  key: string; state: string; read: string; by: string; why: string; lang: string | null; queries: string[]; box: string;
+  hits: Hit[]; pick: Hit | null; error: string; printings: unknown[] | null; pi: number;
+}
+interface Reading { read: string; lang: 'en' | 'ja' | null; partial: boolean; box: string; queries: string[] }
+interface Counts { total: number; found: number; busy: number; attention: number }
+interface Pocket { page: number | null; slot: number | null }
+const sandbox = {
+  window: {} as {
+    BinderScanBatch: {
+      MAX: number;
+      row: (key: string) => Row;
+      afterRead: (r: Row, reading: Reading, by: string, why: string) => Row;
+      afterSearch: (r: Row, ans: { query: string; hits: Hit[]; error: string }, max?: number) => Row;
+      choose: (r: Row, i: number) => Row;
+      retype: (r: Row, text: string) => Row;
+      counts: (rows: Row[]) => Counts;
+      allReady: (rows: Row[], needPrintings: boolean) => boolean;
+      pockets: (perPage: number | null, busy: (page: number, slot: number) => boolean, start: { page: number; slot: number }, n: number) => Pocket[];
+      startPocket: (page: string, slot: string, perPage: number) => { page: number; slot: number } | null;
+      addLabel: (n: number, where: string) => string;
+      statusText: (c: Counts) => string;
+    };
+  },
+};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scanbatch.js'), 'utf8'), sandbox);
+const B = sandbox.window.BinderScanBatch;
+
+const reading = (o: Partial<Reading> = {}): Reading => ({ read: 'MEW 199/165', lang: 'en', partial: false, box: 'MEW 199/165', queries: ['MEW 199/165', '199/165'], ...o });
+const found = (key: string, printings: unknown[] | null = null): Row => ({ ...B.row(key), state: 'found', pick: { id: key }, printings });
+
+describe('a scanned row', () => {
+  it('starts reading', () => {
+    expect(B.row('a')).toMatchObject({ key: 'a', state: 'reading', queries: [], hits: [], pick: null, printings: null });
+    expect(B.MAX).toBe(50);
+  });
+
+  it('is searching after a read with a number, and unread without one', () => {
+    const r = B.row('a');
+    expect(B.afterRead(r, reading(), 'claude', '')).toMatchObject({ state: 'searching', by: 'claude', queries: ['MEW 199/165', '199/165'], box: 'MEW 199/165' });
+    expect(B.afterRead(r, reading({ partial: true, box: 'Pikachu', queries: [] }), 'phone', 'Claude is off')).toMatchObject({ state: 'unread', box: 'Pikachu', why: 'Claude is off' });
+    expect(r.state).toBe('reading');
+  });
+
+  it('ends found, to choose from, not found or failed by its search', () => {
+    const r = B.afterRead(B.row('a'), reading(), 'claude', '');
+    expect(B.afterSearch(r, { query: 'q', hits: [{ id: '1' }], error: '' })).toMatchObject({ state: 'found', pick: { id: '1' } });
+    expect(B.afterSearch(r, { query: 'q', hits: [], error: '' })).toMatchObject({ state: 'none', box: 'q' });
+    expect(B.afterSearch(r, { query: 'q', hits: [], error: 'down' })).toMatchObject({ state: 'failed', error: 'down', box: 'q' });
+    const many = Array.from({ length: 7 }, (_, i) => ({ id: String(i) }));
+    const c = B.afterSearch(r, { query: 'q', hits: many, error: '' });
+    expect(c.state).toBe('choose');
+    expect(c.hits).toHaveLength(6);
+    expect(c.pick).toBeNull();
+  });
+
+  it('chooses a match, ignoring one that is not there', () => {
+    const c = B.afterSearch(B.row('a'), { query: 'q', hits: [{ id: '1' }, { id: '2' }], error: '' });
+    expect(B.choose(c, 1)).toMatchObject({ state: 'found', pick: { id: '2' } });
+    expect(B.choose(c, 2)).toBe(c);
+    expect(B.choose(c, -1)).toBe(c);
+  });
+
+  it('searches again for what was typed, unless it is blank', () => {
+    const r = { ...B.row('a'), state: 'none', box: 'old' };
+    expect(B.retype(r, '  199/165 ')).toMatchObject({ state: 'searching', queries: ['199/165'], box: '  199/165 ', error: '' });
+    expect(B.retype(r, '   ')).toBe(r);
+  });
+});
+
+describe('the list', () => {
+  const rows = [found('a'), B.row('b'), { ...B.row('c'), state: 'searching' }, { ...B.row('d'), state: 'none' }, { ...B.row('e'), state: 'choose' }, { ...B.row('f'), state: 'unread' }, { ...B.row('g'), state: 'failed' }];
+
+  it('counts what is found, busy and needs the person', () => {
+    expect(B.counts(rows)).toEqual({ total: 7, found: 1, busy: 2, attention: 4 });
+    expect(B.counts([])).toEqual({ total: 0, found: 0, busy: 0, attention: 0 });
+  });
+
+  it('is ready when every row is found, and for a binder has its printings', () => {
+    expect(B.allReady([], false)).toBe(false);
+    expect(B.allReady([found('a'), found('b')], false)).toBe(true);
+    expect(B.allReady([found('a'), B.row('b')], false)).toBe(false);
+    expect(B.allReady([found('a', [{}]), found('b')], true)).toBe(false);
+    expect(B.allReady([found('a', [{}]), found('b', [{}])], true)).toBe(true);
+  });
+
+  it('says what it holds', () => {
+    expect(B.statusText(B.counts([]))).toBe('Nothing scanned yet');
+    expect(B.statusText(B.counts([found('a')]))).toBe('1 card');
+    expect(B.statusText({ total: 3, found: 1, busy: 1, attention: 1 })).toBe('3 cards · 1 reading · 1 needs you');
+    expect(B.statusText({ total: 4, found: 1, busy: 0, attention: 3 })).toBe('4 cards · 3 need you');
+    expect(B.addLabel(1, 'Red')).toBe('Add 1 card to Red');
+    expect(B.addLabel(3, 'Red')).toBe('Add 3 cards to Red');
+  });
+});
+
+describe('where the cards go', () => {
+  const taken = (...at: [number, number][]) => (p: number, s: number) => at.some(([a, b]) => a === p && b === s);
+
+  it('starts at the start pocket when it is empty', () => {
+    expect(B.pockets(9, taken(), { page: 2, slot: 3 }, 3)).toEqual([{ page: 2, slot: 3 }, { page: 2, slot: 4 }, { page: 2, slot: 5 }]);
+  });
+
+  it('skips full pockets, in order', () => {
+    expect(B.pockets(9, taken([1, 2], [1, 4]), { page: 1, slot: 1 }, 3)).toEqual([{ page: 1, slot: 1 }, { page: 1, slot: 3 }, { page: 1, slot: 5 }]);
+    expect(B.pockets(9, taken([1, 1]), { page: 1, slot: 1 }, 1)).toEqual([{ page: 1, slot: 2 }]);
+  });
+
+  it('goes on to the next page, and to new pages past the last card', () => {
+    expect(B.pockets(4, taken([1, 4]), { page: 1, slot: 3 }, 4)).toEqual([{ page: 1, slot: 3 }, { page: 2, slot: 1 }, { page: 2, slot: 2 }, { page: 2, slot: 3 }]);
+    expect(B.pockets(4, taken([1, 1], [1, 2], [1, 3], [1, 4]), { page: 1, slot: 1 }, 2)).toEqual([{ page: 2, slot: 1 }, { page: 2, slot: 2 }]);
+  });
+
+  it('never goes back before the start, even when earlier pockets are empty', () => {
+    const got = B.pockets(4, taken(), { page: 2, slot: 2 }, 5);
+    expect(got[0]).toEqual({ page: 2, slot: 2 });
+    expect(got.every(p => (p.page ?? 0) > 2 || ((p.page ?? 0) === 2 && (p.slot ?? 0) >= 2))).toBe(true);
+  });
+
+  it('puts every card in a display case, with no pocket', () => {
+    expect(B.pockets(null, taken(), { page: 1, slot: 1 }, 2)).toEqual([{ page: null, slot: null }, { page: null, slot: null }]);
+  });
+
+  it('reads the start pocket typed in', () => {
+    expect(B.startPocket('2', '5', 9)).toEqual({ page: 2, slot: 5 });
+    expect(B.startPocket(' 1 ', '9', 9)).toEqual({ page: 1, slot: 9 });
+    expect(B.startPocket('1', '10', 9)).toBeNull();
+    expect(B.startPocket('1', '0', 9)).toBeNull();
+    expect(B.startPocket('0', '1', 9)).toBeNull();
+    expect(B.startPocket('2.5', '1', 9)).toBeNull();
+    expect(B.startPocket('', '1', 9)).toBeNull();
+    expect(B.startPocket('1', '', 9)).toBeNull();
+  });
+});

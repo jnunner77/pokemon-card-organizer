@@ -468,6 +468,7 @@ describe('page', () => {
     expect(r.headers['content-security-policy']).not.toContain("'unsafe-eval'");
     await request(app).get('/runtime.js').expect(200);
     await request(app).get('/scan.js').expect(200);
+    await request(app).get('/scanbatch.js').expect(200);
     await request(app).get('/fonts/archivo/wdth.css').expect(200);
   });
 });

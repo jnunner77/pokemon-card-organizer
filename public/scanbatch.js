@@ -1,0 +1,91 @@
+/* Scan cards: the list of cards scanned one after another (a row each), as the page keeps it, and the pockets they'll go in.
+   A row is read in the background (reading, then searching) and ends up found, to choose from, not found, not read or failed.
+   Every function here returns new objects and changes nothing it's given.
+   A plain script: the page uses window.BinderScanBatch, and the tests load it the same way. */
+(function (root) {
+  "use strict";
+
+  /* Most cards in one scan (each is a change sent to the server, which limits how many come at once). */
+  const MAX = 50;
+
+  /* A new row, waiting to be read. */
+  function row(key) {
+    return { key, state: "reading", read: "", by: "", why: "", lang: null, queries: [], box: "", hits: [], pick: null, error: "", printings: null, pi: 0 };
+  }
+
+  /* The row once its card has been read (r is a BinderScan reading: {read, lang, partial, box, queries}). */
+  function afterRead(r0, r, by, why) {
+    if (r.partial) return { ...r0, state: "unread", read: r.read || "", by, why: why || "", lang: r.lang || null, box: r.box || "", queries: [], hits: [], pick: null, error: "" };
+    return { ...r0, state: "searching", read: r.read || "", by, why: why || "", lang: r.lang || null, queries: r.queries.slice(), box: r.box || "", hits: [], pick: null, error: "" };
+  }
+
+  /* The row once its search has answered (ans is BinderScan.firstAnswer's {query, hits, error}). */
+  function afterSearch(r0, ans, max) {
+    const most = max == null ? 6 : max;
+    if (ans.error) return { ...r0, state: "failed", error: ans.error, box: ans.query, hits: [], pick: null };
+    if (!ans.hits.length) return { ...r0, state: "none", box: ans.query, hits: [], pick: null, error: "" };
+    if (ans.hits.length === 1) return { ...r0, state: "found", box: ans.query, hits: ans.hits.slice(), pick: ans.hits[0], error: "" };
+    return { ...r0, state: "choose", box: ans.query, hits: ans.hits.slice(0, most), pick: null, error: "" };
+  }
+
+  /* The row with its i-th match chosen. */
+  function choose(r0, i) {
+    if (!Number.isInteger(i) || i < 0 || i >= r0.hits.length) return r0;
+    return { ...r0, state: "found", pick: r0.hits[i], error: "" };
+  }
+
+  /* The row searched again for what was typed in its box; a blank box changes nothing. */
+  function retype(r0, text) {
+    const t = String(text == null ? "" : text).trim();
+    if (!t) return r0;
+    return { ...r0, state: "searching", queries: [t], box: String(text), hits: [], pick: null, error: "" };
+  }
+
+  /* How many rows there are, are found, are being worked on and need the person. */
+  function counts(rows) {
+    const n = state => rows.filter(r => state.includes(r.state)).length;
+    return { total: rows.length, found: n(["found"]), busy: n(["reading", "searching"]), attention: n(["choose", "none", "unread", "failed"]) };
+  }
+
+  /* Whether Add is possible: some rows, all found, and (for a binder) every one's printings loaded. */
+  function allReady(rows, needPrintings) {
+    return rows.length > 0 && rows.every(r => r.state === "found" && (!needPrintings || Array.isArray(r.printings)));
+  }
+
+  /* The pockets the next n cards go in, in order: from start ({page, slot}) on, skipping pockets that are taken (busy(page, slot)),
+     onto new pages after the last. It never goes back before the start. In a display case (perPage null) a card has no pocket. */
+  function pockets(perPage, busy, start, n) {
+    const out = [];
+    if (!perPage) { for (let i = 0; i < n; i++) out.push({ page: null, slot: null }); return out; }
+    let page = start.page, slot = start.slot;
+    while (out.length < n) {
+      if (!busy(page, slot)) out.push({ page, slot });
+      slot++;
+      if (slot > perPage) { slot = 1; page++; }
+    }
+    return out;
+  }
+
+  /* The start pocket typed in ("2", "5"), or null unless the page is a whole number from 1 and the pocket one from 1 to perPage. */
+  function startPocket(pageText, slotText, perPage) {
+    const whole = v => { const t = String(v == null ? "" : v).trim(); return /^\d+$/.test(t) ? Number(t) : NaN; };
+    const page = whole(pageText), slot = whole(slotText);
+    return page >= 1 && slot >= 1 && slot <= perPage ? { page, slot } : null;
+  }
+
+  /* The Add button's text. */
+  function addLabel(n, where) {
+    return `Add ${n} ${n === 1 ? "card" : "cards"} to ${where}`;
+  }
+
+  /* The line under the list. */
+  function statusText(c) {
+    if (!c.total) return "Nothing scanned yet";
+    const parts = [`${c.total} ${c.total === 1 ? "card" : "cards"}`];
+    if (c.busy) parts.push(`${c.busy} reading`);
+    if (c.attention) parts.push(`${c.attention} ${c.attention === 1 ? "needs" : "need"} you`);
+    return parts.join(" · ");
+  }
+
+  root.BinderScanBatch = { MAX, row, afterRead, afterSearch, choose, retype, counts, allReady, pockets, startPocket, addLabel, statusText };
+})(typeof window !== "undefined" ? window : globalThis);
