@@ -464,7 +464,10 @@ describe('page', () => {
     const r = await request(app).get('/').expect(200);
     expect(r.text).toContain('Pokémon Binder Ledger');
     expect(r.headers['content-security-policy']).toContain("script-src 'self'");
+    expect(r.headers['content-security-policy']).toContain("'wasm-unsafe-eval'");
+    expect(r.headers['content-security-policy']).not.toContain("'unsafe-eval'");
     await request(app).get('/runtime.js').expect(200);
+    await request(app).get('/scan.js').expect(200);
     await request(app).get('/fonts/archivo/wdth.css').expect(200);
   });
 });

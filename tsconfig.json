@@ -4,7 +4,7 @@
   // (domain -> infrastructure, say) fails the build. See CLAUDE.md.
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "rootDir": ".", "outDir": ".tsbuild/root", "types": ["node"] },
-  "files": ["src/main.ts", "src/compose.ts", "scripts/import-backup.ts"],
+  "files": ["src/main.ts", "src/compose.ts", "scripts/import-backup.ts", "scripts/vendor-ocr.ts"],
   "references": [
     { "path": "src/shared" },
     { "path": "src/domain" },

@@ -1,0 +1,133 @@
+/* Find a card → Scan: what the phone's camera sees, as the page needs it. The text the card reader (Tesseract.js, which
+   the binder serves itself, in app.js) finds along the card's bottom edge becomes the number printed there ("199/165",
+   "TG10/TG30", "SWSH050"), the set code beside it ("MEW", "SV2a") and the searches to try, in order. Also which part of
+   the camera picture to read, and how to turn it to grey for the reader.
+   A plain script: the page uses window.BinderScan, and the tests load it the same way. */
+(function (root) {
+  "use strict";
+
+  /* The strip along the bottom of the card's outline where the number, set code and language are printed (fractions of the outline's height). */
+  const STRIP = { top: 0.86, bottom: 1 };
+
+  /* Language marks printed beside the set code; EN and JP/JPN say which language the card is. */
+  const MARKERS = { EN: "en", JP: "ja", JPN: "ja", DE: null, FR: null, IT: null, ES: null, PT: null, NL: null, KO: null, KR: null, ZH: null, CN: null, TW: null };
+  const DIGITS = { O: "0", o: "0", I: "1", l: "1", S: "5", B: "8", Z: "2" };
+  const SLASH = /(?<![0-9])((?:[A-Z]{2,4})?)([0-9OoIlSB]{1,3})\s*\/\s*((?:[A-Z]{2,4})?)([0-9OoIlSBZ]{2,3})(?![0-9])/gi;
+  const PROMO = /\b(SWSH|SM|XY|BW|DP|HGSS)\s?([0-9OoIlSB]{2,3})\b/gi;
+
+  const real = s => /[0-9]/.test(s);
+  const digits = s => String(s).replace(/[OoIlSBZ]/g, c => DIGITS[c]);
+
+  function normalise(text) {
+    return String(text || "").normalize("NFKC").replace(/\|/g, "I").replace(/\s+/g, " ").replace(/ ?\/ ?/g, "/");
+  }
+
+  /* After a ©, whatever follows is a copyright line, not a number. */
+  const afterCopyright = (text, at) => /©\s*[0-9A-Za-z]*$/.test(text.slice(0, at));
+
+  function slashNumber(text) {
+    SLASH.lastIndex = 0;
+    for (let m; (m = SLASH.exec(text)); ) {
+      const [, pl, a, pr, b] = m;
+      if (!real(a) || !real(b) || afterCopyright(text, m.index)) continue;
+      const prefix = pr.toUpperCase();
+      if (prefix && pl && pl.toUpperCase() !== prefix) continue;
+      return { number: `${prefix}${digits(a)}/${prefix}${digits(b)}`, at: prefix ? m.index : m.index + pl.length };
+    }
+    return null;
+  }
+
+  function promoNumber(text) {
+    PROMO.lastIndex = 0;
+    for (let m; (m = PROMO.exec(text)); ) {
+      if (!real(m[2]) || afterCopyright(text, m.index)) continue;
+      return { number: `${m[1].toUpperCase()}${digits(m[2])}`, at: m.index };
+    }
+    return null;
+  }
+
+  /* The set code among the words before position `at` (the number's), nearest first: language marks and single letters
+     (regulation marks) are skipped; the first word shaped like a set code is it; any other word ends the search. */
+  function setCode(text, at) {
+    const words = text.slice(0, at).match(/[A-Za-z0-9]+/g) || [];
+    let lang = null;
+    for (let i = words.length - 1; i >= 0; i--) {
+      const w = words[i], up = w.toUpperCase();
+      if (Object.prototype.hasOwnProperty.call(MARKERS, up) && w === up) { if (!lang) lang = MARKERS[up]; continue; }
+      if (w.length === 1) continue;
+      if (/^[A-Z]{2,3}$/.test(w)) return { code: w, lang };
+      if (/^[A-Z]{1,3}\d{1,2}[a-zA-Z]?$/.test(w)) return { code: w, lang: lang || "ja" };
+      break;
+    }
+    return { code: null, lang };
+  }
+
+  /* A promo's number printed with no slash ("SVP EN 085"): only right after a set code, and only a plain 1-3 digit one. */
+  function plainNumber(text) {
+    const re = /(?<![0-9])([0-9]{1,3})(?![0-9])/g;
+    for (let m; (m = re.exec(text)); ) {
+      if (afterCopyright(text, m.index)) continue;
+      const c = setCode(text, m.index);
+      if (c.code && c.code !== "HP" && (/^[A-Z]{2,3}$/.test(c.code) ? c.code.endsWith("P") : true)) return { number: m[1], at: m.index };
+    }
+    return null;
+  }
+
+  /* The text found on the card → { number, code, lang, partial, box, queries }.
+     number "199/165" | "TG10/TG30" | "SWSH050" | null; code "MEW" | "SV2a" | null; lang "en" | "ja" | null;
+     partial: no number was read; box: what goes in the search box; queries: the searches to try, in order. */
+  function read(text) {
+    const t = normalise(text);
+    const slash = slashNumber(t), promo = slash ? null : promoNumber(t), plain = slash || promo ? null : plainNumber(t);
+    const found = slash || promo || plain;
+    const c = promo ? { code: null, lang: null } : setCode(t, found ? found.at : t.length);
+    const number = found ? found.number : null;
+    const code = c.code && /^[A-Z]{2,3}$/.test(c.code) ? c.code.toUpperCase() : c.code;
+    const queries = [];
+    if (number) for (const q of code ? [`${code} ${number}`, number] : [number]) if (!queries.includes(q)) queries.push(q);
+    return { number, code, lang: c.lang, partial: !number, box: queries[0] || (code ? `${code} ` : ""), queries };
+  }
+
+  /* The part of the camera picture to read, in the picture's own pixels. The video (intrinsic size) fills its box with
+     object-fit: cover; `frame` is the card's outline in the box and `band` the part of it to read (fractions of its height). */
+  function cropRect(video, view, frame, band) {
+    const s = Math.max(view.w / video.w, view.h / video.h);
+    const ox = (video.w * s - view.w) / 2, oy = (video.h * s - view.h) / 2;
+    const x0 = Math.max(0, (frame.x + ox) / s), x1 = Math.min(video.w, (frame.x + frame.w + ox) / s);
+    const y0 = Math.max(0, (frame.y + frame.h * band.top + oy) / s), y1 = Math.min(video.h, (frame.y + frame.h * band.bottom + oy) / s);
+    const sx = Math.round(x0), sy = Math.round(y0);
+    return { sx, sy, sw: Math.max(1, Math.round(x1) - sx), sh: Math.max(1, Math.round(y1) - sy) };
+  }
+
+  /* Grey, stretched to the full range (and flipped for light text on dark), in place on canvas pixels (RGBA). */
+  function toGray(pixels, invert) {
+    let lo = 255, hi = 0;
+    const n = pixels.length, lum = i => 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+    for (let i = 0; i < n; i += 4) { const g = lum(i); if (g < lo) lo = g; if (g > hi) hi = g; }
+    const span = hi - lo;
+    for (let i = 0; i < n; i += 4) {
+      let g = span > 0 ? ((lum(i) - lo) * 255) / span : lum(i);
+      if (invert) g = 255 - g;
+      pixels[i] = pixels[i + 1] = pixels[i + 2] = g; pixels[i + 3] = 255;
+    }
+    return pixels;
+  }
+
+  /* Tries the queries in order with `search` (query → {hits, more}) until one has hits; which one answered comes back with its hits.
+     If none has, it's the last one tried; if a search fails, that error ends it. */
+  async function firstAnswer(queries, search) {
+    let out = { query: queries[queries.length - 1] || "", hits: [], more: false, error: "" };
+    for (const q of queries) {
+      try {
+        const r = await search(q);
+        out = { query: q, hits: (r && r.hits) || [], more: !!(r && r.more), error: "" };
+        if (out.hits.length) break;
+      } catch (err) {
+        return { query: q, hits: [], more: false, error: (err && err.message) || "The card database didn't answer." };
+      }
+    }
+    return out;
+  }
+
+  root.BinderScan = { read, cropRect, toGray, firstAnswer, STRIP };
+})(window);

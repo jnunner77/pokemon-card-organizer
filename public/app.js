@@ -4401,7 +4401,7 @@ document.addEventListener("input", e => {
     if(/^f_(name|number|set|setCode|language)$/.test(e.target.id)) scheduleLookup(); }
   if(e.target.id==="q"){ S.q=e.target.value; clearTimeout(S._qt); S._qt=setTimeout(renderMain,120); }
   if(e.target.id==="ff_vMin" || e.target.id==="ff_vMax"){ readFilters(); clearTimeout(S._qt); S._qt=setTimeout(renderMain,250); }
-  if(e.target.id==="findQ"){ FIND.q=e.target.value; findRun(); }
+  if(e.target.id==="findQ"){ FIND.q=e.target.value; FIND.scanned=null; findRun(); }
   if(e.target.id==="arrQ" && ARR?.place){ ARR.place.q = e.target.value; ARR.place.hi = 0; renderPlaceRes(); }
   if(e.target.closest("#priceSec")) S.priceTouched=true;
   if(e.target.closest("#moveSec")){ S.moveTouched=true; updateMoveNote(); }
@@ -4548,7 +4548,7 @@ function updateMoveNote(){
 /* Find (button, "/" or Ctrl+K, the last two on Any card): type a Pokémon name, set, set code or number; each match can be shown where
    it sits (binder page, Not in a binder, or Sales) or opened full screen. Matching is in search.js. */
 /* mode "mine": your cards (search.js); "any": any card, from the card database (Any card, below) */
-const FIND = {open:false, q:"", res:[], i:0, back:null, mode:"mine", any:{q:null, busy:false, error:"", more:false, seq:0, t:0}, look:null};
+const FIND = {open:false, q:"", res:[], i:0, back:null, mode:"mine", any:{q:null, busy:false, error:"", more:false, seq:0, t:0}, look:null, scanned:null};
 const FOUND_MS = 6000;
 const reduceMotion = () => !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 const isTyping = t => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
@@ -4567,12 +4567,14 @@ function openFind(mode){
     <div class="find-card" role="dialog" aria-modal="true" aria-label="Find a card">
       <div class="find-bar">
         <label class="search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="findQ" type="search" value="${esc(FIND.q)}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Find a card" aria-describedby="findNote" aria-controls="findList"></label>
+        <button type="button" class="btn sm" data-find="scan" title="Scan a card with the camera" aria-label="Scan a card"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg> Scan</button>
         <button type="button" class="btn ghost" data-find="close">Close</button>
       </div>
       <div class="find-modes"><div class="seg" role="group" aria-label="Look in">
         <button type="button" data-find="mode" data-mode="mine" title="The cards in your ledger">Your cards</button>
         <button type="button" data-find="mode" data-mode="any" title="Any Pokémon card, from the card database: its picture and today's prices, without adding it">Any card</button>
       </div>${findLangHTML("find")}</div>
+      <div class="find-scan" id="findScan" hidden></div>
       <p class="find-note hint" id="findNote" aria-live="polite"></p>
       <ul class="find-list" id="findList" aria-label="Matching cards"></ul>
       <div class="find-look" id="findLook" hidden></div>
@@ -4583,6 +4585,7 @@ function openFind(mode){
 }
 function closeFind(restoreFocus=true){
   if(!FIND.open) return;
+  scanEnd(); FIND.scanned = null;
   FIND.open = false; FIND.look = null; clearTimeout(FIND.any.t); FIND.any.seq++; FIND.any.busy = false; $("#findRoot").innerHTML = ""; document.documentElement.style.overflow = "";
   const b = FIND.back; FIND.back = null;
   if(restoreFocus && b && document.contains(b)) try{ b.focus({preventScroll:true}); }catch(_){}
@@ -4598,7 +4601,10 @@ function findRender(){
   const fl = document.querySelector("#findRoot [data-flang-in=find]"); if(fl) fl.hidden = FIND.mode!=="any";
   $("#findQ").placeholder = FIND.mode==="any" ? "Any card: name, set or number" : "Name, set, set code, number or illustrator";
   list.setAttribute("aria-label", FIND.mode==="any" ? "Cards in the card database" : "Matching cards");
-  list.hidden = !!FIND.look; note.hidden = !!FIND.look; $("#findLook").hidden = !FIND.look;
+  // Scan a card's panel is built once (scanOpen) and only shown or hidden here: re-rendering it would detach the camera's video.
+  const scanning = SCAN.open; $("#findScan").hidden = !scanning;
+  list.hidden = !!FIND.look || scanning; note.hidden = !!FIND.look || scanning; $("#findLook").hidden = !FIND.look || scanning;
+  if(scanning) return scanSync();
   if(FIND.look) return lookRender();
   if(FIND.mode==="any") return anyRender();
   const q = FIND.q.trim(), n = FIND.res.length;
@@ -4657,7 +4663,7 @@ function showCard(id){
   toast(`${c.name||"Card"}: ${w.label}`);
 }
 function findKey(e){
-  if(e.key==="Escape"){ e.preventDefault(); return FIND.look ? lookBack() : closeFind(); }
+  if(e.key==="Escape"){ e.preventDefault(); if(SCAN.open) return scanClose(); return FIND.look ? lookBack() : closeFind(); }
   if(e.target.id!=="findQ") return;
   const n = FIND.res.length;
   if(e.key==="ArrowDown" || e.key==="ArrowUp"){ if(!n || FIND.look) return; e.preventDefault(); FIND.i = (FIND.i + (e.key==="ArrowDown" ? 1 : -1) + n) % n; return findSync(); }
@@ -4674,7 +4680,8 @@ function findKey(e){
    worked out as the daily update would, fill in a moment later. Nothing is saved until Add: with a binder open, Add to <binder> puts the card in its next empty pocket;
    otherwise Add to a binder opens the new card form filled in. */
 function findMode(mode){
-  if(mode===FIND.mode && !FIND.look) return;
+  const scanning = SCAN.open; if(scanning) scanClose(false);
+  if(mode===FIND.mode && !FIND.look && !scanning) return;
   FIND.mode = mode; FIND.look = null; FIND.i = 0; FIND.res = [];
   // A search still on its way is for the other mode: it's dropped.
   clearTimeout(FIND.any.t); FIND.any.seq++; FIND.any.busy = false;
@@ -4692,6 +4699,7 @@ function anyRun(){
 async function anySearch(){
   const q = FIND.q.trim(), seq = ++FIND.any.seq;
   if(!q) return;
+  if(FIND.scanned?.partial) FIND.scanned = null;
   FIND.any.busy = true; findRender();
   try{
     const r = await window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v);
@@ -4705,13 +4713,22 @@ async function anySearch(){
 }
 const cardNo = window.BinderLookup.cardNo;
 function anyRender(){
-  const list = $("#findList"), note = $("#findNote"), q = FIND.q.trim(), n = FIND.res.length, a = FIND.any;
+  const list = $("#findList"), note = $("#findNote"), q = FIND.q.trim(), n = FIND.res.length, a = FIND.any, sc = FIND.scanned;
+  if(sc?.partial){
+    note.classList.remove("err"); list.innerHTML = "";
+    note.textContent = "Couldn't read the card's number. Type it in the box (like 199/165), or Scan again.";
+    return;
+  }
   note.classList.toggle("err", !!a.error && !a.busy);
-  note.textContent = !q ? "Look up any Pokémon card, yours or not: type its name, and its set or number to narrow it (charizard base set 4, pikachu 58/102)" + (FL.v==="ja" ? "" : ", or the set code and number printed on the card (SCR 141)") + ". You'll see its picture and today's prices; nothing is added to your ledger."
+  const text = !q ? "Look up any Pokémon card, yours or not: type its name, and its set or number to narrow it (charizard base set 4, pikachu 58/102)" + (FL.v==="ja" ? "" : ", or the set code and number printed on the card (SCR 141)") + ". You'll see its picture and today's prices; nothing is added to your ledger."
     : a.busy && !n ? "Looking it up…"
     : a.error ? a.error
     : !n ? `No ${FL.v==="ja" ? "Japanese " : ""}card named “${q}” in ${FL.v==="ja" ? "TCGplayer's Japanese catalog" : "the card database"}. Check the spelling, or try just the Pokémon's name.`
     : `${a.more ? `The first ${n} cards` : `${n} card${n===1?"":"s"}`}${a.busy ? " · looking up…" : ""}. Choose one for its prices.`;
+  // A scanned card: what was read comes first, and what to do when nothing matches it.
+  note.textContent = !sc ? text : `Read from the card: ${sc.read}. ` + (!n && !a.busy && !a.error
+    ? `No card with that number. If a digit is wrong, fix it in the box.${sc.lang && sc.lang!==FL.v ? ` It looks like a ${sc.lang==="ja" ? "Japanese" : "English"} card: try that language above.` : ""}`
+    : text);
   list.innerHTML = FIND.res.map((c, k) => `<li class="find-item" id="fi${k}" data-fi="${k}">
       <button type="button" class="find-main" data-find="look" data-fi="${k}" aria-label="${esc(`${c.name}, ${c.set} ${cardNo(c)}. Show its prices`)}">
         ${c.thumb?`<img class="thumb" src="${esc(c.thumb)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}
@@ -4724,7 +4741,7 @@ function anyRender(){
 async function lookOpen(k){
   const hit = FIND.res[k]; if(!hit) return;
   FIND.i = k;
-  const look = FIND.look = {id:hit.id, hit, card:null, priced:false, picked:false, pi:0, error:"", priceError:""};
+  const look = FIND.look = {id:hit.id, hit, card:null, priced:false, picked:false, pi:0, error:"", priceError:"", scanned:!!FIND.scanned && !FIND.scanned.partial};
   findRender(); $("#findLook [data-find=back]")?.focus();
   // The prices are worked out meanwhile; the details come first.
   void lookPrices(look);
@@ -4797,6 +4814,7 @@ function lookRender(){
         ${priced ? `<div class="look-price"><span class="hint">Worth today${c.printings.length>1?` · ${esc(p.label)}`:""}</span><b>${p?.price ? money(p.price.cad) : "No price"}</b>${p?.price?`<span class="hint">${esc(p.price.summary)}</span>`:""}</div>`
           : `<div class="look-price">${L.priceError ? `<span class="hint err" role="status">${esc(`Couldn't get today's prices: ${L.priceError}`)}</span><button type="button" class="btn sm" data-find="lookprices">Try again</button>` : `<span class="hint" role="status">Getting today's prices…</span>`}</div>`}
         ${p?.leftOut?`<p class="hint">TCGplayer's price isn't counted: ${esc(p.leftOut)}.</p>`:""}
+        ${L.scanned && c.printings.length>1 ? `<p class="hint">A photo can't tell holo from reverse holo: tap your printing below before adding.</p>` : ""}
         <div class="look-acts">${canEdit()?`${addPick}<button type="button" class="btn sm" data-find="watch" aria-expanded="${!!L.watch}">Watch price</button>`:""}<span class="look-links">${links}</span></div>
         ${L.watch && canEdit() ? `<div class="look-watch"><label for="lw_buy">Email me when it's at or below (CAD)</label><span class="look-watchrow"><input id="lw_buy" class="mono" inputmode="decimal" autocomplete="off" placeholder="${p?.price ? `now ${esc(money(p.price.cad))}` : "e.g. 5.00"}"><button type="button" class="btn sm primary" data-find="watchsave">Watch</button><button type="button" class="btn sm ghost" data-find="watchcancel">Cancel</button></span><span class="hint">${c.printings.length>1?`The ${esc(p.label)} printing goes`:"It goes"} on your Watchlist, not in a binder, and gets a price every day.</span></div>` : ""}
       </div>
@@ -4842,6 +4860,9 @@ $("#findRoot").addEventListener("click", e => {
   const k = a.dataset.find;
   if(k==="backdrop"){ if(e.target===a) closeFind(); return; }
   if(k==="close") return closeFind();
+  if(k==="scan") return scanOpen();
+  if(k==="scanread") return void scanCapture();
+  if(k==="scanclose") return scanClose();
   if(k==="show" || k==="full") return findAct(k, +a.dataset.fi);
   if(k==="mode") return findMode(a.dataset.mode);
   if(k==="lang") return setFindLang(a.dataset.flang);
@@ -4853,8 +4874,191 @@ $("#findRoot").addEventListener("click", e => {
   if(k==="watch" || k==="watchcancel"){ if(FIND.look){ FIND.look.watch = k==="watch" && !FIND.look.watch; findRender(); if(FIND.look.watch) $("#lw_buy")?.focus(); else $("#findLook [data-find=watch]")?.focus(); } return; }
   if(k==="watchsave") return void lookWatch();
 });
+/* ---------- scan a card ---------- */
+/* Find a card → Scan: the camera (or a photo) shows the bottom of a card; the card reader (Tesseract.js, vendored in
+   public/vendor/ocr and loaded on the first scan, see scripts/vendor-ocr.ts) reads its number and set code on this device,
+   and public/scan.js turns that into searches for Any card. The photo is never uploaded, and the camera is off after reading,
+   on Cancel, when Find a card closes and when the page is hidden. The panel is built once: findRender only shows or hides it. */
+const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:null, gen:0, base:""};
+const SCAN_LINEUP = "Line the card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card.";
+const SCAN_NOCAM = "The camera can't open here. Take or choose a photo of the card instead.";
+function scanSay(t){ SCAN.status = t; const el = $("#scanStatus"); if(el) el.textContent = t; }
+function scanSync(){
+  const r = document.querySelector("#findScan [data-find=scanread]"); if(r) r.disabled = SCAN.busy || !SCAN.stream;
+  const f = document.querySelector("#findScan [data-scanfile]"); if(f) f.disabled = SCAN.busy;
+}
+function scanStop(){
+  if(SCAN.stream) SCAN.stream.getTracks().forEach(t => t.stop());
+  SCAN.stream = null;
+  const v = $("#scanVideo"); if(v) v.srcObject = null;
+}
+/* Everything the scan holds is let go: the camera and the reader's worker. */
+function scanEnd(){
+  SCAN.open = false; SCAN.busy = false; SCAN.gen++;
+  scanStop();
+  const w = SCAN.worker; SCAN.worker = null;
+  if(w) w.then(x => x.terminate(), () => {});
+}
+function scanClose(focus=true){
+  SCAN.open = false; SCAN.busy = false; SCAN.gen++;
+  scanStop();
+  if(FIND.open){ findRender(); if(focus) $("#findQ")?.focus(); }
+}
+function scanOpen(){
+  if(SCAN.open || !FIND.open) return;
+  const panel = $("#findScan"); if(!panel) return;
+  const cam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+  SCAN.open = true; SCAN.busy = false; const gen = ++SCAN.gen;
+  panel.innerHTML = `<div class="scan-view"><video id="scanVideo" playsinline muted autoplay></video><div class="scan-frame" id="scanFrame"><div class="scan-strip"></div></div></div>
+    <p class="hint" id="scanStatus" aria-live="polite"></p>
+    <div class="scan-acts"><button type="button" class="btn primary sm" data-find="scanread" disabled>Read card</button><span class="btn sm filebtn"><span id="scanFileText">Choose a photo</span><input data-scanfile type="file" accept="image/*" aria-label="Take or choose a photo of the card"></span><button type="button" class="btn sm ghost" data-find="scanclose">Cancel</button></div>`;
+  findRender();
+  if(cam) void scanCamera(gen); else scanNoCamera();
+  // The reader starts loading while the card is lined up.
+  scanEngine().then(() => { if(SCAN.open && gen===SCAN.gen && !SCAN.busy) scanSay(SCAN.base); }, scanEngineFailed);
+}
+function scanNoCamera(){
+  const v = document.querySelector("#findScan .scan-view"); if(v) v.hidden = true;
+  const r = document.querySelector("#findScan [data-find=scanread]"); if(r) r.hidden = true;
+  const t = $("#scanFileText"); if(t) t.textContent = "Take or choose a photo";
+  SCAN.base = SCAN_NOCAM; scanSay(SCAN_NOCAM); scanSync();
+}
+async function scanCamera(gen){
+  scanSay("Opening the camera…");
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:1920}, height:{ideal:1080}}, audio:false});
+    if(!SCAN.open || gen!==SCAN.gen){ stream.getTracks().forEach(t => t.stop()); return; }
+    const v = $("#scanVideo"); if(!v){ stream.getTracks().forEach(t => t.stop()); return; }
+    SCAN.stream = stream; v.srcObject = stream;
+    try{ await v.play(); }catch(_){}
+    SCAN.base = SCAN_LINEUP; if(!SCAN.busy) scanSay(SCAN_LINEUP);
+    scanSync();
+  }catch(_){
+    if(!SCAN.open || gen!==SCAN.gen) return;
+    scanNoCamera();
+  }
+}
+function scanEngineFailed(){
+  if(!SCAN.open) return;
+  toast("The card reader isn't installed on this server. Type the number instead.");
+  scanClose();
+}
+function scanLoadLib(){
+  if(window.Tesseract) return Promise.resolve();
+  if(SCAN.lib) return SCAN.lib;
+  return SCAN.lib = new Promise((ok, bad) => {
+    const el = document.createElement("script");
+    el.src = "vendor/ocr/tesseract.min.js";
+    el.onload = () => ok();
+    el.onerror = () => { SCAN.lib = null; el.remove(); bad(new Error("The card reader isn't installed.")); };
+    document.head.appendChild(el);
+  });
+}
+function scanProgress(m){
+  if(!SCAN.open || !m) return;
+  const pct = Math.round((m.progress || 0) * 100);
+  if(m.status==="loading tesseract core" || m.status==="loading language traineddata") scanSay(`Getting the card reader ready (first time only)… ${pct}%`);
+  else if(m.status==="recognizing text") scanSay("Reading…");
+}
+/* The reader's worker, made once (the promise is kept) and ended with the panel. URLs must be absolute: the worker resolves them itself. */
+function scanEngine(){
+  if(SCAN.worker) return SCAN.worker;
+  const abs = p => new URL(p, document.baseURI).href;
+  const p = SCAN.worker = (async () => {
+    await scanLoadLib();
+    const w = await window.Tesseract.createWorker("eng", 1, {workerPath:abs("vendor/ocr/worker.min.js"), corePath:abs("vendor/ocr/"), langPath:abs("vendor/ocr/lang"), workerBlobURL:false, gzip:true, logger:scanProgress});
+    await w.setParameters({tessedit_char_whitelist:" 0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-", tessedit_pageseg_mode:"11", user_defined_dpi:"300"});
+    return w;
+  })();
+  p.catch(() => { if(SCAN.worker===p) SCAN.worker = null; });
+  return p;
+}
+/* Reads the canvas as it is, and if no number comes out, again with light and dark swapped; the pass with a number wins. */
+async function scanPasses(canvas){
+  const ctx = canvas.getContext("2d", {willReadFrequently:true});
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height), orig = new Uint8ClampedArray(img.data);
+  const worker = await scanEngine();
+  const pass = async invert => {
+    img.data.set(orig); window.BinderScan.toGray(img.data, invert); ctx.putImageData(img, 0, 0);
+    scanSay("Reading…");
+    const {data} = await worker.recognize(canvas);
+    return window.BinderScan.read(data.text);
+  };
+  const first = await pass(false);
+  if(first.number) return first;
+  const second = await pass(true);
+  return second.number ? second : first;
+}
+async function scanRun(canvas, gen){
+  SCAN.busy = true; scanSync();
+  try{
+    const r = await scanPasses(canvas);
+    if(!SCAN.open || gen!==SCAN.gen) return;
+    scanResult(r);
+  }catch(_){
+    if(!SCAN.open || gen!==SCAN.gen) return;
+    SCAN.busy = false;
+    if(window.Tesseract) { toast("The card couldn't be read. Type the number instead."); scanClose(); }
+    else scanEngineFailed();
+  }
+}
+async function scanCapture(){
+  const v = $("#scanVideo"), f = $("#scanFrame");
+  if(SCAN.busy || !SCAN.open || !v || !f || !v.videoWidth) return;
+  const gen = SCAN.gen, vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect();
+  const r = window.BinderScan.cropRect({w:v.videoWidth, h:v.videoHeight}, {w:vr.width, h:vr.height}, {x:fr.left-vr.left, y:fr.top-vr.top, w:fr.width, h:fr.height}, window.BinderScan.STRIP);
+  const canvas = document.createElement("canvas");
+  canvas.width = 1600; canvas.height = Math.max(1, Math.round(r.sh * 1600 / r.sw));
+  canvas.getContext("2d").drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, canvas.width, canvas.height);
+  SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
+  await scanRun(canvas, gen);
+}
+async function scanFile(file){
+  if(SCAN.busy || !SCAN.open) return;
+  const gen = SCAN.gen;
+  SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
+  let bmp;
+  try{ bmp = await createImageBitmap(file); }
+  catch(_){ if(gen!==SCAN.gen) return; SCAN.busy = false; scanSay("That photo couldn't be opened. Try another."); scanSync(); return; }
+  if(!SCAN.open || gen!==SCAN.gen){ bmp.close(); return; }
+  const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bmp.width * k)); canvas.height = Math.max(1, Math.round(bmp.height * k));
+  canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  await scanRun(canvas, gen);
+}
+/* What was read goes in the Any card search box, and is searched unless there's no number to search for. */
+function scanResult(r){
+  clearTimeout(FIND.any.t); FIND.any.seq++;
+  FIND.mode = "any"; FIND.look = null; FIND.res = []; FIND.i = 0; FIND.any = {...FIND.any, q:null, busy:false, error:"", more:false};
+  FIND.q = r.box || r.queries[0] || "";
+  const box = $("#findQ"); if(box) box.value = FIND.q;
+  FIND.scanned = {read:[r.code, r.number].filter(Boolean).join(" "), lang:r.lang, partial:r.partial};
+  scanClose(false);
+  if(r.partial){
+    if(box){ box.focus(); try{ box.setSelectionRange(FIND.q.length, FIND.q.length); }catch(_){} }
+    return;
+  }
+  void scanSearch(r.queries);
+}
+/* Like anySearch, for each query in turn until one has hits; the box shows the one that answered. One hit opens that card. */
+async function scanSearch(queries){
+  const seq = ++FIND.any.seq;
+  FIND.any.busy = true; findRender();
+  const ans = await window.BinderScan.firstAnswer(queries, q => window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v));
+  if(seq!==FIND.any.seq || !FIND.open || FIND.mode!=="any") return;
+  const used = ans.query, hits = ans.hits, more = ans.more, error = ans.error;
+  FIND.q = used; const box = $("#findQ"); if(box) box.value = used;
+  FIND.any = {...FIND.any, q:used, busy:false, error, more}; FIND.res = hits; FIND.i = 0;
+  findRender();
+  if(hits.length===1) void lookOpen(0);
+}
+document.addEventListener("visibilitychange", () => { if(document.hidden && SCAN.open) scanClose(false); });
+
 /* The binder chooser: a choice re-renders the button; prices arriving while it has focus wait until it's left. */
 $("#findRoot").addEventListener("change", e => {
+  if(e.target.matches("[data-scanfile]")){ const f = e.target.files && e.target.files[0]; try{ e.target.value = ""; }catch(_){} if(f) void scanFile(f); return; }
   if(e.target.id!=="lk_bin" || !FIND.look) return;
   FIND.look.addTo = e.target.value; FIND.look.held = false; findRender(); $("#lk_bin")?.focus();
 });

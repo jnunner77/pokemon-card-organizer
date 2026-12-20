@@ -45,7 +45,7 @@ function tcgdex(p: string): unknown {
     '/sets?abbreviation.official=eq%3ASCR': [SETS[4]],
     '/sets?abbreviation.official=eq%3AMEW': [SETS[3]],
     '/sets/sv07': { ...SETS[4], cards: [{ id: 'sv07-141', localId: '141', name: 'Payapa Berry' }, { id: 'sv07-170', localId: '170', name: 'Terapagos ex' }] },
-    '/sets/sv03.5': { ...SETS[3], cards: [{ id: 'sv03.5-025', localId: '025', name: 'Mew' }, { id: 'sv03.5-006', localId: '006', name: 'Charizard ex' }] },
+    '/sets/sv03.5': { ...SETS[3], cards: [{ id: 'sv03.5-025', localId: '025', name: 'Mew' }, { id: 'sv03.5-006', localId: '006', name: 'Charizard ex' }, { id: 'sv03.5-199', localId: '199', name: 'Charizard ex' }] },
     '/series/tcgp': { sets: [{ id: 'A1' }] },
     '/sets/base1': { id: 'base1', name: 'Base Set', releaseDate: '1999-01-09', abbreviation: { official: 'BS' } },
     '/cards/base1-4': CHARIZARD,
@@ -117,6 +117,12 @@ describe('searching for any card', () => {
     for (const q of ['SCR 141', 'scr 141', 'SCR 141/142', 'SV7 141', 'sv07 141']) assert.equal((await ids(q))[0], 'sv07-141', q);
     assert.deepEqual(await ids('SCR terapagos 170'), ['sv07-170']);
     assert.deepEqual(await ids('SCR 141/200'), []);
+  });
+
+  it('finds a scanned card by its set code and number with the set size, or the number alone', async () => {
+    assert.deepEqual(await ids('MEW 199/165'), ['sv03.5-199']);
+    assert.deepEqual(await ids('199/165'), ['sv03.5-199']);
+    assert.deepEqual(await ids('MEW 199/999'), []);
   });
 
   it('keeps name results first when the code is also a name', async () => {
