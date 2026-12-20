@@ -601,7 +601,8 @@ Nothing in the ledger changes until you record it (step 4). You can have [severa
      that side. Under *Dealer gives* they are found in the card database, as when you type them in;
      under *I give* they are matched against your cards for sale, one copy each (a copy already in
      the trade, or in another row, isn't matched again, and a card you own that isn't for sale says
-     so). **Add N cards to Dealer gives / I give** puts them in the trade, priced as cards typed in.
+     so). **+1 copy** on a found row adds the same card again right after it (under *I give*, another of
+     your copies for sale, or it says there is none). **Add N cards to Dealer gives / I give** puts them in the trade, priced as cards typed in.
    - Card lookups need the server to reach the card database (and `CARD_LOOKUPS` on); without them,
      type the dealer's cards in.
 2. **Trade %:** when the dealer takes your cards at a percentage ("80%"), put it in *Dealer takes my
@@ -1002,7 +1003,9 @@ when you've rearranged the binder and want to keep the new layout instead.
   change it if you like) and the pockets after it, in the order you scanned them: pockets that
   already hold a card are skipped, and cards past the last page go on new pages. Each row shows the
   pocket it will go in and, for a card with several printings, a chooser (a photo can't tell holo
-  from reverse holo). In a display case the cards just go in the case. Nothing is saved until
+  from reverse holo). **+1 copy** on a found row adds the same card again right after it, for
+  several of the same card in a row: in a binder each copy takes the next free pocket and starts with the
+  original's printing; copies count toward the 50 cards. In a display case the cards just go in the case. Nothing is saved until
   **Add N cards to** the binder, which is available once every row is found; afterwards the binder
   turns to the first card's page. If one card can't be added, the ones before it stay added and the
   rest stay in the list to try again. A scan holds at most 50 cards. Cancel, ✕ or Escape ask before

@@ -5379,11 +5379,20 @@ async function bulkSearch(row){
   return window.BinderScan.firstAnswer(row.queries, q => window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v));
 }
 /* My cards for sale that match, for the trade's "I give" side: not the copies already in the trade, nor the ones other rows have taken. */
-function bulkMine(q, row){
+/* My cards for sale, in order. */
+function bulkForSale(){
+  return S.cards.filter(c => owned(c) && window.BinderTrade.offered(c, c.binderId ? binderById(c.binderId) : null)).sort(window.BinderStack.order);
+}
+/* The ids of my cards already in the trade's "I give" side or taken by a scan row (other than `row`). */
+function bulkGone(row){
   const t = trById(BULK.target.tradeId);
   const gone = new Set((t?.mine.items || []).map(it => it.cardId).filter(Boolean));
   BULK.rows.forEach(r => { if(r!==row && r.pick?.card) gone.add(r.pick.card.id); });
-  const mine = S.cards.filter(c => owned(c) && window.BinderTrade.offered(c, c.binderId ? binderById(c.binderId) : null) && !gone.has(c.id)).sort(window.BinderStack.order);
+  return gone;
+}
+function bulkMine(q, row){
+  const gone = bulkGone(row);
+  const mine = bulkForSale().filter(c => !gone.has(c.id));
   return window.BinderSearch.search(mine, q, {limit:6, order:SORTS.loc, same:sameCopy});
 }
 function bulkMineNote(q){
@@ -5428,6 +5437,8 @@ function bulkRow(r, i, spot){
       if(r.printings && prs.length>1) body += `<span class="hint">A photo can't tell holo from reverse holo: choose the printing.</span>`;
       body += `<span class="bscan-spot">${spot ? (spot.page ? `→ ${esc(spotText(spot))}` : `→ ${esc(bulkBinder()?.name || "")}`) : ""}</span>`;
     }
+    if(BS().canCopy(r, bulkIsBinder())) body += `<button type="button" class="btn sm bscan-copy" data-bscancopy="${k}" aria-label="Add another copy of card ${i+1}"${dis}>+1 copy</button>`;
+    if(r.copy) body = `<span class="hint">Another copy</span>` + body;
   }
   else if(r.state==="choose") body = `<span class="hint">${r.hits.length} cards match. Tap yours.</span><span class="bscan-hits">${r.hits.map((h,j)=>{ const x = bulkInfo(h); return `<button type="button" class="bscan-hit" data-bscanpick="${j}" data-bscanrow="${k}"${dis}>${x.thumb?`<img class="thumb" src="${esc(x.thumb)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}<span><b>${esc(x.name)}</b><span class="mono">${esc([x.set, x.no].filter(Boolean).join(" · "))}</span></span></button>`; }).join("")}</span>`;
   else{
@@ -5438,6 +5449,22 @@ function bulkRow(r, i, spot){
   }
   const lead = r.by && r.state!=="unread" ? `<span class="hint">${esc(window.BinderScan.readLead({by:r.by, why:r.why}))}${r.read ? `: ${esc(r.read)}` : ""}</span>` : "";
   return `<li class="bscan-row bscan-${r.state}" data-bscanrow="${k}"><span class="bscan-no">${i+1}</span>${pic ? `<img class="thumb" src="${esc(pic)}" alt="">` : `<span class="thumb"></span>`}<div class="bscan-info">${info}${body}${lead}</div><button type="button" class="btn ghost sm bscan-x" data-bscandel="${k}" aria-label="Remove card ${i+1}"${dis}>✕</button></li>`;
+}
+/* +1 copy: the same card again right after this row (for "I give", another of my copies for sale). */
+function bulkCopy(key){
+  if(BULK.adding || bulkFull()) return;
+  const row = BULK.rows.find(r => r.key===key);
+  if(!row || !BS().canCopy(row, bulkIsBinder())) return;
+  let pick = null;
+  const t = BULK.target;
+  if(t.kind==="trade" && t.side==="mine"){
+    pick = BS().copyPick(bulkForSale(), row.pick.card, sameCopy, bulkGone(null));
+    if(!pick){ const m = BS().noCopyText(row.pick.card.name); bulkSay(m); toast(m); return; }
+  }
+  BULK.rows = BS().insertAfter(BULK.rows, key, BS().copyRow(row, rid(), pick));
+  BULK.error = "";
+  bulkRender();
+  document.querySelector(`#bscanList [data-bscancopy="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
 }
 /* The list and the footer are drawn again; the camera never is. What's typed in a row's box is kept. */
 function bulkRender(){
@@ -5546,6 +5573,7 @@ function bulkClose(ask=true){
 $("#scanRoot").addEventListener("click", e => {
   e.stopPropagation();
   const x = e.target.closest("[data-bscandel]"); if(x) return bulkRemove(x.dataset.bscandel);
+  const cp = e.target.closest("[data-bscancopy]"); if(cp) return bulkCopy(cp.dataset.bscancopy);
   const pk = e.target.closest("[data-bscanpick]"); if(pk) return bulkChoose(pk.dataset.bscanrow, +pk.dataset.bscanpick);
   const fl = e.target.closest("[data-flang]"); if(fl) return setFindLang(fl.dataset.flang);
   const a = e.target.closest("[data-bscan]"); if(!a) return;
