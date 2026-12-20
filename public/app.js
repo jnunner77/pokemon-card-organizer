@@ -5312,7 +5312,7 @@ async function bulkReadRow(row, live){
   const grab = BULK_GRABS.get(row.key);
   let res = null;
   bulkSay(`Reading card ${BULK.rows.indexOf(row) + 1}…`);
-  try{ res = grab ? await scanReadOne(grab, BULK, live, bulkSay) : null; }catch(_){ res = null; if(!live()) return; res = false; }
+  try{ res = grab ? await scanReadOne(grab, BULK, live, bulkSay) : null; }catch(_){ res = null; }
   if(!live()) return;
   BULK_GRABS.delete(row.key);
   bulkNote();
@@ -5390,7 +5390,7 @@ function bulkRow(r, i, spot){
     const msg = r.state==="failed" ? (r.error || "That didn't work.") : r.state==="unread" ? (r.error || window.BinderScan.scanNote({partial:true, why:r.why}) || "Couldn't read the card's number. Type it in the box.") : (r.note || "No card matches. Check the box and search again.");
     body = `<span class="hint err" role="status">${esc(msg)}</span>`;
     if(r.dfail) body += `<button type="button" class="btn sm" data-bscan="again" data-bscanrow="${k}"${dis}>Try again</button>`;
-    else body += `<span class="bscan-fix"><label class="sr-only" for="bscanq${i}">Search for card ${i+1}</label><input id="bscanq${i}" data-bscanq="${k}" value="${esc(r.box)}" autocomplete="off" spellcheck="false" enterkeyhint="search"${dis}><button type="button" class="btn sm" data-bscan="retype" data-bscanrow="${k}"${dis}>Search</button></span>`;
+    else body += `<span class="bscan-fix"><label class="sr-only" for="bscanq${i}">Search for card ${i+1}</label><input id="bscanq${i}" data-bscanq="${k}" value="${esc(r.box)}" autocomplete="off" spellcheck="false" enterkeyhint="search"${dis}><button type="button" class="btn sm" data-bscan="retype" data-bscanrow="${k}"${dis}>${r.state==="failed" ? "Try again" : "Search"}</button></span>`;
   }
   const lead = r.by && r.state!=="unread" ? `<span class="hint">${esc(window.BinderScan.readLead({by:r.by, why:r.why}))}${r.read ? `: ${esc(r.read)}` : ""}</span>` : "";
   return `<li class="bscan-row bscan-${r.state}" data-bscanrow="${k}"><span class="bscan-no">${i+1}</span>${pic ? `<img class="thumb" src="${esc(pic)}" alt="">` : `<span class="thumb"></span>`}<div class="bscan-info">${info}${body}${lead}</div><button type="button" class="btn ghost sm bscan-x" data-bscandel="${k}" aria-label="Remove card ${i+1}"${dis}>✕</button></li>`;
@@ -5409,6 +5409,7 @@ function bulkRender(){
   const add = document.querySelector("#scanRoot [data-bscan=add]");
   add.textContent = BULK.rows.length ? BS().addLabel(BULK.rows.length, bulkWhere()) : "Add cards";
   add.disabled = BULK.adding || bad || !BS().allReady(BULK.rows, binder);
+  document.querySelectorAll("#scanRoot [data-bscan=close]").forEach(x => { x.disabled = BULK.adding; });
   bulkSync();
 }
 function bulkStartFromFields(){
@@ -5457,6 +5458,7 @@ async function bulkAddBinder(){
     const row = rows[i], sp = spots[i], id = rid(), p = row.card.printings[row.pi];
     const ok = await guard(() => S.db.collection("cards").doc(id).set(window.BinderLookup.binderCard(row.card, p, {binderId:b.id, page:sp.page, slot:sp.slot}, newCardOwner(b.id), nowISO(), window.BinderLanguage.label(row.card.id))));
     if(!ok) break;
+    if(BULK.gen!==gen) break;
     if(!firstId) firstId = id;
     done++;
     if(BULK.gen===gen) BULK.rows = BULK.rows.filter(r => r.key!==row.key);
@@ -5493,7 +5495,7 @@ function bulkAddTrade(){
   toast(`Added ${done} ${done===1 ? "card" : "cards"} to ${TR_NAME[side]}.`);
 }
 function bulkClose(ask=true){
-  if(!BULK.open) return;
+  if(!BULK.open || (ask && BULK.adding)) return;
   if(ask && BULK.rows.length && !confirm(`Discard ${BULK.rows.length} scanned ${BULK.rows.length===1 ? "card" : "cards"}?`)) return;
   bulkStopCamera();
   BULK.open = false; BULK.gen++; BULK.busy = false; BULK.rows = []; BULK.adding = false; BULK_GRABS.clear();
