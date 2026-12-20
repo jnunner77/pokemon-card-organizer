@@ -27,6 +27,10 @@ const sandbox = {
       startPocket: (page: string, slot: string, perPage: number) => { page: number; slot: number } | null;
       addLabel: (n: number, where: string) => string;
       statusText: (c: Counts) => string;
+      tradeSplit: (rows: Row[], have: number, max: number, taken: (r: Row) => boolean) => { add: Row[]; left: Row[]; why: string };
+      tradeText: (done: number, left: number, where: string, why: string, max: number) => string;
+      partialText: (done: number) => string;
+      addedText: (n: number, where: string, from: string) => string;
     };
   },
 };
@@ -137,5 +141,40 @@ describe('where the cards go', () => {
     expect(B.startPocket('2.5', '1', 9)).toBeNull();
     expect(B.startPocket('', '1', 9)).toBeNull();
     expect(B.startPocket('1', '', 9)).toBeNull();
+  });
+});
+
+describe('adding what was scanned', () => {
+  const rows = ['a', 'b', 'c', 'd'].map(k => found(k));
+
+  it('puts every row on a side with room', () => {
+    expect(B.tradeSplit(rows, 0, 100, () => false)).toMatchObject({ left: [], why: '' });
+    expect(B.tradeSplit(rows, 0, 100, () => false).add).toHaveLength(4);
+  });
+
+  it('stops when the side is full, keeping the rest', () => {
+    const r = B.tradeSplit(rows, 98, 100, () => false);
+    expect(r.add.map(x => x.key)).toEqual(['a', 'b']);
+    expect(r.left.map(x => x.key)).toEqual(['c', 'd']);
+    expect(r.why).toBe('full');
+    expect(B.tradeSplit(rows, 100, 100, () => false).add).toHaveLength(0);
+  });
+
+  it('stops at a card already in the trade', () => {
+    const r = B.tradeSplit(rows, 0, 100, x => x.key === 'c');
+    expect(r.add.map(x => x.key)).toEqual(['a', 'b']);
+    expect(r.left.map(x => x.key)).toEqual(['c', 'd']);
+    expect(r.why).toBe('dup');
+  });
+
+  it('says what happened', () => {
+    expect(B.tradeText(1, 0, 'I give', '', 100)).toBe('Added 1 card to I give.');
+    expect(B.tradeText(3, 0, 'Dealer gives', '', 100)).toBe('Added 3 cards to Dealer gives.');
+    expect(B.tradeText(2, 2, 'I give', 'full', 100)).toBe('2 added; 2 not added (a side holds at most 100 cards).');
+    expect(B.tradeText(0, 1, 'I give', 'dup', 100)).toBe('0 added; 1 not added (already in the trade).');
+    expect(B.partialText(2)).toBe('2 added; the rest are still here. Try Add again.');
+    expect(B.partialText(0)).toBe("Couldn't add them. Try Add again.");
+    expect(B.addedText(2, 'Red', 'Page 1 · Pocket 3')).toBe('Added 2 cards to Red, from Page 1 · Pocket 3. Looking up their prices and pictures…');
+    expect(B.addedText(1, 'Case', '')).toBe('Added 1 card to Case. Looking up their prices and pictures…');
   });
 });

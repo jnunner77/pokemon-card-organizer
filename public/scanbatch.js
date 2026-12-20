@@ -87,5 +87,35 @@
     return parts.join(" · ");
   }
 
-  root.BinderScanBatch = { MAX, row, afterRead, afterSearch, choose, retype, counts, allReady, pockets, startPocket, addLabel, statusText };
+  const cards = n => `${n} ${n === 1 ? "card" : "cards"}`;
+
+  /* Which rows go on a trade's side that already holds `have` cards (at most `max`): in order, until the side is full or
+     taken(row) says the row's card is already in the trade. {add, left, why: "" | "full" | "dup"}. */
+  function tradeSplit(rows, have, max, taken) {
+    const add = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (have + add.length >= max) return { add, left: rows.slice(i), why: "full" };
+      if (taken(rows[i])) return { add, left: rows.slice(i), why: "dup" };
+      add.push(rows[i]);
+    }
+    return { add, left: [], why: "" };
+  }
+
+  /* What is said after adding `done` cards to a trade's side `where`, with `left` rows not added (why, from tradeSplit). */
+  function tradeText(done, left, where, why, max) {
+    if (!left) return `Added ${cards(done)} to ${where}.`;
+    return `${done} added; ${left} not added (${why === "full" ? `a side holds at most ${max} cards` : "already in the trade"}).`;
+  }
+
+  /* What is said when adding to a binder stopped after `done` of the rows. */
+  function partialText(done) {
+    return done ? `${done} added; the rest are still here. Try Add again.` : "Couldn't add them. Try Add again.";
+  }
+
+  /* What is said after all `n` cards were added to a binder; from is the first pocket's text ("" in a display case). */
+  function addedText(n, where, from) {
+    return `Added ${cards(n)} to ${where}${from ? `, from ${from}` : ""}. Looking up their prices and pictures…`;
+  }
+
+  root.BinderScanBatch = { tradeSplit, tradeText, partialText, addedText, MAX, row, afterRead, afterSearch, choose, retype, counts, allReady, pockets, startPocket, addLabel, statusText };
 })(typeof window !== "undefined" ? window : globalThis);

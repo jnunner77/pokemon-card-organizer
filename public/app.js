@@ -5279,7 +5279,7 @@ async function bulkFile(file){
   let grab;
   try{ grab = await scanGrabFile(file, BULK); }
   catch(_){ if(bulkLive(gen)()) bulkSay("That photo couldn't be opened. Try another."); return; }
-  if(!bulkLive(gen)() || bulkFull()) return;
+  if(!bulkLive(gen)() || BULK.adding || bulkFull()) return;
   bulkQueue(grab);
 }
 function bulkQueue(grab){
@@ -5466,33 +5466,27 @@ async function bulkAddBinder(){
   if(BULK.gen!==gen) return;
   BULK.adding = false;
   if(done<rows.length){
-    BULK.error = done ? `${done} added; the rest are still here. Try Add again.` : "Couldn't add them. Try Add again.";
+    BULK.error = BS().partialText(done);
     return bulkRender();
   }
   bulkClose(false);
   if(firstId) showCard(firstId);
-  toast(isCase(b) ? `Added ${done} ${done===1 ? "card" : "cards"} to ${b.name}. Looking up their prices and pictures…` : `Added ${done} ${done===1 ? "card" : "cards"} to ${b.name}, from ${spotText(spots[0])}. Looking up their prices and pictures…`);
+  toast(BS().addedText(done, b.name, isCase(b) ? "" : spotText(spots[0])));
 }
 function bulkAddTrade(){
   const {side, tradeId} = BULK.target, t = trById(tradeId);
   if(!t || !$("#tr_card")){ BULK.error = "That trade was closed."; toast("That trade was closed."); return bulkRender(); }
   if(TRADES.active!==t.id) trSwitch(t.id);
   const max = window.BinderTrades.MAX_SIDE_CARDS;
-  let done = 0;
-  for(const row of BULK.rows.slice()){
-    if(TR[side].items.length >= max) break;
-    if(side==="mine"){
-      if(TR.mine.items.some(it => it.cardId===row.pick.card.id)) break;
-      trAddCard(row.pick.card.id, {focus:false});
-    }else trAddLooked(row.pick, {focus:false});
-    BULK.rows = BULK.rows.filter(r => r.key!==row.key); done++;
+  const sp = BS().tradeSplit(BULK.rows, TR[side].items.length, max, row => side==="mine" && TR.mine.items.some(it => it.cardId===row.pick.card.id));
+  for(const row of sp.add){
+    if(side==="mine") trAddCard(row.pick.card.id, {focus:false}); else trAddLooked(row.pick, {focus:false});
   }
-  if(BULK.rows.length){
-    BULK.error = `${done} added; ${BULK.rows.length} not added (${TR[side].items.length>=max ? `a side holds at most ${max} cards` : "already in the trade"}).`;
-    return bulkRender();
-  }
+  BULK.rows = sp.left;
+  const text = BS().tradeText(sp.add.length, sp.left.length, TR_NAME[side], sp.why, max);
+  if(sp.left.length){ BULK.error = text; return bulkRender(); }
   bulkClose(false);
-  toast(`Added ${done} ${done===1 ? "card" : "cards"} to ${TR_NAME[side]}.`);
+  toast(text);
 }
 function bulkClose(ask=true){
   if(!BULK.open || (ask && BULK.adding)) return;
