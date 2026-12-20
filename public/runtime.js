@@ -240,5 +240,5 @@
   };
   window.ledgerBackup = backup;
   /** Plain API calls (automatic pricing, sign-out), with the same error handling as the database. */
-  window.ledgerApi = { call: (method, url, body) => call(method, url, body) };
+  window.ledgerApi = { call: (method, url, body, type) => call(method, url, body, type) };
 })();

@@ -10,6 +10,8 @@ const sandbox = {
   window: {} as {
     BinderScan: {
       read: (text: string) => Read;
+      fromReading: (r: { name?: string | null; setCode?: string | null; number?: string | null; language?: 'en' | 'ja' | null }) => Read & { name: string | null };
+      fitWithin: (w: number, h: number, max: number) => { w: number; h: number };
       cropRect: (v: { w: number; h: number }, view: { w: number; h: number }, f: { x: number; y: number; w: number; h: number }, b: { top: number; bottom: number }) => Rect;
       toGray: (p: Uint8ClampedArray, invert: boolean) => Uint8ClampedArray;
       firstAnswer: (q: string[], s: (q: string) => Promise<{ hits?: { id: string }[]; more?: boolean }>) => Promise<{ query: string; hits: { id: string }[]; more: boolean; error: string }>;
@@ -18,7 +20,7 @@ const sandbox = {
   },
 };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scan.js'), 'utf8'), sandbox);
-const { read, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
+const { read, fromReading, fitWithin, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
 
 describe('reading a card from its text', () => {
   it('takes the set code, number and language, and ignores the artist, regulation mark and rarity', () => {
@@ -62,6 +64,48 @@ describe('reading a card from its text', () => {
   it('with no number, offers the set code for the box and nothing to search', () => {
     expect(read('MEW EN')).toMatchObject({ number: null, code: 'MEW', partial: true, box: 'MEW ', queries: [] });
     for (const t of ['', 'x ~ . ;; 1']) expect(read(t)).toMatchObject({ number: null, code: null, partial: true, box: '', queries: [] });
+  });
+});
+
+describe('searching what Claude read from the whole card', () => {
+  it('searches the set code and number, then the name with the number, then the name', () => {
+    const r = fromReading({ name: 'Pikachu', setCode: 'SVI', number: '063/198', language: 'en' });
+    expect(r).toMatchObject({ code: 'SVI', number: '063/198', lang: 'en', partial: false, box: 'SVI 063/198' });
+    expect(r.queries).toEqual(['SVI 063/198', '063/198', 'Pikachu 063/198', 'Pikachu']);
+  });
+
+  it('searches the number alone when there is no set code', () => {
+    const r = fromReading({ name: null, setCode: null, number: 'TG10/TG30', language: null });
+    expect(r).toMatchObject({ number: 'TG10/TG30', partial: false, box: 'TG10/TG30', lang: null });
+    expect(r.queries).toEqual(['TG10/TG30']);
+  });
+
+  it('searches the name when that is all there is', () => {
+    const r = fromReading({ name: ' Mew ', setCode: null, number: null, language: 'ja' });
+    expect(r).toMatchObject({ number: null, partial: false, box: 'Mew', lang: 'ja' });
+    expect(r.queries).toEqual(['Mew']);
+  });
+
+  it('is partial with nothing to search, and keeps a set code Claude read for the box to show', () => {
+    expect(fromReading({ name: null, setCode: null, number: null, language: null })).toMatchObject({ partial: true, box: '', queries: [] });
+    expect(fromReading({ name: null, setCode: 'SVI', number: null, language: 'en' })).toMatchObject({ partial: true, queries: [], lang: 'en' });
+    expect(fromReading(null as never)).toMatchObject({ partial: true });
+  });
+
+  it("lets Claude's language win over the one the set code suggests", () => {
+    expect(fromReading({ name: null, setCode: 'SV2a', number: '025/165', language: 'en' }).lang).toBe('en');
+    expect(fromReading({ name: null, setCode: 'SV2a', number: '025/165', language: null }).lang).toBe('ja');
+  });
+});
+
+describe('fitting a photo for Claude', () => {
+  it('scales the longest side down to the limit, keeping the shape', () => {
+    expect(fitWithin(4000, 3000, 1568)).toEqual({ w: 1568, h: 1176 });
+    expect(fitWithin(3000, 4000, 1568)).toEqual({ w: 1176, h: 1568 });
+  });
+
+  it('never scales up', () => {
+    expect(fitWithin(800, 600, 1568)).toEqual({ w: 800, h: 600 });
   });
 });
 

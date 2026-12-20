@@ -350,6 +350,27 @@
     const o = $("#alertOff"); if (o) o.onclick = () => { if (confirm("Turn price alert emails off? The Gmail app password is removed; watches on cards stay.")) act(() => api("DELETE", "admin/alerts"), "Alert emails are off"); };
   }
 
+  // ---- Scan: Claude reading the cards the phone can't ------------------------------------
+  async function scan() {
+    const c = await api("GET", "admin/card-reader");
+    const k = c.key, pct = c.today.limit ? Math.min(100, Math.round(c.today.reads / c.today.limit * 100)) : 0;
+    return `<form class="adminform" id="scanForm" autocomplete="off"><h3>Reading scanned cards with Claude</h3>
+      <p>${k.set ? `${chip("pass", "API key saved")} <span class="hint">on ${esc(when(k.savedAt))}</span>` : chip("info", "No API key")}</p>
+      <p class="pcusage"><span>Model: <b class="mono">${esc(c.model)}</b></span><span class="hint">(CARD_READER_MODEL)</span></p>
+      <p class="pcusage"><span>Today: <b>${c.today.reads}</b> of ${c.today.limit} readings (UTC)</span><span class="meter" role="img" aria-label="${pct}% of today's readings used"><span style="width:${pct}%" class="${pct >= 80 ? "hi" : ""}"></span></span><span class="hint">(CARD_READER_DAILY_LIMIT)</span></p>
+      <p class="hint">When an editor's phone can't read a scanned card's number, or the number matches no card, that card's photo is sent to Anthropic's Claude automatically, once per scan, to read it. The binder doesn't store it. About $0.01 a reading with Claude Sonnet 5.5. The key is kept in its own file on the server, never shown again, logged, or put in backups or exports.</p>
+      <p class="hint">Make a key on the Claude Console's <b>API keys</b> page (it starts with sk-ant-) and paste it here. Saving checks it with Anthropic: a key it refuses isn't saved.${k.set ? "" : " Without a key, scanned cards are only read on the phone."}</p>
+      <div class="tokenrow"><input name="key" type="password" maxlength="300" spellcheck="false" autocapitalize="off" autocomplete="new-password" placeholder="${k.set ? "Paste a new key to replace it" : "Paste the API key (sk-ant-…)"}" aria-label="Anthropic API key" required><button class="btn primary" type="submit">${k.set ? "Replace key" : "Save key"}</button></div>
+      <div class="formfoot"><span class="hint">Viewers and guests never trigger a reading.</span><span style="display:flex;gap:8px;flex-wrap:wrap">${k.set ? `<button class="btn" type="button" id="scanRemove">Remove key</button>` : ""}</span></div>
+    </form>`;
+  }
+  function wireScan() {
+    const f = $("#scanForm"); if (!f) return;
+    f.onsubmit = e => { e.preventDefault(); const input = e.target.elements.key; const key = input.value.trim(); input.value = ""; act(() => api("PUT", "admin/card-reader/key", { key }), "Anthropic accepted the key; it's saved"); };
+    const rm = $("#scanRemove");
+    if (rm) rm.onclick = () => { if (confirm("Remove the Anthropic API key? Scanned cards are then only read on the phone.")) act(() => api("DELETE", "admin/card-reader/key"), "Key removed"); };
+  }
+
   // ---- Security ------------------------------------------------------------------------
   async function security() {
     const s = await api("GET", "admin/security");
@@ -448,7 +469,7 @@
   }
 
   // ---- routing -------------------------------------------------------------------------
-  const VIEWS = { overview: [overview], people: [people, wirePeople], signin: [signin, wireSignin], tokens: [tokens, wireTokens], sessions: [sessions, wireSessions], guests: [guests, wireGuests], backups: [backups, wireBackups], prices: [prices, wirePrices], alerts: [alerts, wireAlerts], security: [security, wireSecurity], problems: [problems, wireProblems], logs: [logs, wireLogs] };
+  const VIEWS = { overview: [overview], people: [people, wirePeople], signin: [signin, wireSignin], tokens: [tokens, wireTokens], sessions: [sessions, wireSessions], guests: [guests, wireGuests], backups: [backups, wireBackups], prices: [prices, wirePrices], alerts: [alerts, wireAlerts], scan: [scan, wireScan], security: [security, wireSecurity], problems: [problems, wireProblems], logs: [logs, wireLogs] };
   async function show() {
     const key = (location.hash.slice(1) in VIEWS) ? location.hash.slice(1) : "overview";
     document.querySelectorAll(".admintabs .tab").forEach(t => t.setAttribute("aria-selected", t.getAttribute("href") === "#" + key));
