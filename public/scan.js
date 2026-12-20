@@ -102,6 +102,22 @@
     return { number: base.number, code: base.code, lang: reading.language || base.lang, name: name || null, partial: !unique.length, box: unique[0] || "", queries: unique };
   }
 
+  /* Claude reading, as decisions on the scan's state (FIND.scanned in app.js: photo, claude "ready"|"spent"|"off", by, asking, claudeError, read, partial). */
+  const ASKING = "The phone couldn't read it; asking Claude…";
+  /* Claude is asked only while this scan still holds its photo (it's let go as it's sent, and Claude's own reading has none), it is on for the person, and no request is on its way. */
+  const shouldAskClaude = sc => !!(sc && sc.photo && sc.claude === "ready" && !sc.asking && sc.by !== "claude");
+  /* What a scan's note says after its usual message: Claude's failure, or that today's readings are used up; nothing when Claude is off. */
+  const claudeTail = sc => !sc ? "" : sc.claudeError ? " " + sc.claudeError : sc.claude === "spent" ? " Today's Claude readings are used up." : "";
+  /* Who read the card, as the note begins. */
+  const readLead = sc => (sc && sc.by === "claude" ? "Read by Claude" : "Read from the card");
+  /* The note for a scan with no number to search: null when there is nothing special to say. */
+  function scanNote(sc) {
+    if (!sc) return null;
+    if (sc.asking) return ASKING;
+    if (!sc.partial) return null;
+    return (sc.by === "claude" ? `Read by Claude: ${sc.read || "nothing usable"}. Couldn't read a number. ` : "Couldn't read the card's number. ") + "Type it in the box (like 199/165), or Scan again." + claudeTail(sc);
+  }
+
   /* A picture of w × h pixels made to fit with its longest side at most `max`: smaller pictures stay as they are. */
   function fitWithin(w, h, max) {
     const k = Math.min(1, max / Math.max(w, h, 1));
@@ -149,5 +165,5 @@
     return out;
   }
 
-  root.BinderScan = { read, fromReading, fitWithin, cropRect, toGray, firstAnswer, STRIP };
+  root.BinderScan = { read, fromReading, fitWithin, shouldAskClaude, claudeTail, readLead, scanNote, ASKING, cropRect, toGray, firstAnswer, STRIP };
 })(window);

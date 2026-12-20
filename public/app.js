@@ -4714,18 +4714,8 @@ async function anySearch(){
 const cardNo = window.BinderLookup.cardNo;
 function anyRender(){
   const list = $("#findList"), note = $("#findNote"), q = FIND.q.trim(), n = FIND.res.length, a = FIND.any, sc = FIND.scanned;
-  // What a scan says after its usual message: why Claude wasn't (or couldn't be) asked, in plain words.
-  const tail = !sc ? "" : sc.claudeError ? " " + sc.claudeError : sc.claude==="spent" ? " Today's Claude readings are used up." : "";
-  if(sc?.asking){
-    note.classList.remove("err"); list.innerHTML = "";
-    note.textContent = CLAUDE_ASKING;
-    return;
-  }
-  if(sc?.partial){
-    note.classList.remove("err"); list.innerHTML = "";
-    note.textContent = (sc.by==="claude" ? `Read by Claude: ${sc.read || "nothing usable"}. Couldn't read a number. ` : "Couldn't read the card's number. ") + "Type it in the box (like 199/165), or Scan again." + tail;
-    return;
-  }
+  const special = window.BinderScan.scanNote(sc);
+  if(special !== null){ note.classList.remove("err"); list.innerHTML = ""; note.textContent = special; return; }
   note.classList.toggle("err", !!a.error && !a.busy);
   const text = !q ? "Look up any Pokémon card, yours or not: type its name, and its set or number to narrow it (charizard base set 4, pikachu 58/102)" + (FL.v==="ja" ? "" : ", or the set code and number printed on the card (SCR 141)") + ". You'll see its picture and today's prices; nothing is added to your ledger."
     : a.busy && !n ? "Looking it up…"
@@ -4733,8 +4723,8 @@ function anyRender(){
     : !n ? `No ${FL.v==="ja" ? "Japanese " : ""}card named “${q}” in ${FL.v==="ja" ? "TCGplayer's Japanese catalog" : "the card database"}. Check the spelling, or try just the Pokémon's name.`
     : `${a.more ? `The first ${n} cards` : `${n} card${n===1?"":"s"}`}${a.busy ? " · looking up…" : ""}. Choose one for its prices.`;
   // A scanned card: what was read comes first, and what to do when nothing matches it.
-  note.textContent = !sc ? text : `${sc.by==="claude" ? "Read by Claude" : "Read from the card"}: ${sc.read}. ` + (!n && !a.busy && !a.error
-    ? `No card with that number. If a digit is wrong, fix it in the box.${sc.lang && sc.lang!==FL.v ? ` It looks like a ${sc.lang==="ja" ? "Japanese" : "English"} card: try that language above.` : ""}${tail}`
+  note.textContent = !sc ? text : `${window.BinderScan.readLead(sc)}: ${sc.read}. ` + (!n && !a.busy && !a.error
+    ? `No card with that number. If a digit is wrong, fix it in the box.${sc.lang && sc.lang!==FL.v ? ` It looks like a ${sc.lang==="ja" ? "Japanese" : "English"} card: try that language above.` : ""}${window.BinderScan.claudeTail(sc)}`
     : text);
   list.innerHTML = FIND.res.map((c, k) => `<li class="find-item" id="fi${k}" data-fi="${k}">
       <button type="button" class="find-main" data-find="look" data-fi="${k}" aria-label="${esc(`${c.name}, ${c.set} ${cardNo(c)}. Show its prices`)}">
@@ -4893,7 +4883,6 @@ const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:n
 /* Claude reading is on for this person: an editor, a key is saved, and readings are left today. */
 const claudeOn = () => canEdit() && !!SCAN.claude?.available && SCAN.claude.readsLeft > 0;
 const CLAUDE_NOTE = "If this phone can't read the card, its photo is sent to Anthropic's Claude to read it.";
-const CLAUDE_ASKING = "The phone couldn't read it; asking Claude…";
 const SCAN_LINEUP = "Line the card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card.";
 const SCAN_NOCAM = "The camera can't open here. Take or choose a photo of the card instead.";
 function scanSay(t){ SCAN.status = t; const el = $("#scanStatus"); if(el) el.textContent = t; }
@@ -5078,7 +5067,7 @@ function scanResult(r){
   SCAN.photo = null;
   scanClose(false);
   // No number read: Claude reads the photo straight away, if it may.
-  if(r.partial && FIND.scanned.photo) return void scanClaude();
+  if(r.partial && window.BinderScan.shouldAskClaude(FIND.scanned)) return void scanClaude();
   if(r.partial){
     if(box){ box.focus(); try{ box.setSelectionRange(FIND.q.length, FIND.q.length); }catch(_){} }
     return;
@@ -5098,13 +5087,13 @@ async function scanSearch(queries){
   if(hits.length && FIND.scanned) FIND.scanned.photo = null;
   if(hits.length===1) void lookOpen(0);
   // A number that matches no card: Claude reads the photo, once (its own reading is searched without the photo).
-  else if(!hits.length && !error && FIND.scanned?.photo) void scanClaude();
+  else if(!hits.length && !error && window.BinderScan.shouldAskClaude(FIND.scanned)) void scanClaude();
 }
 /* The photo goes to the server once per scan: it's let go as it's sent, so nothing asks Claude again. What Claude read goes in the box
    and is searched like the phone's own reading. An answer for a scan that's over (typed over, closed, scanned again) is dropped. */
 async function scanClaude(){
   const sc = FIND.scanned, photo = sc?.photo;
-  if(!sc || !photo) return;
+  if(!window.BinderScan.shouldAskClaude(sc)) return;
   sc.photo = null; sc.asking = true; sc.claudeError = "";
   const seq = FIND.any.seq, over = () => seq!==FIND.any.seq || !FIND.open || FIND.mode!=="any" || FIND.scanned!==sc;
   findRender();
