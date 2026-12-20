@@ -501,7 +501,8 @@ function securityHeaders(req: Request, res: Response, next: NextFunction) {
     'Content-Security-Policy',
     [
       "default-src 'self'",
-      "script-src 'self'",
+      // 'wasm-unsafe-eval': Scan a card's reader compiles WebAssembly. It allows only that, not JS eval.
+      "script-src 'self' 'wasm-unsafe-eval'",
       "style-src 'self' 'unsafe-inline'",
       // data: and blob: for pasted and freshly picked photos, which the page reads back.
       // TCGplayer's and TCGdex's pictures, shown when choosing which product a card is.

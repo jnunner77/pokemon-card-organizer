@@ -4,3 +4,4 @@ data/
 .env
 scratch/
 .tsbuild/
+public/vendor/
