@@ -4966,8 +4966,11 @@ function scanCheckClaude(st, live, then){
 /* Opens the back camera for both scanners: a sharp 4:3 picture, continuous focus and zoom where the browser allows (see BinderScan.cameraTune), the plain request when the browser rejects the sharp one. */
 async function scanOpenCamera(){
   const BS = window.BinderScan; let stream;
-  try{ stream = await navigator.mediaDevices.getUserMedia(BS.cameraAsk()); }
-  catch(err){ if(err?.name==="NotAllowedError" || err?.name==="SecurityError") throw err; stream = await navigator.mediaDevices.getUserMedia(BS.cameraBasic()); }
+  const asks = [BS.cameraAsk(), BS.cameraAsk(false), BS.cameraBasic()];
+  for(let i = 0; ; i++){
+    try{ stream = await navigator.mediaDevices.getUserMedia(asks[i]); break; }
+    catch(err){ if(err?.name==="NotAllowedError" || err?.name==="SecurityError" || i===asks.length-1) throw err; }
+  }
   const track = stream.getVideoTracks()[0];
   try{
     const tune = track && track.getCapabilities ? BS.cameraTune(track.getCapabilities() || {}, track.getSettings ? track.getSettings() : {}) : null;

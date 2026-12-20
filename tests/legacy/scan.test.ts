@@ -30,7 +30,7 @@ const sandbox = {
       firstAnswer: (q: string[], s: (q: string) => Promise<{ hits?: { id: string }[]; more?: boolean }>) => Promise<{ query: string; hits: { id: string }[]; more: boolean; error: string }>;
       STRIP: { top: number; bottom: number };
       ZOOM: number;
-      cameraAsk: () => unknown;
+      cameraAsk: (withZoom?: boolean) => unknown;
       cameraBasic: () => unknown;
       cameraTune: (caps: unknown, settings: unknown) => { advanced: unknown[] } | null;
       cameraNote: (w: number, h: number, zoom?: number) => string;
@@ -259,6 +259,7 @@ describe('trying the searches in order', () => {
 describe('camera settings', () => {
   it('asks the back camera for a high-resolution 4:3 picture', () => {
     expect(cameraAsk()).toEqual({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3264 }, height: { ideal: 2448 }, aspectRatio: { ideal: 4 / 3 }, zoom: true } });
+    expect(cameraAsk(false)).toEqual({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3264 }, height: { ideal: 2448 }, aspectRatio: { ideal: 4 / 3 } } });
     expect(cameraBasic()).toEqual({ audio: false, video: { facingMode: { ideal: 'environment' } } });
   });
   it('turns on continuous focus and 2x zoom where supported', () => {

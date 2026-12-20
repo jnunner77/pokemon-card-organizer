@@ -206,9 +206,11 @@
   /* How far the scanner zooms in when the camera can, so a card fills the outline from a distance the lens can focus at. */
   const SCAN_ZOOM = 2;
 
-  /* What to ask the back camera for: a high-resolution 4:3 picture, so the 3:4 view isn't cropped. zoom:true asks Chrome for zoom access along with the camera; others ignore it. */
-  function cameraAsk() {
-    return { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 3264 }, height: { ideal: 2448 }, aspectRatio: { ideal: 4 / 3 }, zoom: true } };
+  /* What to ask the back camera for: a high-resolution 4:3 picture, so the 3:4 view isn't cropped. zoom:true (a pan/tilt/zoom constraint, boolean or ConstrainDouble) asks Chrome for zoom permission too; without it Chrome doesn't offer zoom to change. Other browsers ignore it. */
+  function cameraAsk(withZoom) {
+    const video = { facingMode: { ideal: "environment" }, width: { ideal: 3264 }, height: { ideal: 2448 }, aspectRatio: { ideal: 4 / 3 } };
+    if (withZoom !== false) video.zoom = true;
+    return { audio: false, video };
   }
 
   /* The plain request, for browsers that reject the one above. */
