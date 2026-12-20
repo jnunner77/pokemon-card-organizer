@@ -6,10 +6,18 @@ import { describe, expect, it } from 'vitest';
 // public/scan.js is a plain browser script; load it the way the page does.
 interface Read { number: string | null; code: string | null; lang: 'en' | 'ja' | null; partial: boolean; box: string; queries: string[] }
 interface Rect { sx: number; sy: number; sw: number; sh: number }
+interface Scanned { read?: string; partial?: boolean; photo?: unknown; claude?: string; by?: string; asking?: boolean; claudeError?: string }
 const sandbox = {
   window: {} as {
     BinderScan: {
       read: (text: string) => Read;
+      fromReading: (r: { name?: string | null; setCode?: string | null; number?: string | null; language?: 'en' | 'ja' | null }) => Read & { name: string | null };
+      shouldAskClaude: (sc: Scanned | null) => boolean;
+      claudeTail: (sc: Scanned | null) => string;
+      readLead: (sc: Scanned | null) => string;
+      scanNote: (sc: Scanned | null) => string | null;
+      ASKING: string;
+      fitWithin: (w: number, h: number, max: number) => { w: number; h: number };
       cropRect: (v: { w: number; h: number }, view: { w: number; h: number }, f: { x: number; y: number; w: number; h: number }, b: { top: number; bottom: number }) => Rect;
       toGray: (p: Uint8ClampedArray, invert: boolean) => Uint8ClampedArray;
       firstAnswer: (q: string[], s: (q: string) => Promise<{ hits?: { id: string }[]; more?: boolean }>) => Promise<{ query: string; hits: { id: string }[]; more: boolean; error: string }>;
@@ -18,7 +26,7 @@ const sandbox = {
   },
 };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scan.js'), 'utf8'), sandbox);
-const { read, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
+const { read, fromReading, fitWithin, shouldAskClaude, claudeTail, readLead, scanNote, ASKING, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
 
 describe('reading a card from its text', () => {
   it('takes the set code, number and language, and ignores the artist, regulation mark and rarity', () => {
@@ -62,6 +70,95 @@ describe('reading a card from its text', () => {
   it('with no number, offers the set code for the box and nothing to search', () => {
     expect(read('MEW EN')).toMatchObject({ number: null, code: 'MEW', partial: true, box: 'MEW ', queries: [] });
     for (const t of ['', 'x ~ . ;; 1']) expect(read(t)).toMatchObject({ number: null, code: null, partial: true, box: '', queries: [] });
+  });
+});
+
+describe('searching what Claude read from the whole card', () => {
+  it('searches the set code and number, then the name with the number, then the name', () => {
+    const r = fromReading({ name: 'Pikachu', setCode: 'SVI', number: '063/198', language: 'en' });
+    expect(r).toMatchObject({ code: 'SVI', number: '063/198', lang: 'en', partial: false, box: 'SVI 063/198' });
+    expect(r.queries).toEqual(['SVI 063/198', '063/198', 'Pikachu 063/198', 'Pikachu']);
+  });
+
+  it('searches the number alone when there is no set code', () => {
+    const r = fromReading({ name: null, setCode: null, number: 'TG10/TG30', language: null });
+    expect(r).toMatchObject({ number: 'TG10/TG30', partial: false, box: 'TG10/TG30', lang: null });
+    expect(r.queries).toEqual(['TG10/TG30']);
+  });
+
+  it('searches the name when that is all there is', () => {
+    const r = fromReading({ name: ' Mew ', setCode: null, number: null, language: 'ja' });
+    expect(r).toMatchObject({ number: null, partial: false, box: 'Mew', lang: 'ja' });
+    expect(r.queries).toEqual(['Mew']);
+  });
+
+  it('is partial with nothing to search, and keeps a set code Claude read for the box to show', () => {
+    expect(fromReading({ name: null, setCode: null, number: null, language: null })).toMatchObject({ partial: true, box: '', queries: [] });
+    expect(fromReading({ name: null, setCode: 'SVI', number: null, language: 'en' })).toMatchObject({ partial: true, queries: [], lang: 'en' });
+    expect(fromReading(null as never)).toMatchObject({ partial: true });
+  });
+
+  it("lets Claude's language win over the one the set code suggests", () => {
+    expect(fromReading({ name: null, setCode: 'SV2a', number: '025/165', language: 'en' }).lang).toBe('en');
+    expect(fromReading({ name: null, setCode: 'SV2a', number: '025/165', language: null }).lang).toBe('ja');
+  });
+});
+
+describe('when Claude is asked, and what the note says', () => {
+  const photo = {};
+  it('asks only for a scan that holds its photo, with Claude on, and not while a request is on its way', () => {
+    expect(shouldAskClaude({ photo, claude: 'ready' })).toBe(true);
+    expect(shouldAskClaude({ photo, claude: 'off' })).toBe(false);
+    expect(shouldAskClaude({ photo, claude: 'spent' })).toBe(false);
+    expect(shouldAskClaude({ photo: null, claude: 'ready' })).toBe(false);
+    expect(shouldAskClaude({ photo, claude: 'ready', asking: true })).toBe(false);
+    expect(shouldAskClaude(null)).toBe(false);
+  });
+
+  it('does not ask a second time: the photo is let go when asked, and Claude\'s own reading has none', () => {
+    const sc: Scanned = { photo, claude: 'ready' };
+    expect(shouldAskClaude(sc)).toBe(true);
+    sc.photo = null; // scanClaude lets the photo go as it sends it
+    expect(shouldAskClaude(sc)).toBe(false);
+    expect(shouldAskClaude({ photo, claude: 'ready', by: 'claude' })).toBe(false);
+  });
+
+  it('says it is asking Claude', () => {
+    expect(scanNote({ asking: true, partial: true })).toBe(ASKING);
+    expect(ASKING).toBe("The phone couldn't read it; asking Claude…");
+  });
+
+  it('tells a partial read as before, with Claude off, adding why Claude was not asked after it', () => {
+    const usual = "Couldn't read the card's number. Type it in the box (like 199/165), or Scan again.";
+    expect(scanNote({ partial: true, claude: 'off' })).toBe(usual);
+    expect(scanNote({ partial: true, claude: 'spent' })).toBe(usual + " Today's Claude readings are used up.");
+    expect(scanNote({ partial: true, claude: 'ready', claudeError: "Couldn't reach Claude: timed out" })).toBe(usual + " Couldn't reach Claude: timed out");
+  });
+
+  it('says Claude read it, even when there was no number', () => {
+    expect(scanNote({ partial: true, by: 'claude', read: 'Mew SVI' })).toMatch(/^Read by Claude: Mew SVI\. Couldn't read a number\. Type it/);
+    expect(scanNote({ partial: false, by: 'claude', read: 'Mew' })).toBeNull();
+    expect(readLead({ by: 'claude' })).toBe('Read by Claude');
+    expect(readLead({})).toBe('Read from the card');
+  });
+
+  it('adds nothing after a no-match note when Claude is off or ready, and says why otherwise', () => {
+    expect(claudeTail({ claude: 'off' })).toBe('');
+    expect(claudeTail({ claude: 'ready' })).toBe('');
+    expect(claudeTail({ claude: 'spent' })).toBe(" Today's Claude readings are used up.");
+    expect(claudeTail({ claude: 'ready', claudeError: 'Claude could not read it' })).toBe(' Claude could not read it');
+    expect(claudeTail(null)).toBe('');
+  });
+});
+
+describe('fitting a photo for Claude', () => {
+  it('scales the longest side down to the limit, keeping the shape', () => {
+    expect(fitWithin(4000, 3000, 1568)).toEqual({ w: 1568, h: 1176 });
+    expect(fitWithin(3000, 4000, 1568)).toEqual({ w: 1176, h: 1568 });
+  });
+
+  it('never scales up', () => {
+    expect(fitWithin(800, 600, 1568)).toEqual({ w: 800, h: 600 });
   });
 });
 

@@ -17,8 +17,11 @@ import { ListProblems } from '#application/admin/list-problems.ts';
 import { MarkProblemsSeen } from '#application/admin/mark-problems-seen.ts';
 import { OpenLogFile } from '#application/admin/open-log-file.ts';
 import { OverviewChecks } from '#application/admin/overview-checks.ts';
-import type { AdminSettingsStore, PriceChartingAccount, PriceUpdates, SecurityWatch, TokenVault } from '#application/admin/ports.ts';
+import type { AdminSettingsStore, AnthropicAccount, PriceChartingAccount, PriceUpdates, SecurityWatch, TokenVault } from '#application/admin/ports.ts';
 import { ReadPriceSettings } from '#application/admin/read-price-settings.ts';
+import { ReadCardReaderSettings } from '#application/admin/read-card-reader-settings.ts';
+import { RemoveAnthropicKey } from '#application/admin/remove-anthropic-key.ts';
+import { SaveAnthropicKey } from '#application/admin/save-anthropic-key.ts';
 import { RemovePriceChartingToken } from '#application/admin/remove-pricecharting-token.ts';
 import { ReportPageError } from '#application/admin/report-page-error.ts';
 import { SavePriceChartingToken } from '#application/admin/save-pricecharting-token.ts';
@@ -59,7 +62,9 @@ import { ListMasterSetSets } from '#application/catalog/list-master-set-sets.ts'
 import { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
 import { JapaneseCatalog } from '#application/catalog/japanese-catalog.ts';
 import { LookUpCard } from '#application/catalog/look-up-card.ts';
-import type { CardDatabase, CardPricing, JapaneseIndexStore, JobLog, SealedIndexStore, TcgplayerCatalog } from '#application/catalog/ports.ts';
+import { ReadCardPhoto } from '#application/catalog/read-card-photo.ts';
+import { ShowPhotoReader } from '#application/catalog/show-photo-reader.ts';
+import type { CardDatabase, CardPhotoReader, CardPricing, JapaneseIndexStore, PhotoReadCounter, JobLog, SealedIndexStore, TcgplayerCatalog } from '#application/catalog/ports.ts';
 import { PreviewMasterSet } from '#application/catalog/preview-master-set.ts';
 import { RefreshJapaneseCatalog } from '#application/catalog/refresh-japanese-catalog.ts';
 import { SearchAnyCard } from '#application/catalog/search-any-card.ts';
@@ -541,6 +546,22 @@ export interface CreateAdminOptions {
   readonly security?: Security | undefined;
   readonly updater?: PriceUpdater | undefined;
   readonly pricecharting?: { readonly token: TokenVault; readonly api: PriceCharting } | undefined;
+  readonly cardReader?: CardReaderOptions | undefined;
+}
+
+/** Reading scanned cards with Claude: the Anthropic API key, the API client, today's count of readings, the model and the daily limit. */
+export interface CardReaderOptions {
+  readonly key: TokenVault;
+  readonly api: CardPhotoReader & AnthropicAccount;
+  readonly counter: PhotoReadCounter;
+  readonly model: string;
+  readonly dailyLimit: number;
+}
+
+/** Reading a scanned card's photo with Claude, as the Scan routes use it. */
+function createCardPhotoReader(o: CardReaderOptions, log: ServerLog, now: () => Date) {
+  const deps = { key: o.key, reader: o.api, counter: o.counter, clock: { now }, log: activityLog(log, 'app'), dailyLimit: o.dailyLimit };
+  return { read: new ReadCardPhoto(deps), show: new ShowPhotoReader(deps) };
 }
 
 /** Administration's overview, price settings and PriceCharting token, problems, logs and status file, and the pages' error reports. */
@@ -561,6 +582,7 @@ export function createAdmin(o: CreateAdminOptions) {
     prices: o.updater ? priceUpdates(o.updater) : null,
     priceRecord: new StorePriceUpdateRecord(o.store),
     pricecharting: o.pricecharting ? { token: o.pricecharting.token, account: priceChartingAccount(o.pricecharting.api) } : null,
+    cardReader: o.cardReader ? { key: o.cardReader.key, account: o.cardReader.api, counter: o.cardReader.counter, model: o.cardReader.model, dailyLimit: o.cardReader.dailyLimit } : null,
   };
   const checks = new OverviewChecks(deps);
   return {
@@ -571,6 +593,9 @@ export function createAdmin(o: CreateAdminOptions) {
     changePriceMethod: new ChangePriceMethod(deps),
     savePriceChartingToken: new SavePriceChartingToken(deps),
     removePriceChartingToken: new RemovePriceChartingToken(deps),
+    readCardReaderSettings: new ReadCardReaderSettings(deps),
+    saveAnthropicKey: new SaveAnthropicKey(deps),
+    removeAnthropicKey: new RemoveAnthropicKey(deps),
     listProblems: new ListProblems(deps),
     markProblemsSeen: new MarkProblemsSeen(deps),
     searchLogs: new SearchLogs(deps),
@@ -635,6 +660,8 @@ export interface CreateAppOptions extends Omit<AppOptions, 'layeredRoutes' | 'ba
   readonly config?: AdminSettingsStore | undefined;
   /** BINDER_PASSWORD, for the check that it no longer opens the admin account. */
   readonly envPassword?: string | undefined;
+  /** Claude reading scanned cards' photos; without it Scan never sends a photo anywhere. */
+  readonly cardReader?: CardReaderOptions | undefined;
   /** Card details, Any card and master sets; made from `cardDatabase` if omitted. */
   readonly cardLookups?: CardLookups | undefined;
   /** The card database (TCGdex); without it (CARD_LOOKUPS=off) the lookup routes answer 503. */
@@ -651,7 +678,7 @@ export interface CreateAppOptions extends Omit<AppOptions, 'layeredRoutes' | 'ba
 
 /** The whole app: the layered slices plugged into the Express server that still hosts the rest. */
 export function createApp(options: CreateAppOptions) {
-  const { events = new LocalEventBus(), accounts, guests, config: given, envPassword, cardLookups: givenLookups, cardDatabase, tcgcsv, tcgcsvJapanese, alerts: givenAlerts, openTrades: givenOpenTrades, ...rest } = options;
+  const { events = new LocalEventBus(), accounts, guests, config: given, envPassword, cardLookups: givenLookups, cardDatabase, tcgcsv, tcgcsvJapanese, alerts: givenAlerts, openTrades: givenOpenTrades, cardReader, ...rest } = options;
   const log = options.log ?? quietLogger();
   const config = given ?? new AdminFile(options.store.dataDir);
   const now = options.now ?? (() => new Date());
@@ -659,7 +686,9 @@ export function createApp(options: CreateAppOptions) {
   const lookups = givenLookups ?? (cardDatabase ? createCardLookups({ store: options.store, database: cardDatabase, tcgcsv, tcgcsvJapanese, updater: () => options.updater, log, events, now }) : null);
   const alerts = givenAlerts ?? createAlerts({ store: options.store, config, password: new FileSecret(`${options.store.dataDir}/secrets`, 'gmail-app-password'), log, events, now });
   const openTrades = givenOpenTrades ?? createOpenTrades({ dataDir: options.store.dataDir, log, now });
-  const admin = createAdmin({ store: options.store, assets: options.assets, config, log, now, backups, accounts, envPassword, security: options.security, updater: options.updater, pricecharting: options.pricecharting });
+  const admin = createAdmin({ store: options.store, assets: options.assets, config, log, now, backups, accounts, envPassword, security: options.security, updater: options.updater, pricecharting: options.pricecharting, cardReader });
+  // Reading photos goes with the card lookups: without them (CARD_LOOKUPS=off) there's nothing to search afterwards.
+  const photoReader = cardReader && lookups ? createCardPhotoReader(cardReader, log, now) : null;
   const layeredRoutes = (c: LayeredContext): LayeredRoutes => {
     const photos = photoRoutes({ identify: c.identify, ...backups });
     return {
@@ -671,7 +700,7 @@ export function createApp(options: CreateAppOptions) {
         photos.api,
         backupRoutes({ identify: c.identify, ...backups }),
         adminRoutes({ identify: c.identify, identity: c.identity, client: c.client, guest: guests ? c.guest : null, trustsProxy: !!options.trustProxy, ...admin }),
-        catalogRoutes({ identify: c.identify, catalog: lookups }),
+        catalogRoutes({ identify: c.identify, catalog: lookups, photoReader }),
         alertRoutes({ identify: c.identify, ...alerts }),
       ),
       root: photos.root,

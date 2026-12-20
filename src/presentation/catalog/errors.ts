@@ -1,6 +1,7 @@
 import type { ChooseMatchError } from '#application/catalog/choose-match.ts';
 import type { CreateMasterSetError } from '#application/catalog/create-master-set.ts';
 import type { CardDatabaseUnavailable, JapaneseUnavailable, SealedSearchOff, TcgplayerUnavailable } from '#application/catalog/errors.ts';
+import type { ReadCardPhotoError } from '#application/catalog/read-card-photo.ts';
 import type { ShowAnyCardError } from '#application/catalog/show-any-card.ts';
 import { assertNever } from '#shared/result.ts';
 import { badRequest } from '../http/errors.ts';
@@ -95,6 +96,29 @@ export function sealedFailure(e: SealedSearchOff | TcgplayerUnavailable | { read
       return { status: 502, code: 'upstream_error', message: e.message };
     case 'NO_SUCH_SET':
       return { status: 404, code: 'not_found', message: "That set isn't in TCGplayer's catalog. Pick one from the list." };
+    default:
+      return assertNever(e);
+  }
+}
+
+/** Reading with Claude isn't set up (no key saved), or card lookups are off. */
+export const READER_OFF: Failure = { status: 503, code: 'unavailable', message: "Reading with Claude isn't set up." };
+
+/** Why a card photo couldn't be read with Claude. */
+export function photoReadFailure(e: ReadCardPhotoError): Failure {
+  switch (e.code) {
+    case 'READER_OFF':
+      return READER_OFF;
+    case 'NOT_A_JPEG':
+      return badRequest('Send the card photo as a JPEG.');
+    case 'DAILY_LIMIT_REACHED':
+      return { status: 429, code: 'rate_limited', message: `Today's ${e.limit} readings with Claude are used up.` };
+    case 'NOT_READ':
+      return { status: 422, code: 'unreadable', message: "Claude couldn't read it either." };
+    case 'READER_KEY_REFUSED':
+      return { status: 502, code: 'upstream_error', message: "Anthropic refused the binder's API key; an administrator can replace it under Administration → Scan." };
+    case 'READER_UNAVAILABLE':
+      return { status: 502, code: 'upstream_error', message: e.message };
     default:
       return assertNever(e);
   }
