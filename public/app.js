@@ -261,6 +261,7 @@ function renderTabs(){
   $("#btnBinderSettings").textContent = isCase(b) ? "Rename / edit case" : "Rename / edit binder";
   $("#btnSortBinder").hidden = !b || isCase(b) || S.me?.user?.role==="viewer" || cardsIn(b.id).length < 2;
   $("#btnBulkBuy").hidden = S.me?.user?.role==="viewer";
+  $("#btnScanCards").hidden = !b || !canEdit();
 }
 function statsFor(list){
   const heldList = list.filter(owned), ph = list.filter(c => held(c) && c.placeholder).length;
@@ -1382,7 +1383,7 @@ function trSideHTML(k){
     <div class="tr-add">
       <input type="search" data-trq="${k}" value="${esc(TR.q[k])}" placeholder="${mine ? "Add one of your cards for sale: name, set or number" : "Find any card: name, set or number"}" aria-label="${mine ? "Find one of your cards for sale to give" : "Find the dealer's card in the card database"}" autocomplete="off" spellcheck="false" enterkeyhint="done">
       ${mine ? "" : findLangHTML("trade")}
-      <button class="btn sm" type="button" data-tradd="${k}">+ Type in a card</button>
+      <button class="btn sm" type="button" data-tradd="${k}">+ Type in a card</button>${mine || trLookups() ? `<button class="btn sm" type="button" data-trscan="${k}" title="Scan several cards with the camera and add them here">Scan cards</button>` : ""}
       <div class="tr-res" data-trres="${k}"></div>
     </div>
     <div class="tr-list" data-trlist="${k}"></div>
@@ -1509,6 +1510,7 @@ function tradeModal(){
     const lk = t.closest("[data-trlook]"); if(lk) return trAddLooked(TRS.hits[+lk.dataset.trlook]);
     const ra = t.closest("[data-trretry]"); if(ra){ const it = trItemOf(ra); if(it){ it.lookState = null; void trLookLoad(it); } return; }
     const ad = t.closest("[data-tradd]"); if(ad) return trAddTyped(ad.dataset.tradd);
+    const sc = t.closest("[data-trscan]"); if(sc) return bulkOpen({kind:"trade", side:sc.dataset.trscan, tradeId:TR.id});
     const dl = t.closest("[data-trdel]"); if(dl){ const [k, key] = dl.dataset.trdel.split(":"); TR[k].items = TR[k].items.filter(x => x.key!==key); trList(k); trResults(k); trChanged(); trRefresh(); return; }
     const ev = t.closest("[data-treven]"); if(ev){ const k = ev.dataset.treven, r = window.BinderTrade.evaluate(TR); TR[k].cash = window.BinderTrade.addCash(TR[k].cash, r.even.cash); $(`#tr_cash_${k}`).value = TR[k].cash; trChanged(); trRefresh(); return; }
     if(t.closest("#tr_record")) return trRecordModal();
@@ -1538,13 +1540,14 @@ function tradeModal(){
 }
 const trItemOf = el => { const [k, key] = (el.closest("[data-tritem]")?.dataset.tritem || "").split(":"); return k && TR[k] ? TR[k].items.find(x => x.key===key) : null; };
 const trFull = k => TR[k].items.length >= window.BinderTrades.MAX_SIDE_CARDS && (toast(`A side of a trade holds at most ${window.BinderTrades.MAX_SIDE_CARDS} cards.`), true);
-function trAddCard(id){
+function trAddCard(id, o={}){
   const c = trCard(id); if(!c || trFull("mine")) return;
   const v = trMyValue(c).value;
   TR.mine.items.push({key:rid(), cardId:c.id, look:null, name:c.name||"", grader:c.grader||"Raw", grade:c.grade||"", value:v==null ? "" : v.toFixed(2), valueFrom:"", pct:""});
-  TR.q.mine = ""; const q = $(`[data-trq="mine"]`); q.value = "";
+  const q = $(`[data-trq="mine"]`);
+  if(o.focus!==false){ TR.q.mine = ""; q.value = ""; }
   trList("mine"); trResults("mine"); trChanged(); trRefresh();
-  q.focus();
+  if(o.focus!==false) q.focus();
 }
 function trAddTyped(k){
   if(trFull(k)) return;
@@ -1553,14 +1556,15 @@ function trAddTyped(k){
   $(`[data-tritem="${k}:${it.key}"] [data-trf="name"]`)?.focus();
 }
 /* A card from the card database for the dealer's side: added straight away, its prices following. */
-function trAddLooked(hit){
+function trAddLooked(hit, o={}){
   if(!hit || trFull("dealer")) return;
   const look = {...window.BinderTrade.lookFrom(hit, null), printings:null};
   const it = {key:rid(), cardId:null, look, name:[look.name, look.number].filter(Boolean).join(" "), grader:"Raw", grade:"", value:"", valueFrom:"", pct:""};
   TR.dealer.items.push(it);
-  TR.q.dealer = ""; const q = $(`[data-trq="dealer"]`); q.value = ""; trSearch();
+  const q = $(`[data-trq="dealer"]`);
+  if(o.focus!==false){ TR.q.dealer = ""; q.value = ""; trSearch(); }
   trList("dealer"); trChanged(); trRefresh();
-  q.focus();
+  if(o.focus!==false) q.focus();
 }
 /* Today's prices for a looked-up card (src/application/catalog/show-any-card.ts), each printing's and its graded ones. */
 async function trLookLoad(it){
@@ -3490,7 +3494,7 @@ const arrDrop = e => {
 };
 document.addEventListener("pointerup", arrDrop);
 document.addEventListener("pointercancel", arrDrop);
-addEventListener("beforeunload", e => { if((S.view==="arrange" && arrDirty()) || unsaved() || bbTyped()){ e.preventDefault(); e.returnValue = ""; } });
+addEventListener("beforeunload", e => { if((S.view==="arrange" && arrDirty()) || unsaved() || bbTyped() || (BULK.open && BULK.rows.length)){ e.preventDefault(); e.returnValue = ""; } });
 
 /* ---------- sort a binder ----------
    Puts every card of a binder in order (release date or price) from page 1, pocket 1 with no
@@ -4300,7 +4304,7 @@ document.addEventListener("click", e => {
   const cp = t.closest("[data-copy]"); if(cp && cp.dataset.copy!==S.sel){ openCard(cp.dataset.copy); return; }
   if(t.closest("#btnSwap")){ const c = selCard(); if(c){ if(!discardOk()) return; S.swap = {id:c.id}; if(PV.open || SV.open){ closeViews(); render(); } closeDrawer(); renderMain(); } return; }
   const ar = t.closest("#arrList .arrrow"); if(ar && !t.closest("button,.arrhandle")) return arrTap(+ar.dataset.i);
-  if(t.closest("#vPages,#vList,#vArrange,[data-binder],#btnAdd,#btnAddSealed,#btnFind,#btnPricing,#btnSelling") && S.view==="arrange" && arrDirty() && !t.closest("#vArrange")){
+  if(t.closest("#vPages,#vList,#vArrange,[data-binder],#btnAdd,#btnScanCards,#btnAddSealed,#btnFind,#btnPricing,#btnSelling") && S.view==="arrange" && arrDirty() && !t.closest("#vArrange")){
     if(!confirm("Leave without saving the new order?")) return;
     ARR = null;
   }
@@ -4324,6 +4328,7 @@ document.addEventListener("click", e => {
   if(t.closest("#btnFind")) return openFind();
   if(t.closest("#btnPricing")) return PV.open ? closePricing() : openPricing();
   if(t.closest("#btnSelling")) return SV.open ? closeSelling() : openSelling();
+  if(t.closest("#btnScanCards")){ const b = curBinder(); if(b) bulkOpen({kind:"binder", binderId:b.id}); return; }
   if(t.closest("#btnAdd")) return openNew();
   if(t.closest("#btnAddSealed")) return sealedModal();
   if(t.closest("#btnImport")) return importModal();
@@ -4456,6 +4461,7 @@ const keyCtx = el => ({lightbox:LB.open, modal:!!$("#modalRoot").innerHTML, typi
 document.addEventListener("pointerdown", () => pocketCancel(), true);
 window.addEventListener("blur", () => pocketCancel());
 document.addEventListener("keydown", e => {
+  if(BULK.open){ if(e.key==="Escape"){ e.preventDefault(); bulkClose(); } return; }
   if(PK.pending && !window.BinderKeys.holds(e) && (FIND.open || window.BinderKeys.shortcut(e) !== "pocket")) pocketCancel();
   if(FIND.open) return findKey(e);
   const k = window.BinderKeys.shortcut(e);
@@ -4882,12 +4888,14 @@ $("#findRoot").addEventListener("click", e => {
    page is hidden. The panel is built once: findRender only shows or hides it. */
 const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:null, gen:0, base:"", claude:null, label:"", claudeKnown:false, claudeReady:Promise.resolve()};
 /* Claude reading is on for this person: an editor, a key is saved, and readings are left today. */
-const claudeOn = () => window.BinderScan.claudeState(SCAN.claude, canEdit())==="ready";
+const claudeOn = (st=SCAN) => window.BinderScan.claudeState(st.claude, canEdit())==="ready";
 /* How long the page waits for Claude before the phone reads instead. */
 const CLAUDE_WAIT_MS = 20000;
 const SCAN_LINEUP = "Line the card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card.";
 const SCAN_NOCAM = "The camera can't open here. Take or choose a photo of the card instead.";
 function scanSay(t){ SCAN.status = t; const el = $("#scanStatus"); if(el) el.textContent = t; }
+/* Who hears the reader's progress (its first-time loading, and each pass): {say, st} of the scanner that is reading, Find's or Scan cards'. */
+let scanSayTo = null;
 function scanSync(){
   const r = document.querySelector("#findScan [data-find=scanread]"); if(r) r.disabled = SCAN.busy || !SCAN.stream;
   const f = document.querySelector("#findScan [data-scanfile]"); if(f) f.disabled = SCAN.busy;
@@ -4901,19 +4909,25 @@ function scanStop(){
 function scanEnd(){
   SCAN.open = false; SCAN.busy = false; SCAN.gen++;
   scanStop();
+  if(scanSayTo?.st===SCAN) scanSayTo = null;
+  scanDropWorker();
+}
+function scanDropWorker(){
   const w = SCAN.worker; SCAN.worker = null;
   if(w) w.then(x => x.terminate(), () => {});
 }
 function scanClose(focus=true){
   SCAN.open = false; SCAN.busy = false; SCAN.gen++;
   scanStop();
+  if(scanSayTo?.st===SCAN) scanSayTo = null;
   if(FIND.open){ findRender(); if(focus) $("#findQ")?.focus(); }
 }
 function scanOpen(){
-  if(SCAN.open || !FIND.open) return;
+  if(SCAN.open || !FIND.open || BULK.open) return;
   const panel = $("#findScan"); if(!panel) return;
   const cam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
-  SCAN.open = true; SCAN.busy = false; SCAN.claude = null; SCAN.label = ""; SCAN.claudeKnown = false; SCAN.claudeReady = Promise.resolve(); const gen = ++SCAN.gen;
+  SCAN.open = true; SCAN.busy = false; SCAN.label = ""; const gen = ++SCAN.gen;
+  scanSayTo = {say:scanSay, st:SCAN};
   panel.innerHTML = `<div class="scan-view"><video id="scanVideo" playsinline muted autoplay></video><div class="scan-frame" id="scanFrame"><div class="scan-strip"></div></div></div>
     <p class="hint" id="scanStatus" aria-live="polite"></p>
     <p class="hint" id="scanClaudeNote" hidden></p>
@@ -4923,15 +4937,10 @@ function scanOpen(){
   const warm = () => scanEngine().then(() => { if(SCAN.open && gen===SCAN.gen && !SCAN.busy) scanSay(SCAN.base); }, scanEngineFailed);
   // Whether Claude reads first: asked once as Scan opens, and only of people who may use it. Any failure leaves Scan as it was.
   // SCAN.claudeReady settles when the answer is in (or failed), so a scan tapped before it waits a moment for it.
-  if(canEdit() && window.ledgerApi) SCAN.claudeReady = window.ledgerApi.call("GET", "api/lookup/photo-reader").then(r => {
-    if(!SCAN.open || gen!==SCAN.gen) return;
-    SCAN.claudeKnown = true;
-    SCAN.claude = r && typeof r.available==="boolean" ? {available:r.available, readsLeft:+r.readsLeft || 0} : null;
-    const text = window.BinderScan.claudeNotice(window.BinderScan.claudeState(SCAN.claude, canEdit()));
+  scanCheckClaude(SCAN, () => SCAN.open && gen===SCAN.gen, text => {
     const n = $("#scanClaudeNote"); if(n){ n.textContent = text || ""; n.hidden = !text; }
     if(!claudeOn()) warm();
-  }, () => { if(SCAN.open && gen===SCAN.gen){ SCAN.claudeKnown = true; warm(); } });
-  else{ SCAN.claudeKnown = true; warm(); }
+  });
   if(cam) void scanCamera(gen); else scanNoCamera();
 }
 function scanNoCamera(){
@@ -4940,10 +4949,22 @@ function scanNoCamera(){
   const t = $("#scanFileText"); if(t) t.textContent = "Take or choose a photo";
   SCAN.base = SCAN_NOCAM; scanSay(SCAN_NOCAM); scanSync();
 }
+/* Asks whether Claude reads this person's scans (api/lookup/photo-reader) into st; then(note) runs when the answer is in (note: what to say about it, or null), unless live() says the scanner has gone. */
+function scanCheckClaude(st, live, then){
+  st.claude = null; st.claudeKnown = false; st.claudeReady = Promise.resolve();
+  if(canEdit() && window.ledgerApi) st.claudeReady = window.ledgerApi.call("GET", "api/lookup/photo-reader").then(r => {
+    if(!live()) return;
+    st.claudeKnown = true;
+    st.claude = r && typeof r.available==="boolean" ? {available:r.available, readsLeft:+r.readsLeft || 0} : null;
+    then(window.BinderScan.claudeNotice(window.BinderScan.claudeState(st.claude, canEdit())));
+  }, () => { if(live()){ st.claudeKnown = true; then(null); } });
+  else{ st.claudeKnown = true; then(null); }
+}
+const scanGetCamera = () => navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:2560}, height:{ideal:1440}}, audio:false});
 async function scanCamera(gen){
   scanSay("Opening the camera…");
   try{
-    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:2560}, height:{ideal:1440}}, audio:false});
+    const stream = await scanGetCamera();
     if(!SCAN.open || gen!==SCAN.gen){ stream.getTracks().forEach(t => t.stop()); return; }
     const v = $("#scanVideo"); if(!v){ stream.getTracks().forEach(t => t.stop()); return; }
     SCAN.stream = stream; v.srcObject = stream;
@@ -4972,10 +4993,10 @@ function scanLoadLib(){
   });
 }
 function scanProgress(m){
-  if(!SCAN.open || !m) return;
+  const to = scanSayTo; if(!to || !m) return;
   const pct = Math.round((m.progress || 0) * 100);
-  if(m.status==="loading tesseract core" || m.status==="loading language traineddata") scanSay(`Getting the card reader ready (first time only)… ${pct}%`);
-  else if(m.status==="recognizing text") scanSay(SCAN.label || "Reading…");
+  if(m.status==="loading tesseract core" || m.status==="loading language traineddata") to.say(`Getting the card reader ready (first time only)… ${pct}%`);
+  else if(m.status==="recognizing text") to.say(to.st.label || "Reading…");
 }
 /* The reader's worker, made once (the promise is kept) and ended with the panel. URLs must be absolute: the worker resolves them itself. */
 function scanEngine(){
@@ -4991,13 +5012,13 @@ function scanEngine(){
   return p;
 }
 /* Reads the canvas as it is, and if no number comes out, again with light and dark swapped; the pass with a number wins. */
-async function scanPasses(canvas){
+async function scanPasses(canvas, say, label){
   const ctx = canvas.getContext("2d", {willReadFrequently:true});
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height), orig = new Uint8ClampedArray(img.data);
   const worker = await scanEngine();
   const pass = async invert => {
     img.data.set(orig); window.BinderScan.toGray(img.data, invert); ctx.putImageData(img, 0, 0);
-    scanSay(SCAN.label || "Reading…");
+    say(label || "Reading…");
     const {data} = await worker.recognize(canvas);
     return window.BinderScan.read(data.text);
   };
@@ -5006,38 +5027,46 @@ async function scanPasses(canvas){
   const second = await pass(true);
   return second.number ? second : first;
 }
-/* Claude reads the whole card's photo first (when there is one), then the phone reads the strip if Claude couldn't. */
-async function scanRead(strip, {photo, why: firstWhy}, gen){
-  SCAN.busy = true; scanSync();
-  const live = () => SCAN.open && gen===SCAN.gen; let why = firstWhy;
-  if(photo){
-    SCAN.label = ""; scanSay("Reading with Claude…");
-    const c = await scanAskClaude(photo); if(!live()) return;
-    if(c.r) return scanResult(c.r, "claude", "");
+/* Claude reads the whole card's photo first (when there is one), then the phone reads the strip if Claude couldn't. {r, by, why}, or null when
+   live() says the scanner has gone; throws when the phone can't read either. say(text) hears how it's going; st.label is what the phone's passes say. */
+async function scanReadOne({strip, whole}, st, live, say){
+  const got = await scanPhotoIfClaude(whole, live, st); if(!got) return null;
+  let why = got.why;
+  if(got.photo){
+    st.label = ""; say("Reading with Claude…");
+    const c = await scanAskClaude(got.photo, st); if(!live()) return null;
+    if(c.r) return {r:c.r, by:"claude", why:""};
     why = c.why;
   }
-  SCAN.label = window.BinderScan.phoneStatus(why); scanSay(SCAN.label);
-  try{
-    const r = await scanPasses(strip);
-    if(!live()) return;
-    scanResult({...r, read:[r.code, r.number].filter(Boolean).join(" ")}, "phone", why);
-  }catch(_){
+  st.label = window.BinderScan.phoneStatus(why); say(st.label);
+  const r = await scanPasses(strip, say, st.label);
+  if(!live()) return null;
+  return {r:{...r, read:[r.code, r.number].filter(Boolean).join(" ")}, by:"phone", why};
+}
+async function scanRead(grab, gen){
+  SCAN.busy = true; scanSync();
+  const live = () => SCAN.open && gen===SCAN.gen;
+  let res;
+  try{ res = await scanReadOne(grab, SCAN, live, scanSay); }
+  catch(_){
     if(!live()) return;
     SCAN.busy = false;
     if(window.Tesseract) { toast("The card couldn't be read. Type the number instead."); scanClose(); }
     else scanEngineFailed();
+    return;
   }
+  if(res) scanResult(res.r, res.by, res.why);
 }
 /* One request to Claude, never thrown: {r, why} (see BinderScan.fromClaude). A late answer is dropped by the caller; the reading is still counted by the server. */
-async function scanAskClaude(blob){
+async function scanAskClaude(blob, st=SCAN){
   let res;
   try{
     res = await window.BinderScan.inTime(window.ledgerApi.call("POST", "api/lookup/photo-reader", blob, "image/jpeg"), CLAUDE_WAIT_MS);
   }catch(err){
-    if(err?.code==="rate_limited" && SCAN.claude) SCAN.claude.readsLeft = 0;
+    if(err?.code==="rate_limited" && st.claude) st.claude.readsLeft = 0;
     return {r:null, why:window.BinderScan.claudeWhy(err)};
   }
-  if(SCAN.claude && typeof res?.readsLeft==="number") SCAN.claude.readsLeft = res.readsLeft;
+  if(st.claude && typeof res?.readsLeft==="number") st.claude.readsLeft = res.readsLeft;
   return window.BinderScan.fromClaude(res);
 }
 /* The canvas as a JPEG (a promise of a Blob, or null if the browser can't make one). */
@@ -5045,63 +5074,70 @@ function scanJpeg(canvas){
   return new Promise(ok => { try{ canvas.toBlob(b => ok(b), "image/jpeg", 0.85); }catch(_){ ok(null); } });
 }
 /* Whether the whole card's picture should be drawn now: Claude is on, or may turn out to be (an editor whose answer isn't in yet). */
-const scanWantWhole = () => claudeOn() || (canEdit() && !SCAN.claudeKnown);
+const scanWantWhole = (st=SCAN) => claudeOn(st) || (canEdit() && !st.claudeKnown);
 /* After the picture is drawn: waits (at most 3 s) for the answer on whether Claude reads, then makes the JPEG only if it does.
    {photo: the JPEG or null, why: what the note says if the phone has to read, "" when Claude was never in play}; null when the scan was closed meanwhile. */
-async function scanPhotoIfClaude(whole, gen){
-  if(whole && !SCAN.claudeKnown) await window.BinderScan.inTime(SCAN.claudeReady, 3000).catch(() => {});
-  if(!SCAN.open || gen!==SCAN.gen) return null;
-  if(whole && !SCAN.claudeKnown) return {photo:null, why:"couldn't check whether Claude is available"};
-  if(!whole || !claudeOn()) return {photo:null, why:window.BinderScan.phoneWhy(window.BinderScan.claudeState(SCAN.claude, canEdit()))};
+async function scanPhotoIfClaude(whole, live, st=SCAN){
+  if(whole && !st.claudeKnown) await window.BinderScan.inTime(st.claudeReady, 3000).catch(() => {});
+  if(!live()) return null;
+  if(whole && !st.claudeKnown) return {photo:null, why:"couldn't check whether Claude is available"};
+  if(!whole || !claudeOn(st)) return {photo:null, why:window.BinderScan.phoneWhy(window.BinderScan.claudeState(st.claude, canEdit()))};
   const photo = await scanJpeg(whole);
-  if(!SCAN.open || gen!==SCAN.gen) return null;
+  if(!live()) return null;
   return photo ? {photo, why:""} : {photo:null, why:"Claude unavailable: the photo couldn't be prepared"};
 }
-async function scanCapture(){
-  const v = $("#scanVideo"), f = $("#scanFrame");
-  if(SCAN.busy || !SCAN.open || !v || !f || !v.videoWidth) return;
-  const gen = SCAN.gen, vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect();
-  const r = window.BinderScan.cropRect({w:v.videoWidth, h:v.videoHeight}, {w:vr.width, h:vr.height}, {x:fr.left-vr.left, y:fr.top-vr.top, w:fr.width, h:fr.height}, window.BinderScan.STRIP);
-  const canvas = document.createElement("canvas");
-  canvas.width = 1600; canvas.height = Math.max(1, Math.round(r.sh * 1600 / r.sw));
-  canvas.getContext("2d").drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, canvas.width, canvas.height);
-  // The whole outline, for Claude, if it may be asked: drawn now, while the camera still shows the card.
+/* What the camera shows inside the outline, drawn now while it still shows the card: {strip: the bottom strip the phone reads, whole: the whole
+   outline for Claude (a canvas) when it may be asked, else null}. */
+function scanGrabVideo(v, f, st){
+  const vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect(), BS = window.BinderScan;
+  const vid = {w:v.videoWidth, h:v.videoHeight}, view = {w:vr.width, h:vr.height}, frame = {x:fr.left-vr.left, y:fr.top-vr.top, w:fr.width, h:fr.height};
+  const r = BS.cropRect(vid, view, frame, BS.STRIP);
+  const strip = document.createElement("canvas");
+  strip.width = 1600; strip.height = Math.max(1, Math.round(r.sh * 1600 / r.sw));
+  strip.getContext("2d").drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, strip.width, strip.height);
   let whole = null;
-  if(scanWantWhole()){
-    const w = window.BinderScan.cropRect({w:v.videoWidth, h:v.videoHeight}, {w:vr.width, h:vr.height}, {x:fr.left-vr.left, y:fr.top-vr.top, w:fr.width, h:fr.height}, {top:0, bottom:1});
-    const d = window.BinderScan.fitWithin(w.sw, w.sh, 1568);
+  if(scanWantWhole(st)){
+    const w = BS.cropRect(vid, view, frame, {top:0, bottom:1});
+    const d = BS.fitWithin(w.sw, w.sh, 1568);
     whole = document.createElement("canvas");
     whole.width = d.w; whole.height = d.h;
     whole.getContext("2d").drawImage(v, w.sx, w.sy, w.sw, w.sh, 0, 0, d.w, d.h);
   }
-  SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
-  const got = await scanPhotoIfClaude(whole, gen);
-  if(!got) return;
-  await scanRead(canvas, got, gen);
+  return {strip, whole};
 }
-async function scanFile(file){
-  if(SCAN.busy || !SCAN.open) return;
-  const gen = SCAN.gen;
-  SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
-  let bmp;
-  try{ bmp = await createImageBitmap(file); }
-  catch(_){ if(gen!==SCAN.gen) return; SCAN.busy = false; scanSay("That photo couldn't be opened. Try another."); scanSync(); return; }
-  if(!SCAN.open || gen!==SCAN.gen){ bmp.close(); return; }
+/* The same for a photo chosen; throws when the photo can't be opened. */
+async function scanGrabFile(file, st){
+  const bmp = await createImageBitmap(file);
   const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bmp.width * k)); canvas.height = Math.max(1, Math.round(bmp.height * k));
-  canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const strip = document.createElement("canvas");
+  strip.width = Math.max(1, Math.round(bmp.width * k)); strip.height = Math.max(1, Math.round(bmp.height * k));
+  strip.getContext("2d").drawImage(bmp, 0, 0, strip.width, strip.height);
   let whole = null;
-  if(scanWantWhole()){
+  if(scanWantWhole(st)){
     const d = window.BinderScan.fitWithin(bmp.width, bmp.height, 1568);
     whole = document.createElement("canvas");
     whole.width = d.w; whole.height = d.h;
     whole.getContext("2d").drawImage(bmp, 0, 0, d.w, d.h);
   }
   bmp.close();
-  const got = await scanPhotoIfClaude(whole, gen);
-  if(!got) return;
-  await scanRead(canvas, got, gen);
+  return {strip, whole};
+}
+async function scanCapture(){
+  const v = $("#scanVideo"), f = $("#scanFrame");
+  if(SCAN.busy || !SCAN.open || !v || !f || !v.videoWidth) return;
+  const gen = SCAN.gen, grab = scanGrabVideo(v, f, SCAN);
+  SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
+  await scanRead(grab, gen);
+}
+async function scanFile(file){
+  if(SCAN.busy || !SCAN.open) return;
+  const gen = SCAN.gen;
+  SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
+  let grab;
+  try{ grab = await scanGrabFile(file, SCAN); }
+  catch(_){ if(gen!==SCAN.gen) return; SCAN.busy = false; scanSay("That photo couldn't be opened. Try another."); scanSync(); return; }
+  if(!SCAN.open || gen!==SCAN.gen) return;
+  await scanRead(grab, gen);
 }
 /* What was read goes in the Any card search box, and is searched unless there's no number to search for. */
 function scanResult(r, by, why){
@@ -5130,6 +5166,372 @@ async function scanSearch(queries){
   if(hits.length===1) void lookOpen(0);
 }
 document.addEventListener("visibilitychange", () => { if(document.hidden && SCAN.open) scanClose(false); });
+
+/* ---------- scan several cards ---------- */
+/* Scan cards (a binder's button next to + Add card, and each side of the Trade evaluator): the camera stays on while cards are scanned one
+   after another. Each scan is a row in a list, read in the background one at a time (the same reading as Find a card → Scan, above), then
+   searched; a row ends up found, to choose from, not found / not read (fix its search) or failed. Nothing is saved until Add, which puts the
+   rows in a binder's pockets in scan order (full pockets skipped) or on the trade's side. The list's rules are in public/scanbatch.js. */
+const BULK = {open:false, target:null, rows:[], busy:false, stream:null, gen:0, claude:null, label:"", status:"", base:"", claudeKnown:false, claudeReady:Promise.resolve(), start:null, adding:false, error:"", back:null, hidden:false, cam:false};
+const BULK_GRABS = new Map(); // row key -> the pictures taken, until it's read
+const BS = () => window.BinderScanBatch;
+const bulkIsBinder = () => BULK.target?.kind==="binder";
+const bulkBinder = () => bulkIsBinder() ? binderById(BULK.target.binderId) : null;
+const bulkWhere = () => bulkIsBinder() ? (bulkBinder()?.name || "the binder") : TR_NAME[BULK.target.side];
+const bulkLive = gen => () => BULK.open && gen===BULK.gen;
+function bulkSay(t){ BULK.status = t; const el = $("#bscanStatus"); if(el) el.textContent = t; }
+/* Updates a row by its key without drawing; false when it has been removed. */
+function bulkUpd(key, f){
+  const i = BULK.rows.findIndex(r => r.key===key); if(i<0) return false;
+  BULK.rows = BULK.rows.map((r, j) => j===i ? f(r) : r); return true;
+}
+function bulkOpen(target){
+  if(BULK.open) return;
+  if(FIND.open) closeFind(false);
+  const b = target.kind==="binder" ? binderById(target.binderId) : null;
+  if(target.kind==="binder" && !b) return;
+  if(target.kind==="trade" && !trById(target.tradeId)) return;
+  const cam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+  const gen = ++BULK.gen;
+  Object.assign(BULK, {open:true, target, rows:[], busy:false, stream:null, label:"", status:"", base:"", adding:false, error:"", hidden:false, cam, back:document.activeElement});
+  BULK_GRABS.clear();
+  const per = b && !isCase(b) ? pocketsOf(b) : null;
+  BULK.start = per ? firstFree(b.id) : null;
+  const title = target.kind==="binder" ? `Scan cards into ${b.name}` : `Scan cards for ${TR_NAME[target.side]}`;
+  const camIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>`;
+  $("#scanRoot").innerHTML = `<div class="bscan" role="dialog" aria-modal="true" aria-labelledby="bscanTitle">
+    <div class="bscan-head"><h2 id="bscanTitle">${esc(title)}</h2><button type="button" class="btn ghost sm" data-bscan="close" aria-label="Close the scanner">✕</button></div>
+    <div class="bscan-body">
+      <div class="bscan-cam" id="bscanCam">
+        <div class="scan-view" id="bscanView"><video id="bscanVideo" playsinline muted autoplay></video><div class="scan-frame" id="bscanFrame"><div class="scan-strip"></div></div></div>
+        <p class="hint" id="bscanStatus" aria-live="polite"></p>
+        <p class="hint" id="bscanClaudeNote" hidden></p>
+        <div class="scan-acts"><button type="button" class="btn primary" data-bscan="read" disabled>${camIcon} Read card</button><button type="button" class="btn" data-bscan="camera" hidden>Turn the camera on</button><span class="btn filebtn"><span id="bscanFileText">Choose a photo</span><input data-bscanfile type="file" accept="image/*" aria-label="Take or choose a photo of a card"></span></div>
+        ${target.kind==="trade" && target.side==="mine" ? "" : findLangHTML("scan")}
+        ${per ? `<div class="bscan-start"><span>Start at</span><label for="bscanPage">Page</label><input id="bscanPage" class="mono" inputmode="numeric" autocomplete="off" value="${BULK.start.page}"><label for="bscanSlot">Pocket</label><input id="bscanSlot" class="mono" inputmode="numeric" autocomplete="off" value="${BULK.start.slot}"><span class="hint">of ${per}</span></div><p class="hint err" id="bscanStartErr" hidden>Choose a page from 1 and a pocket from 1 to ${per}.</p>` : ""}
+      </div>
+      <div class="bscan-listwrap"><ol class="bscan-list" id="bscanList" aria-label="Scanned cards"></ol></div>
+    </div>
+    <div class="bscan-foot"><span class="hint" id="bscanCount" aria-live="polite"></span><span class="bscan-acts"><button type="button" class="btn ghost" data-bscan="close">Cancel</button><button type="button" class="btn primary" data-bscan="add" disabled></button></span></div>
+  </div>`;
+  document.documentElement.style.overflow = "hidden";
+  scanSayTo = {say:bulkSay, st:BULK};
+  bulkRender();
+  scanCheckClaude(BULK, bulkLive(gen), () => bulkNote());
+  if(cam) void bulkCamera(gen); else bulkNoCamera();
+  $("#scanRoot [data-bscan=read]")?.focus();
+}
+/* What the scanner says about Claude, and how many readings are left today. */
+function bulkNote(){
+  const n = $("#bscanClaudeNote"); if(!n) return;
+  const state = window.BinderScan.claudeState(BULK.claude, canEdit());
+  const base = window.BinderScan.claudeNotice(state);
+  const text = base ? (state==="ready" ? `${base} Each card you scan uses one reading; ${BULK.claude.readsLeft} ${BULK.claude.readsLeft===1 ? "is" : "are"} left today.` : base) : "";
+  n.textContent = text; n.hidden = !text;
+}
+function bulkNoCamera(){
+  BULK.cam = false;
+  const v = $("#bscanView"); if(v) v.hidden = true;
+  const r = document.querySelector("#scanRoot [data-bscan=read]"); if(r) r.hidden = true;
+  const c = document.querySelector("#scanRoot [data-bscan=camera]"); if(c) c.hidden = true;
+  const t = $("#bscanFileText"); if(t) t.textContent = "Take or choose a photo";
+  BULK.base = "The camera can't open here. Take or choose a photo of each card instead."; bulkSay(BULK.base); bulkSync();
+}
+async function bulkCamera(gen){
+  bulkSay("Opening the camera…");
+  try{
+    const stream = await scanGetCamera();
+    if(!bulkLive(gen)()){ stream.getTracks().forEach(t => t.stop()); return; }
+    const v = $("#bscanVideo"); if(!v){ stream.getTracks().forEach(t => t.stop()); return; }
+    BULK.stream = stream; BULK.hidden = false; v.srcObject = stream;
+    try{ await v.play(); }catch(_){}
+    BULK.base = "Line a card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card. The camera stays on for the next one.";
+    bulkSay(BULK.base);
+    bulkSync();
+  }catch(_){
+    if(!bulkLive(gen)()) return;
+    bulkNoCamera();
+  }
+}
+function bulkStopCamera(){
+  if(BULK.stream) BULK.stream.getTracks().forEach(t => t.stop());
+  BULK.stream = null;
+  const v = $("#bscanVideo"); if(v) v.srcObject = null;
+}
+function bulkSync(){
+  const r = document.querySelector("#scanRoot [data-bscan=read]"); if(r && BULK.cam) r.disabled = !BULK.stream || BULK.adding;
+  const c = document.querySelector("#scanRoot [data-bscan=camera]"); if(c) c.hidden = !(BULK.cam && BULK.hidden && !BULK.stream);
+  const f = document.querySelector("#scanRoot [data-bscanfile]"); if(f) f.disabled = BULK.adding;
+}
+function bulkFull(){
+  if(BULK.rows.length < BS().MAX) return false;
+  toast(`A scan holds at most ${BS().MAX} cards. Add these first.`); return true;
+}
+function bulkCapture(){
+  const v = $("#bscanVideo"), f = $("#bscanFrame");
+  if(!BULK.open || BULK.adding || !v || !f || !v.videoWidth || !BULK.stream) return;
+  if(bulkFull()) return;
+  bulkQueue(scanGrabVideo(v, f, BULK));
+}
+async function bulkFile(file){
+  if(!BULK.open || BULK.adding || bulkFull()) return;
+  const gen = BULK.gen;
+  let grab;
+  try{ grab = await scanGrabFile(file, BULK); }
+  catch(_){ if(bulkLive(gen)()) bulkSay("That photo couldn't be opened. Try another."); return; }
+  if(!bulkLive(gen)() || bulkFull()) return;
+  bulkQueue(grab);
+}
+function bulkQueue(grab){
+  const r = BS().row(rid());
+  BULK_GRABS.set(r.key, grab); BULK.rows = [...BULK.rows, r]; BULK.error = "";
+  bulkSay("Got it. Line up the next card.");
+  bulkRender();
+  document.querySelector(`#bscanList [data-bscanrow="${r.key}"]`)?.scrollIntoView({block:"nearest"});
+  void bulkPump();
+}
+/* The rows are worked on one at a time, in order: read, then searched, then (for a binder) its printings fetched. */
+const bulkNeeds = r => r.state==="reading" || r.state==="searching" || (bulkIsBinder() && r.state==="found" && !r.printings && !r.dfail);
+async function bulkPump(){
+  if(BULK.busy) return;
+  BULK.busy = true; const gen = BULK.gen, live = bulkLive(gen);
+  try{
+    for(;;){
+      if(!live()) return;
+      const row = BULK.rows.find(bulkNeeds); if(!row) return;
+      if(row.state==="reading") await bulkReadRow(row, live);
+      else if(row.state==="searching") await bulkSearchRow(row, live);
+      else await bulkDetails(row, live);
+      if(live()) bulkRender();
+    }
+  }finally{
+    if(gen===BULK.gen){ BULK.busy = false; if(BULK.open && !BULK.rows.some(bulkNeeds) && BULK.base) bulkSay(BULK.stream || !BULK.cam ? BULK.base : "The camera is off."); }
+  }
+}
+async function bulkReadRow(row, live){
+  const grab = BULK_GRABS.get(row.key);
+  let res = null;
+  bulkSay(`Reading card ${BULK.rows.indexOf(row) + 1}…`);
+  try{ res = grab ? await scanReadOne(grab, BULK, live, bulkSay) : null; }catch(_){ res = null; if(!live()) return; res = false; }
+  if(!live()) return;
+  BULK_GRABS.delete(row.key);
+  bulkNote();
+  const none = {read:"", lang:null, partial:true, box:"", queries:[]};
+  bulkUpd(row.key, r => res ? BS().afterRead(r, res.r, res.by, res.why) : {...BS().afterRead(r, none, "phone", ""), error:"Couldn't read this card. Type its number in the box."});
+}
+async function bulkSearchRow(row, live){
+  const ans = await bulkSearch(row);
+  if(!live()) return;
+  const taken = row.state;
+  bulkUpd(row.key, r => {
+    if(r.state!==taken || r.queries!==row.queries) return r;
+    const next = BS().afterSearch(r, ans);
+    return next.state==="none" && BULK.target.kind==="trade" && BULK.target.side==="mine" ? {...next, note:bulkMineNote(next.box)} : {...next, note:""};
+  });
+}
+async function bulkSearch(row){
+  const t = BULK.target;
+  if(t.kind==="trade" && t.side==="mine") return window.BinderScan.firstAnswer(row.queries, async q => ({hits:bulkMine(q, row)}));
+  return window.BinderScan.firstAnswer(row.queries, q => window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v));
+}
+/* My cards for sale that match, for the trade's "I give" side: not the copies already in the trade, nor the ones other rows have taken. */
+function bulkMine(q, row){
+  const t = trById(BULK.target.tradeId);
+  const gone = new Set((t?.mine.items || []).map(it => it.cardId).filter(Boolean));
+  BULK.rows.forEach(r => { if(r!==row && r.pick?.card) gone.add(r.pick.card.id); });
+  const mine = S.cards.filter(c => owned(c) && window.BinderTrade.offered(c, c.binderId ? binderById(c.binderId) : null) && !gone.has(c.id)).sort(window.BinderStack.order);
+  return window.BinderSearch.search(mine, q, {limit:6, order:SORTS.loc, same:sameCopy});
+}
+function bulkMineNote(q){
+  const notSale = S.cards.filter(c => owned(c) && !window.BinderTrade.offered(c, c.binderId ? binderById(c.binderId) : null));
+  return window.BinderSearch.search(notSale, q, {limit:1, order:SORTS.loc, same:sameCopy}).length ? "You have it, but it isn't listed for sale." : "Not among your cards for sale.";
+}
+async function bulkDetails(row, live){
+  const id = row.pick?.id;
+  try{
+    const d = await window.ledgerApi.call("GET", "api/lookup/cards/" + encodeURIComponent(id) + "/details");
+    if(!live()) return;
+    bulkUpd(row.key, r => r.pick?.id===id ? {...r, card:d, printings:Array.isArray(d.printings) ? d.printings : [], pi:window.BinderLookup.firstPrinting(d.printings)} : r);
+  }catch(err){
+    if(!live()) return;
+    bulkUpd(row.key, r => ({...r, state:"failed", dfail:true, error:err.message || "The card database didn't answer."}));
+  }
+}
+/* A row's match as the list shows it. */
+function bulkInfo(h){
+  if(h.card){ const c = h.card, pic = shown(c); return {id:c.id, name:c.name || "Unnamed card", set:c.set || "", no:[c.setCode, c.number].filter(Boolean).join(" "), thumb:pic ? imgURL(pic) : ""}; }
+  return {id:h.id, name:h.name, set:h.set || "", no:cardNo(h), thumb:h.thumb || ""};
+}
+function bulkSpots(){
+  const b = bulkBinder(); if(!b) return null;
+  const per = isCase(b) ? null : pocketsOf(b);
+  if(per && !BULK.start) return null;
+  return BS().pockets(per, (p, s) => !!cardAt(b.id, p, s), BULK.start, BULK.rows.length);
+}
+const spotText = sp => sp.page ? `Page ${sp.page} · Pocket ${sp.slot}` : "";
+function bulkRow(r, i, spot){
+  const k = esc(r.key), dis = BULK.adding ? " disabled" : "";
+  let info = "", body = "";
+  const hit = r.pick ? bulkInfo(r.pick) : null;
+  const pic = (r.card?.image) || hit?.thumb || "";
+  if(r.state==="reading" || r.state==="searching") body = `<span class="hint" role="status">${r.state==="reading" ? "Reading…" : `Looking for ${esc(r.box || r.queries[0] || "it")}…`}</span>`;
+  else if(r.state==="found" && hit){
+    const prs = r.printings || [];
+    info = `<b>${esc(hit.name)}</b><span class="mono">${esc([hit.set, hit.no].filter(Boolean).join(" · "))}</span>`;
+    if(bulkIsBinder()){
+      if(!r.printings) body = `<span class="hint" role="status">Getting its printings…</span>`;
+      else if(prs.length>1) body = `<label class="sr-only" for="bscanpr${i}">Printing of card ${i+1}</label><select id="bscanpr${i}" data-bscanpr="${k}"${dis}>${prs.map((p,j)=>`<option value="${j}"${j===r.pi?" selected":""}>${esc(p.label ? p.label[0].toUpperCase()+p.label.slice(1) : "Printing")}</option>`).join("")}</select>`;
+      if(r.printings && prs.length>1) body += `<span class="hint">A photo can't tell holo from reverse holo: choose the printing.</span>`;
+      body += `<span class="bscan-spot">${spot ? (spot.page ? `→ ${esc(spotText(spot))}` : `→ ${esc(bulkBinder()?.name || "")}`) : ""}</span>`;
+    }
+  }
+  else if(r.state==="choose") body = `<span class="hint">${r.hits.length} cards match. Tap yours.</span><span class="bscan-hits">${r.hits.map((h,j)=>{ const x = bulkInfo(h); return `<button type="button" class="bscan-hit" data-bscanpick="${j}" data-bscanrow="${k}"${dis}>${x.thumb?`<img class="thumb" src="${esc(x.thumb)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}<span><b>${esc(x.name)}</b><span class="mono">${esc([x.set, x.no].filter(Boolean).join(" · "))}</span></span></button>`; }).join("")}</span>`;
+  else{
+    const msg = r.state==="failed" ? (r.error || "That didn't work.") : r.state==="unread" ? (r.error || window.BinderScan.scanNote({partial:true, why:r.why}) || "Couldn't read the card's number. Type it in the box.") : (r.note || "No card matches. Check the box and search again.");
+    body = `<span class="hint err" role="status">${esc(msg)}</span>`;
+    if(r.dfail) body += `<button type="button" class="btn sm" data-bscan="again" data-bscanrow="${k}"${dis}>Try again</button>`;
+    else body += `<span class="bscan-fix"><label class="sr-only" for="bscanq${i}">Search for card ${i+1}</label><input id="bscanq${i}" data-bscanq="${k}" value="${esc(r.box)}" autocomplete="off" spellcheck="false" enterkeyhint="search"${dis}><button type="button" class="btn sm" data-bscan="retype" data-bscanrow="${k}"${dis}>Search</button></span>`;
+  }
+  const lead = r.by && r.state!=="unread" ? `<span class="hint">${esc(window.BinderScan.readLead({by:r.by, why:r.why}))}${r.read ? `: ${esc(r.read)}` : ""}</span>` : "";
+  return `<li class="bscan-row bscan-${r.state}" data-bscanrow="${k}"><span class="bscan-no">${i+1}</span>${pic ? `<img class="thumb" src="${esc(pic)}" alt="">` : `<span class="thumb"></span>`}<div class="bscan-info">${info}${body}${lead}</div><button type="button" class="btn ghost sm bscan-x" data-bscandel="${k}" aria-label="Remove card ${i+1}"${dis}>✕</button></li>`;
+}
+/* The list and the footer are drawn again; the camera never is. What's typed in a row's box is kept. */
+function bulkRender(){
+  const list = $("#bscanList"); if(!list) return;
+  const ae = document.activeElement, typing = ae?.dataset?.bscanq ? {key:ae.dataset.bscanq, s:ae.selectionStart, e:ae.selectionEnd} : null;
+  const spots = bulkSpots();
+  list.innerHTML = BULK.rows.map((r, i) => bulkRow(r, i, spots ? spots[i] : null)).join("");
+  if(typing){ const el = list.querySelector(`[data-bscanq="${CSS.escape(typing.key)}"]`); if(el){ el.focus(); try{ el.setSelectionRange(typing.s, typing.e); }catch(_){} } }
+  const bad = bulkIsBinder() && !isCase(bulkBinder()) && !BULK.start;
+  const e = $("#bscanStartErr"); if(e) e.hidden = !bad;
+  const c = BS().counts(BULK.rows), binder = bulkIsBinder();
+  $("#bscanCount").textContent = BULK.error || BS().statusText(c);
+  const add = document.querySelector("#scanRoot [data-bscan=add]");
+  add.textContent = BULK.rows.length ? BS().addLabel(BULK.rows.length, bulkWhere()) : "Add cards";
+  add.disabled = BULK.adding || bad || !BS().allReady(BULK.rows, binder);
+  bulkSync();
+}
+function bulkStartFromFields(){
+  const b = bulkBinder(); if(!b || isCase(b)) return;
+  BULK.start = BS().startPocket($("#bscanPage")?.value, $("#bscanSlot")?.value, pocketsOf(b));
+  bulkRender();
+}
+function bulkRetype(key){
+  const row = BULK.rows.find(r => r.key===key); if(!row) return;
+  const box = document.querySelector(`#bscanList [data-bscanq="${CSS.escape(key)}"]`), text = box ? box.value : row.box;
+  const next = BS().retype(row, text);
+  if(next===row){ box?.focus(); return; }
+  bulkUpd(key, () => ({...next, note:"", dfail:false}));
+  bulkRender(); void bulkPump();
+}
+function bulkChoose(key, i){
+  const row = BULK.rows.find(r => r.key===key); if(!row) return;
+  const next = BS().choose(row, i); if(next===row) return;
+  if(BULK.target.kind==="trade" && BULK.target.side==="mine" && BULK.rows.some(r => r!==row && r.pick?.card && r.pick.card.id===next.pick.card.id)) return toast("Another card in this scan already takes that copy.");
+  bulkUpd(key, () => next);
+  bulkRender(); void bulkPump();
+}
+function bulkRemove(key){
+  if(BULK.adding) return;
+  const i = BULK.rows.findIndex(r => r.key===key); if(i<0) return;
+  BULK.rows = BULK.rows.filter(r => r.key!==key); BULK_GRABS.delete(key);
+  bulkRender();
+  (document.querySelectorAll("#bscanList .bscan-x")[Math.min(i, BULK.rows.length-1)] || document.querySelector("#scanRoot [data-bscan=read]"))?.focus();
+}
+async function bulkAdd(){
+  if(BULK.adding) return;
+  const binder = bulkIsBinder();
+  if(binder && !canEdit()) return toast("You have view-only access.");
+  if(!BS().allReady(BULK.rows, binder)) return;
+  if(binder) return bulkAddBinder();
+  return bulkAddTrade();
+}
+async function bulkAddBinder(){
+  const b = bulkBinder(); if(!b) return toast("That binder isn't here any more.");
+  if(unsaved()) return toast("Save or discard the card you're editing first.");
+  const spots = bulkSpots(); if(!spots) return;
+  const rows = BULK.rows.slice(), gen = BULK.gen;
+  BULK.adding = true; BULK.error = ""; bulkRender();
+  let done = 0, firstId = null;
+  for(let i=0; i<rows.length; i++){
+    const row = rows[i], sp = spots[i], id = rid(), p = row.card.printings[row.pi];
+    const ok = await guard(() => S.db.collection("cards").doc(id).set(window.BinderLookup.binderCard(row.card, p, {binderId:b.id, page:sp.page, slot:sp.slot}, newCardOwner(b.id), nowISO(), window.BinderLanguage.label(row.card.id))));
+    if(!ok) break;
+    if(!firstId) firstId = id;
+    done++;
+    if(BULK.gen===gen) BULK.rows = BULK.rows.filter(r => r.key!==row.key);
+  }
+  if(BULK.gen!==gen) return;
+  BULK.adding = false;
+  if(done<rows.length){
+    BULK.error = done ? `${done} added; the rest are still here. Try Add again.` : "Couldn't add them. Try Add again.";
+    return bulkRender();
+  }
+  bulkClose(false);
+  if(firstId) showCard(firstId);
+  toast(isCase(b) ? `Added ${done} ${done===1 ? "card" : "cards"} to ${b.name}. Looking up their prices and pictures…` : `Added ${done} ${done===1 ? "card" : "cards"} to ${b.name}, from ${spotText(spots[0])}. Looking up their prices and pictures…`);
+}
+function bulkAddTrade(){
+  const {side, tradeId} = BULK.target, t = trById(tradeId);
+  if(!t || !$("#tr_card")){ BULK.error = "That trade was closed."; toast("That trade was closed."); return bulkRender(); }
+  if(TRADES.active!==t.id) trSwitch(t.id);
+  const max = window.BinderTrades.MAX_SIDE_CARDS;
+  let done = 0;
+  for(const row of BULK.rows.slice()){
+    if(TR[side].items.length >= max) break;
+    if(side==="mine"){
+      if(TR.mine.items.some(it => it.cardId===row.pick.card.id)) break;
+      trAddCard(row.pick.card.id, {focus:false});
+    }else trAddLooked(row.pick, {focus:false});
+    BULK.rows = BULK.rows.filter(r => r.key!==row.key); done++;
+  }
+  if(BULK.rows.length){
+    BULK.error = `${done} added; ${BULK.rows.length} not added (${TR[side].items.length>=max ? `a side holds at most ${max} cards` : "already in the trade"}).`;
+    return bulkRender();
+  }
+  bulkClose(false);
+  toast(`Added ${done} ${done===1 ? "card" : "cards"} to ${TR_NAME[side]}.`);
+}
+function bulkClose(ask=true){
+  if(!BULK.open) return;
+  if(ask && BULK.rows.length && !confirm(`Discard ${BULK.rows.length} scanned ${BULK.rows.length===1 ? "card" : "cards"}?`)) return;
+  bulkStopCamera();
+  BULK.open = false; BULK.gen++; BULK.busy = false; BULK.rows = []; BULK.adding = false; BULK_GRABS.clear();
+  if(scanSayTo?.st===BULK) scanSayTo = null;
+  scanDropWorker();
+  $("#scanRoot").innerHTML = ""; document.documentElement.style.overflow = FIND.open ? "hidden" : "";
+  const b = BULK.back; BULK.back = null;
+  if(b && document.contains(b)) try{ b.focus({preventScroll:true}); }catch(_){}
+}
+$("#scanRoot").addEventListener("click", e => {
+  e.stopPropagation();
+  const x = e.target.closest("[data-bscandel]"); if(x) return bulkRemove(x.dataset.bscandel);
+  const pk = e.target.closest("[data-bscanpick]"); if(pk) return bulkChoose(pk.dataset.bscanrow, +pk.dataset.bscanpick);
+  const fl = e.target.closest("[data-flang]"); if(fl) return setFindLang(fl.dataset.flang);
+  const a = e.target.closest("[data-bscan]"); if(!a) return;
+  const k = a.dataset.bscan;
+  if(k==="close") return bulkClose();
+  if(k==="read") return bulkCapture();
+  if(k==="add") return void bulkAdd();
+  if(k==="retype") return bulkRetype(a.dataset.bscanrow);
+  if(k==="again"){ bulkUpd(a.dataset.bscanrow, r => ({...r, state:"found", dfail:false, error:""})); bulkRender(); return void bulkPump(); }
+  if(k==="camera"){ BULK.hidden = false; return void bulkCamera(BULK.gen); }
+});
+$("#scanRoot").addEventListener("change", e => {
+  if(e.target.matches("[data-bscanfile]")){ const f = e.target.files && e.target.files[0]; try{ e.target.value = ""; }catch(_){} if(f) void bulkFile(f); return; }
+  if(e.target.matches("[data-bscanpr]")){ bulkUpd(e.target.dataset.bscanpr, r => ({...r, pi:+e.target.value})); return; }
+});
+$("#scanRoot").addEventListener("input", e => {
+  if(e.target.id==="bscanPage" || e.target.id==="bscanSlot") return bulkStartFromFields();
+  if(e.target.matches("[data-bscanq]")) bulkUpd(e.target.dataset.bscanq, r => ({...r, box:e.target.value}));
+});
+$("#scanRoot").addEventListener("keydown", e => {
+  if(e.key==="Enter" && e.target.matches("[data-bscanq]")){ e.preventDefault(); bulkRetype(e.target.dataset.bscanq); }
+});
+/* Hidden pages turn the camera off (the rows stay); Turn the camera on brings it back. */
+document.addEventListener("visibilitychange", () => {
+  if(document.hidden && BULK.open && BULK.stream){ bulkStopCamera(); BULK.hidden = true; BULK.base = "The camera is off. Tap Turn the camera on to scan more."; bulkSay(BULK.base); bulkSync(); }
+});
 
 /* The binder chooser: a choice re-renders the button; prices arriving while it has focus wait until it's left. */
 $("#findRoot").addEventListener("change", e => {
