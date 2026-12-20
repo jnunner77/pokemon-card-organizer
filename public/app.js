@@ -4741,7 +4741,7 @@ function anyRender(){
 async function lookOpen(k){
   const hit = FIND.res[k]; if(!hit) return;
   FIND.i = k;
-  const look = FIND.look = {id:hit.id, hit, card:null, priced:false, picked:false, pi:0, error:"", priceError:""};
+  const look = FIND.look = {id:hit.id, hit, card:null, priced:false, picked:false, pi:0, error:"", priceError:"", scanned:!!FIND.scanned && !FIND.scanned.partial};
   findRender(); $("#findLook [data-find=back]")?.focus();
   // The prices are worked out meanwhile; the details come first.
   void lookPrices(look);
@@ -5046,23 +5046,13 @@ function scanResult(r){
 async function scanSearch(queries){
   const seq = ++FIND.any.seq;
   FIND.any.busy = true; findRender();
-  let used = queries[queries.length-1] || "", hits = [], more = false, error = "";
-  for(const q of queries){
-    try{
-      const r = await window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v);
-      if(seq!==FIND.any.seq || !FIND.open || FIND.mode!=="any") return;
-      used = q; hits = r.hits || []; more = !!r.more; error = "";
-      if(hits.length) break;
-    }catch(err){
-      if(seq!==FIND.any.seq || !FIND.open || FIND.mode!=="any") return;
-      used = q; hits = []; more = false; error = err.message || "The card database didn't answer.";
-      break;
-    }
-  }
+  const ans = await window.BinderScan.firstAnswer(queries, q => window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v));
+  if(seq!==FIND.any.seq || !FIND.open || FIND.mode!=="any") return;
+  const used = ans.query, hits = ans.hits, more = ans.more, error = ans.error;
   FIND.q = used; const box = $("#findQ"); if(box) box.value = used;
   FIND.any = {...FIND.any, q:used, busy:false, error, more}; FIND.res = hits; FIND.i = 0;
   findRender();
-  if(hits.length===1){ void lookOpen(0); if(FIND.look) FIND.look.scanned = true; }
+  if(hits.length===1) void lookOpen(0);
 }
 document.addEventListener("visibilitychange", () => { if(document.hidden && SCAN.open) scanClose(false); });
 

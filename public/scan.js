@@ -113,5 +113,21 @@
     return pixels;
   }
 
-  root.BinderScan = { read, cropRect, toGray, STRIP };
+  /* Tries the queries in order with `search` (query → {hits, more}) until one has hits; which one answered comes back with its hits.
+     If none has, it's the last one tried; if a search fails, that error ends it. */
+  async function firstAnswer(queries, search) {
+    let out = { query: queries[queries.length - 1] || "", hits: [], more: false, error: "" };
+    for (const q of queries) {
+      try {
+        const r = await search(q);
+        out = { query: q, hits: (r && r.hits) || [], more: !!(r && r.more), error: "" };
+        if (out.hits.length) break;
+      } catch (err) {
+        return { query: q, hits: [], more: false, error: (err && err.message) || "The card database didn't answer." };
+      }
+    }
+    return out;
+  }
+
+  root.BinderScan = { read, cropRect, toGray, firstAnswer, STRIP };
 })(window);

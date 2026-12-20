@@ -12,12 +12,13 @@ const sandbox = {
       read: (text: string) => Read;
       cropRect: (v: { w: number; h: number }, view: { w: number; h: number }, f: { x: number; y: number; w: number; h: number }, b: { top: number; bottom: number }) => Rect;
       toGray: (p: Uint8ClampedArray, invert: boolean) => Uint8ClampedArray;
+      firstAnswer: (q: string[], s: (q: string) => Promise<{ hits?: { id: string }[]; more?: boolean }>) => Promise<{ query: string; hits: { id: string }[]; more: boolean; error: string }>;
       STRIP: { top: number; bottom: number };
     };
   },
 };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scan.js'), 'utf8'), sandbox);
-const { read, cropRect, toGray, STRIP } = sandbox.window.BinderScan;
+const { read, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
 
 describe('reading a card from its text', () => {
   it('takes the set code, number and language, and ignores the artist, regulation mark and rarity', () => {
@@ -101,5 +102,27 @@ describe('turning the picture to grey', () => {
   });
   it('leaves a flat picture flat', () => {
     expect([...toGray(px(80, 80, 80, 255, 80, 80, 80, 255), false)]).toEqual([80, 80, 80, 255, 80, 80, 80, 255]);
+  });
+});
+
+describe('trying the searches in order', () => {
+  const answers = (m: Record<string, { id: string }[]>) => async (q: string) => ({ hits: m[q] ?? [], more: false });
+  it('stops at the first search with hits and says which one answered', async () => {
+    const asked: string[] = [];
+    const r = await firstAnswer(['MEW 199/165', '199/165'], async (q) => { asked.push(q); return { hits: [{ id: 'a' }] }; });
+    expect(r).toEqual({ query: 'MEW 199/165', hits: [{ id: 'a' }], more: false, error: '' });
+    expect(asked).toEqual(['MEW 199/165']);
+  });
+  it('falls back to the number alone', async () => {
+    const r = await firstAnswer(['MEW 199/999', '199/999'], answers({ '199/999': [{ id: 'x' }] }));
+    expect(r.query).toBe('199/999');
+    expect(r.hits).toHaveLength(1);
+  });
+  it('ends with the last query and no hits when nothing matches', async () => {
+    expect(await firstAnswer(['a b', 'b'], answers({}))).toEqual({ query: 'b', hits: [], more: false, error: '' });
+  });
+  it('stops on a failed search and reports it', async () => {
+    const r = await firstAnswer(['a b', 'b'], async () => { throw new Error('down'); });
+    expect(r).toEqual({ query: 'a b', hits: [], more: false, error: 'down' });
   });
 });
