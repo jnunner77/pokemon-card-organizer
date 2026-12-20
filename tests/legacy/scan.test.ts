@@ -17,6 +17,7 @@ const sandbox = {
       fromReading: (r: { name?: string | null; setCode?: string | null; number?: string | null; language?: 'en' | 'ja' | null }) => Read & { name: string | null };
       claudeState: (info: Info | null, editor: boolean) => string;
       claudeNotice: (state: string) => string | null;
+      phoneWhy: (state: string) => string;
       claudeWhy: (err: { code?: string; message?: string } | null) => string;
       fromClaude: (res: unknown) => { r: (Read & { read: string }) | null; why: string };
       phoneStatus: (why: string) => string;
@@ -32,7 +33,7 @@ const sandbox = {
   },
 };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scan.js'), 'utf8'), sandbox);
-const { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
+const { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, phoneWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
 
 describe('reading a card from its text', () => {
   it('takes the set code, number and language, and ignores the artist, regulation mark and rarity', () => {
@@ -133,6 +134,12 @@ describe('Claude first, the phone as the backup', () => {
     expect(claudeWhy({ code: 'timeout', message: 'it took too long' })).toBe('Claude unavailable: it took too long');
     expect(claudeWhy({ code: 'x' })).toBe("Claude unavailable: it didn't answer");
     expect(claudeWhy(null)).toBe("Claude unavailable: it didn't answer");
+  });
+
+  it('says why the phone reads when Claude was not asked', () => {
+    expect(phoneWhy('spent')).toBe("today's Claude readings are used up");
+    expect(phoneWhy('off')).toBe('');
+    expect(phoneWhy('ready')).toBe('');
   });
 
   it("turns Claude's answer into a reading to search, or says it has nothing", () => {

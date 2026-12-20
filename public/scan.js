@@ -116,6 +116,10 @@
     if (state === "spent") return "Today's Claude readings are used up, so the phone reads the card.";
     return null;
   }
+  /* Why the phone reads when Claude never was asked: its readings are used up today ("spent"); nothing to say when it is off for the person. */
+  function phoneWhy(state) {
+    return state === "spent" ? claudeWhy({ code: "rate_limited" }) : "";
+  }
   /* Why Claude didn't help, as a fragment (no capital, no full stop) for the note. */
   function claudeWhy(err) {
     const code = err && err.code;
@@ -199,5 +203,5 @@
     return out;
   }
 
-  root.BinderScan = { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP };
+  root.BinderScan = { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, phoneWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP };
 })(window);

@@ -5051,9 +5051,8 @@ const scanWantWhole = () => claudeOn() || (canEdit() && !SCAN.claudeKnown);
 async function scanPhotoIfClaude(whole, gen){
   if(whole && !SCAN.claudeKnown) await window.BinderScan.inTime(SCAN.claudeReady, 3000).catch(() => {});
   if(!SCAN.open || gen!==SCAN.gen) return null;
-  if(!whole) return {photo:null, why:""};
-  if(!SCAN.claudeKnown) return {photo:null, why:"couldn't check whether Claude is available"};
-  if(!claudeOn()) return {photo:null, why:""};
+  if(whole && !SCAN.claudeKnown) return {photo:null, why:"couldn't check whether Claude is available"};
+  if(!whole || !claudeOn()) return {photo:null, why:window.BinderScan.phoneWhy(window.BinderScan.claudeState(SCAN.claude, canEdit()))};
   const photo = await scanJpeg(whole);
   if(!SCAN.open || gen!==SCAN.gen) return null;
   return photo ? {photo, why:""} : {photo:null, why:"Claude unavailable: the photo couldn't be prepared"};
