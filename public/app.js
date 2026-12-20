@@ -4724,7 +4724,7 @@ function anyRender(){
     : `${a.more ? `The first ${n} cards` : `${n} card${n===1?"":"s"}`}${a.busy ? " · looking up…" : ""}. Choose one for its prices.`;
   // A scanned card: what was read comes first, and what to do when nothing matches it.
   note.textContent = !sc ? text : `${window.BinderScan.readLead(sc)}: ${sc.read}. ` + (!n && !a.busy && !a.error
-    ? `No card with that number. If a digit is wrong, fix it in the box.${sc.lang && sc.lang!==FL.v ? ` It looks like a ${sc.lang==="ja" ? "Japanese" : "English"} card: try that language above.` : ""}${window.BinderScan.claudeTail(sc)}`
+    ? `No card with that number. If a digit is wrong, fix it in the box.${sc.lang && sc.lang!==FL.v ? ` It looks like a ${sc.lang==="ja" ? "Japanese" : "English"} card: try that language above.` : ""}`
     : text);
   list.innerHTML = FIND.res.map((c, k) => `<li class="find-item" id="fi${k}" data-fi="${k}">
       <button type="button" class="find-main" data-find="look" data-fi="${k}" aria-label="${esc(`${c.name}, ${c.set} ${cardNo(c)}. Show its prices`)}">
@@ -4872,17 +4872,19 @@ $("#findRoot").addEventListener("click", e => {
   if(k==="watchsave") return void lookWatch();
 });
 /* ---------- scan a card ---------- */
-/* Find a card → Scan: the camera (or a photo) shows the bottom of a card; the card reader (Tesseract.js, vendored in
-   public/vendor/ocr and loaded on the first scan, see scripts/vendor-ocr.ts) reads its number and set code on this device,
-   and public/scan.js turns that into searches for Any card. The photo is never uploaded unless the phone can't read the card
-   and Claude reading is on for this person (an editor, with an Anthropic key saved and readings left today): then the whole
-   card's photo, one JPEG at most 1568px across, goes to this server once per scan, which asks Claude (api/lookup/photo-reader)
-   and keeps nothing. The camera is off after reading, on Cancel, when Find a card closes and when the page is hidden. The
-   panel is built once: findRender only shows or hides it. */
-const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:null, gen:0, base:"", claude:null, photo:null};
+/* Find a card → Scan: the camera (or a photo) shows a card. When Claude reading is on for this person (an editor, with an
+   Anthropic key saved and readings left today) the whole card's photo, one JPEG at most 1568px across, goes to this server once
+   per scan, which asks Claude (api/lookup/photo-reader) and keeps nothing; the panel stays open saying "Reading with Claude…".
+   When Claude is off, used up, can't be reached, is too slow or reads nothing searchable, the card reader (Tesseract.js, vendored
+   in public/vendor/ocr, see scripts/vendor-ocr.ts) reads the card's bottom strip of the same capture on this device. Its ~7 MB
+   is preloaded as Scan opens only when Claude isn't on; otherwise it loads when the phone has to read. public/scan.js turns
+   either reading into searches for Any card. The camera is off after reading, on Cancel, when Find a card closes and when the
+   page is hidden. The panel is built once: findRender only shows or hides it. */
+const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:null, gen:0, base:"", claude:null, label:"", claudeKnown:false, claudeReady:Promise.resolve()};
 /* Claude reading is on for this person: an editor, a key is saved, and readings are left today. */
-const claudeOn = () => canEdit() && !!SCAN.claude?.available && SCAN.claude.readsLeft > 0;
-const CLAUDE_NOTE = "If this phone can't read the card, its photo is sent to Anthropic's Claude to read it.";
+const claudeOn = () => window.BinderScan.claudeState(SCAN.claude, canEdit())==="ready";
+/* How long the page waits for Claude before the phone reads instead. */
+const CLAUDE_WAIT_MS = 20000;
 const SCAN_LINEUP = "Line the card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card.";
 const SCAN_NOCAM = "The camera can't open here. Take or choose a photo of the card instead.";
 function scanSay(t){ SCAN.status = t; const el = $("#scanStatus"); if(el) el.textContent = t; }
@@ -4897,13 +4899,13 @@ function scanStop(){
 }
 /* Everything the scan holds is let go: the camera and the reader's worker. */
 function scanEnd(){
-  SCAN.open = false; SCAN.busy = false; SCAN.gen++; SCAN.photo = null;
+  SCAN.open = false; SCAN.busy = false; SCAN.gen++;
   scanStop();
   const w = SCAN.worker; SCAN.worker = null;
   if(w) w.then(x => x.terminate(), () => {});
 }
 function scanClose(focus=true){
-  SCAN.open = false; SCAN.busy = false; SCAN.gen++; SCAN.photo = null;
+  SCAN.open = false; SCAN.busy = false; SCAN.gen++;
   scanStop();
   if(FIND.open){ findRender(); if(focus) $("#findQ")?.focus(); }
 }
@@ -4911,21 +4913,26 @@ function scanOpen(){
   if(SCAN.open || !FIND.open) return;
   const panel = $("#findScan"); if(!panel) return;
   const cam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
-  SCAN.open = true; SCAN.busy = false; SCAN.claude = null; SCAN.photo = null; const gen = ++SCAN.gen;
+  SCAN.open = true; SCAN.busy = false; SCAN.claude = null; SCAN.label = ""; SCAN.claudeKnown = false; SCAN.claudeReady = Promise.resolve(); const gen = ++SCAN.gen;
   panel.innerHTML = `<div class="scan-view"><video id="scanVideo" playsinline muted autoplay></video><div class="scan-frame" id="scanFrame"><div class="scan-strip"></div></div></div>
     <p class="hint" id="scanStatus" aria-live="polite"></p>
-    <p class="hint" id="scanClaudeNote" hidden>${CLAUDE_NOTE}</p>
+    <p class="hint" id="scanClaudeNote" hidden></p>
     <div class="scan-acts"><button type="button" class="btn primary sm" data-find="scanread" disabled>Read card</button><span class="btn sm filebtn"><span id="scanFileText">Choose a photo</span><input data-scanfile type="file" accept="image/*" aria-label="Take or choose a photo of the card"></span><button type="button" class="btn sm ghost" data-find="scanclose">Cancel</button></div>`;
   findRender();
-  // Whether Claude can read what the phone can't: asked once as Scan opens, and only of people who may use it. Any failure leaves Scan as it was.
-  if(canEdit() && window.ledgerApi) window.ledgerApi.call("GET", "api/lookup/photo-reader").then(r => {
+  // The reader starts loading while the card is lined up, unless Claude reads first: then it loads only when the phone has to read.
+  const warm = () => scanEngine().then(() => { if(SCAN.open && gen===SCAN.gen && !SCAN.busy) scanSay(SCAN.base); }, scanEngineFailed);
+  // Whether Claude reads first: asked once as Scan opens, and only of people who may use it. Any failure leaves Scan as it was.
+  // SCAN.claudeReady settles when the answer is in (or failed), so a scan tapped before it waits a moment for it.
+  if(canEdit() && window.ledgerApi) SCAN.claudeReady = window.ledgerApi.call("GET", "api/lookup/photo-reader").then(r => {
     if(!SCAN.open || gen!==SCAN.gen) return;
+    SCAN.claudeKnown = true;
     SCAN.claude = r && typeof r.available==="boolean" ? {available:r.available, readsLeft:+r.readsLeft || 0} : null;
-    const n = $("#scanClaudeNote"); if(n) n.hidden = !claudeOn();
-  }, () => {});
+    const text = window.BinderScan.claudeNotice(window.BinderScan.claudeState(SCAN.claude, canEdit()));
+    const n = $("#scanClaudeNote"); if(n){ n.textContent = text || ""; n.hidden = !text; }
+    if(!claudeOn()) warm();
+  }, () => { if(SCAN.open && gen===SCAN.gen){ SCAN.claudeKnown = true; warm(); } });
+  else{ SCAN.claudeKnown = true; warm(); }
   if(cam) void scanCamera(gen); else scanNoCamera();
-  // The reader starts loading while the card is lined up.
-  scanEngine().then(() => { if(SCAN.open && gen===SCAN.gen && !SCAN.busy) scanSay(SCAN.base); }, scanEngineFailed);
 }
 function scanNoCamera(){
   const v = document.querySelector("#findScan .scan-view"); if(v) v.hidden = true;
@@ -4936,7 +4943,7 @@ function scanNoCamera(){
 async function scanCamera(gen){
   scanSay("Opening the camera…");
   try{
-    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:1920}, height:{ideal:1080}}, audio:false});
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:2560}, height:{ideal:1440}}, audio:false});
     if(!SCAN.open || gen!==SCAN.gen){ stream.getTracks().forEach(t => t.stop()); return; }
     const v = $("#scanVideo"); if(!v){ stream.getTracks().forEach(t => t.stop()); return; }
     SCAN.stream = stream; v.srcObject = stream;
@@ -4968,7 +4975,7 @@ function scanProgress(m){
   if(!SCAN.open || !m) return;
   const pct = Math.round((m.progress || 0) * 100);
   if(m.status==="loading tesseract core" || m.status==="loading language traineddata") scanSay(`Getting the card reader ready (first time only)… ${pct}%`);
-  else if(m.status==="recognizing text") scanSay("Reading…");
+  else if(m.status==="recognizing text") scanSay(SCAN.label || "Reading…");
 }
 /* The reader's worker, made once (the promise is kept) and ended with the panel. URLs must be absolute: the worker resolves them itself. */
 function scanEngine(){
@@ -4990,7 +4997,7 @@ async function scanPasses(canvas){
   const worker = await scanEngine();
   const pass = async invert => {
     img.data.set(orig); window.BinderScan.toGray(img.data, invert); ctx.putImageData(img, 0, 0);
-    scanSay("Reading…");
+    scanSay(SCAN.label || "Reading…");
     const {data} = await worker.recognize(canvas);
     return window.BinderScan.read(data.text);
   };
@@ -4999,22 +5006,56 @@ async function scanPasses(canvas){
   const second = await pass(true);
   return second.number ? second : first;
 }
-async function scanRun(canvas, gen){
+/* Claude reads the whole card's photo first (when there is one), then the phone reads the strip if Claude couldn't. */
+async function scanRead(strip, {photo, why: firstWhy}, gen){
   SCAN.busy = true; scanSync();
+  const live = () => SCAN.open && gen===SCAN.gen; let why = firstWhy;
+  if(photo){
+    SCAN.label = ""; scanSay("Reading with Claude…");
+    const c = await scanAskClaude(photo); if(!live()) return;
+    if(c.r) return scanResult(c.r, "claude", "");
+    why = c.why;
+  }
+  SCAN.label = window.BinderScan.phoneStatus(why); scanSay(SCAN.label);
   try{
-    const r = await scanPasses(canvas);
-    if(!SCAN.open || gen!==SCAN.gen) return;
-    scanResult(r);
+    const r = await scanPasses(strip);
+    if(!live()) return;
+    scanResult({...r, read:[r.code, r.number].filter(Boolean).join(" ")}, "phone", why);
   }catch(_){
-    if(!SCAN.open || gen!==SCAN.gen) return;
+    if(!live()) return;
     SCAN.busy = false;
     if(window.Tesseract) { toast("The card couldn't be read. Type the number instead."); scanClose(); }
     else scanEngineFailed();
   }
 }
+/* One request to Claude, never thrown: {r, why} (see BinderScan.fromClaude). A late answer is dropped by the caller; the reading is still counted by the server. */
+async function scanAskClaude(blob){
+  let res;
+  try{
+    res = await window.BinderScan.inTime(window.ledgerApi.call("POST", "api/lookup/photo-reader", blob, "image/jpeg"), CLAUDE_WAIT_MS);
+  }catch(err){
+    if(err?.code==="rate_limited" && SCAN.claude) SCAN.claude.readsLeft = 0;
+    return {r:null, why:window.BinderScan.claudeWhy(err)};
+  }
+  if(SCAN.claude && typeof res?.readsLeft==="number") SCAN.claude.readsLeft = res.readsLeft;
+  return window.BinderScan.fromClaude(res);
+}
 /* The canvas as a JPEG (a promise of a Blob, or null if the browser can't make one). */
 function scanJpeg(canvas){
   return new Promise(ok => { try{ canvas.toBlob(b => ok(b), "image/jpeg", 0.85); }catch(_){ ok(null); } });
+}
+/* Whether the whole card's picture should be drawn now: Claude is on, or may turn out to be (an editor whose answer isn't in yet). */
+const scanWantWhole = () => claudeOn() || (canEdit() && !SCAN.claudeKnown);
+/* After the picture is drawn: waits (at most 3 s) for the answer on whether Claude reads, then makes the JPEG only if it does.
+   {photo: the JPEG or null, why: what the note says if the phone has to read, "" when Claude was never in play}; null when the scan was closed meanwhile. */
+async function scanPhotoIfClaude(whole, gen){
+  if(whole && !SCAN.claudeKnown) await window.BinderScan.inTime(SCAN.claudeReady, 3000).catch(() => {});
+  if(!SCAN.open || gen!==SCAN.gen) return null;
+  if(whole && !SCAN.claudeKnown) return {photo:null, why:"couldn't check whether Claude is available"};
+  if(!whole || !claudeOn()) return {photo:null, why:window.BinderScan.phoneWhy(window.BinderScan.claudeState(SCAN.claude, canEdit()))};
+  const photo = await scanJpeg(whole);
+  if(!SCAN.open || gen!==SCAN.gen) return null;
+  return photo ? {photo, why:""} : {photo:null, why:"Claude unavailable: the photo couldn't be prepared"};
 }
 async function scanCapture(){
   const v = $("#scanVideo"), f = $("#scanFrame");
@@ -5024,16 +5065,19 @@ async function scanCapture(){
   const canvas = document.createElement("canvas");
   canvas.width = 1600; canvas.height = Math.max(1, Math.round(r.sh * 1600 / r.sw));
   canvas.getContext("2d").drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, canvas.width, canvas.height);
-  // The whole outline, for Claude, only if it may be asked: drawn now, while the camera still shows the card.
-  if(claudeOn()){
+  // The whole outline, for Claude, if it may be asked: drawn now, while the camera still shows the card.
+  let whole = null;
+  if(scanWantWhole()){
     const w = window.BinderScan.cropRect({w:v.videoWidth, h:v.videoHeight}, {w:vr.width, h:vr.height}, {x:fr.left-vr.left, y:fr.top-vr.top, w:fr.width, h:fr.height}, {top:0, bottom:1});
-    const d = window.BinderScan.fitWithin(w.sw, w.sh, 1568), whole = document.createElement("canvas");
+    const d = window.BinderScan.fitWithin(w.sw, w.sh, 1568);
+    whole = document.createElement("canvas");
     whole.width = d.w; whole.height = d.h;
     whole.getContext("2d").drawImage(v, w.sx, w.sy, w.sw, w.sh, 0, 0, d.w, d.h);
-    SCAN.photo = scanJpeg(whole);
   }
   SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
-  await scanRun(canvas, gen);
+  const got = await scanPhotoIfClaude(whole, gen);
+  if(!got) return;
+  await scanRead(canvas, got, gen);
 }
 async function scanFile(file){
   if(SCAN.busy || !SCAN.open) return;
@@ -5047,27 +5091,26 @@ async function scanFile(file){
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(bmp.width * k)); canvas.height = Math.max(1, Math.round(bmp.height * k));
   canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  if(claudeOn()){
-    const d = window.BinderScan.fitWithin(bmp.width, bmp.height, 1568), whole = document.createElement("canvas");
+  let whole = null;
+  if(scanWantWhole()){
+    const d = window.BinderScan.fitWithin(bmp.width, bmp.height, 1568);
+    whole = document.createElement("canvas");
     whole.width = d.w; whole.height = d.h;
     whole.getContext("2d").drawImage(bmp, 0, 0, d.w, d.h);
-    SCAN.photo = scanJpeg(whole);
   }
   bmp.close();
-  await scanRun(canvas, gen);
+  const got = await scanPhotoIfClaude(whole, gen);
+  if(!got) return;
+  await scanRead(canvas, got, gen);
 }
 /* What was read goes in the Any card search box, and is searched unless there's no number to search for. */
-function scanResult(r){
+function scanResult(r, by, why){
   clearTimeout(FIND.any.t); FIND.any.seq++;
   FIND.mode = "any"; FIND.look = null; FIND.res = []; FIND.i = 0; FIND.any = {...FIND.any, q:null, busy:false, error:"", more:false};
   FIND.q = r.box || r.queries[0] || "";
   const box = $("#findQ"); if(box) box.value = FIND.q;
-  const claude = claudeOn() ? "ready" : SCAN.claude?.available && SCAN.claude.readsLeft <= 0 ? "spent" : "off";
-  FIND.scanned = {read:[r.code, r.number].filter(Boolean).join(" "), lang:r.lang, partial:r.partial, photo:claude==="ready" ? SCAN.photo : null, claude};
-  SCAN.photo = null;
+  FIND.scanned = {read:r.read, lang:r.lang, partial:r.partial, by, why};
   scanClose(false);
-  // No number read: Claude reads the photo straight away, if it may.
-  if(r.partial && window.BinderScan.shouldAskClaude(FIND.scanned)) return void scanClaude();
   if(r.partial){
     if(box){ box.focus(); try{ box.setSelectionRange(FIND.q.length, FIND.q.length); }catch(_){} }
     return;
@@ -5084,43 +5127,7 @@ async function scanSearch(queries){
   FIND.q = used; const box = $("#findQ"); if(box) box.value = used;
   FIND.any = {...FIND.any, q:used, busy:false, error, more}; FIND.res = hits; FIND.i = 0;
   findRender();
-  if(hits.length && FIND.scanned) FIND.scanned.photo = null;
   if(hits.length===1) void lookOpen(0);
-  // A number that matches no card: Claude reads the photo, once (its own reading is searched without the photo).
-  else if(!hits.length && !error && window.BinderScan.shouldAskClaude(FIND.scanned)) void scanClaude();
-}
-/* The photo goes to the server once per scan: it's let go as it's sent, so nothing asks Claude again. What Claude read goes in the box
-   and is searched like the phone's own reading. An answer for a scan that's over (typed over, closed, scanned again) is dropped. */
-async function scanClaude(){
-  const sc = FIND.scanned, photo = sc?.photo;
-  if(!window.BinderScan.shouldAskClaude(sc)) return;
-  sc.photo = null; sc.asking = true; sc.claudeError = "";
-  const seq = FIND.any.seq, over = () => seq!==FIND.any.seq || !FIND.open || FIND.mode!=="any" || FIND.scanned!==sc;
-  findRender();
-  let res;
-  try{
-    const blob = await photo;
-    if(!blob) throw new Error("The photo couldn't be prepared for Claude.");
-    res = await window.ledgerApi.call("POST", "api/lookup/photo-reader", blob, "image/jpeg");
-  }catch(err){
-    if(over()) return;
-    if(err?.code==="rate_limited" && SCAN.claude) SCAN.claude.readsLeft = 0;
-    sc.asking = false; sc.claudeError = err?.message || "Claude didn't answer.";
-    findRender(); return;
-  }
-  if(over()) return;
-  if(SCAN.claude && typeof res.readsLeft==="number") SCAN.claude.readsLeft = res.readsLeft;
-  const r = window.BinderScan.fromReading(res.reading);
-  clearTimeout(FIND.any.t); FIND.look = null; FIND.res = []; FIND.i = 0; FIND.any = {...FIND.any, q:null, busy:false, error:"", more:false};
-  FIND.q = r.box;
-  const box = $("#findQ"); if(box) box.value = FIND.q;
-  FIND.scanned = {read:[res.reading?.name, r.code, r.number].filter(Boolean).join(" "), lang:r.lang, partial:r.partial, photo:null, claude:sc.claude, by:"claude"};
-  if(r.partial){
-    findRender();
-    if(box){ box.focus(); try{ box.setSelectionRange(FIND.q.length, FIND.q.length); }catch(_){} }
-    return;
-  }
-  void scanSearch(r.queries);
 }
 document.addEventListener("visibilitychange", () => { if(document.hidden && SCAN.open) scanClose(false); });
 

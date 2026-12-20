@@ -25,7 +25,7 @@ export interface ReadCardPhotoDeps {
 }
 
 /**
- * Find a card → Scan: read a card's photo with Claude, when the phone couldn't. The day's budget is
+ * Find a card → Scan: read a card's photo with Claude. The day's budget is
  * spent before Claude is asked, so a call that fails or runs at the same time still counts. The
  * photo is never kept or logged, and nor is the key.
  */

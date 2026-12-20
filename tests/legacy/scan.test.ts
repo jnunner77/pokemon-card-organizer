@@ -6,17 +6,24 @@ import { describe, expect, it } from 'vitest';
 // public/scan.js is a plain browser script; load it the way the page does.
 interface Read { number: string | null; code: string | null; lang: 'en' | 'ja' | null; partial: boolean; box: string; queries: string[] }
 interface Rect { sx: number; sy: number; sw: number; sh: number }
-interface Scanned { read?: string; partial?: boolean; photo?: unknown; claude?: string; by?: string; asking?: boolean; claudeError?: string }
+interface Scanned { read?: string; partial?: boolean; by?: string; why?: string }
+interface Info { available: boolean; readsLeft: number }
 const sandbox = {
+  setTimeout,
+  clearTimeout,
   window: {} as {
     BinderScan: {
       read: (text: string) => Read;
       fromReading: (r: { name?: string | null; setCode?: string | null; number?: string | null; language?: 'en' | 'ja' | null }) => Read & { name: string | null };
-      shouldAskClaude: (sc: Scanned | null) => boolean;
-      claudeTail: (sc: Scanned | null) => string;
+      claudeState: (info: Info | null, editor: boolean) => string;
+      claudeNotice: (state: string) => string | null;
+      phoneWhy: (state: string) => string;
+      claudeWhy: (err: { code?: string; message?: string } | null) => string;
+      fromClaude: (res: unknown) => { r: (Read & { read: string }) | null; why: string };
+      phoneStatus: (why: string) => string;
+      inTime: <T>(p: Promise<T>, ms: number) => Promise<T>;
       readLead: (sc: Scanned | null) => string;
       scanNote: (sc: Scanned | null) => string | null;
-      ASKING: string;
       fitWithin: (w: number, h: number, max: number) => { w: number; h: number };
       cropRect: (v: { w: number; h: number }, view: { w: number; h: number }, f: { x: number; y: number; w: number; h: number }, b: { top: number; bottom: number }) => Rect;
       toGray: (p: Uint8ClampedArray, invert: boolean) => Uint8ClampedArray;
@@ -26,7 +33,7 @@ const sandbox = {
   },
 };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scan.js'), 'utf8'), sandbox);
-const { read, fromReading, fitWithin, shouldAskClaude, claudeTail, readLead, scanNote, ASKING, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
+const { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, phoneWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP } = sandbox.window.BinderScan;
 
 describe('reading a card from its text', () => {
   it('takes the set code, number and language, and ignores the artist, regulation mark and rarity', () => {
@@ -104,50 +111,70 @@ describe('searching what Claude read from the whole card', () => {
   });
 });
 
-describe('when Claude is asked, and what the note says', () => {
-  const photo = {};
-  it('asks only for a scan that holds its photo, with Claude on, and not while a request is on its way', () => {
-    expect(shouldAskClaude({ photo, claude: 'ready' })).toBe(true);
-    expect(shouldAskClaude({ photo, claude: 'off' })).toBe(false);
-    expect(shouldAskClaude({ photo, claude: 'spent' })).toBe(false);
-    expect(shouldAskClaude({ photo: null, claude: 'ready' })).toBe(false);
-    expect(shouldAskClaude({ photo, claude: 'ready', asking: true })).toBe(false);
-    expect(shouldAskClaude(null)).toBe(false);
+describe('Claude first, the phone as the backup', () => {
+  it('says whether Claude reads for the person', () => {
+    expect(claudeState({ available: true, readsLeft: 5 }, true)).toBe('ready');
+    expect(claudeState({ available: true, readsLeft: 0 }, true)).toBe('spent');
+    expect(claudeState({ available: true, readsLeft: 5 }, false)).toBe('off');
+    expect(claudeState({ available: false, readsLeft: 5 }, true)).toBe('off');
+    expect(claudeState(null, true)).toBe('off');
   });
 
-  it('does not ask a second time: the photo is let go when asked, and Claude\'s own reading has none', () => {
-    const sc: Scanned = { photo, claude: 'ready' };
-    expect(shouldAskClaude(sc)).toBe(true);
-    sc.photo = null; // scanClaude lets the photo go as it sends it
-    expect(shouldAskClaude(sc)).toBe(false);
-    expect(shouldAskClaude({ photo, claude: 'ready', by: 'claude' })).toBe(false);
+  it('says what the panel tells', () => {
+    expect(claudeNotice('ready')).toBe("Cards you scan are read by Anthropic's Claude: the photo of the card in the outline is sent to it, and the binder doesn't keep it. If Claude can't read it, the phone does.");
+    expect(claudeNotice('spent')).toBe("Today's Claude readings are used up, so the phone reads the card.");
+    expect(claudeNotice('off')).toBeNull();
   });
 
-  it('says it is asking Claude', () => {
-    expect(scanNote({ asking: true, partial: true })).toBe(ASKING);
-    expect(ASKING).toBe("The phone couldn't read it; asking Claude…");
+  it('gives the reason Claude did not help as a fragment', () => {
+    expect(claudeWhy({ code: 'rate_limited', message: 'x' })).toBe("today's Claude readings are used up");
+    expect(claudeWhy({ code: 'unreadable' })).toBe("Claude couldn't read it");
+    expect(claudeWhy({ code: 'upstream_error', message: "Anthropic refused the binder's API key; an administrator can replace it under Administration → Scan." })).toBe("Claude unavailable: Anthropic refused the binder's API key; an administrator can replace it under Administration → Scan");
+    expect(claudeWhy({ code: 'unavailable', message: "Couldn't reach the server" })).toBe("Claude unavailable: Couldn't reach the server");
+    expect(claudeWhy({ code: 'timeout', message: 'it took too long' })).toBe('Claude unavailable: it took too long');
+    expect(claudeWhy({ code: 'x' })).toBe("Claude unavailable: it didn't answer");
+    expect(claudeWhy(null)).toBe("Claude unavailable: it didn't answer");
   });
 
-  it('tells a partial read as before, with Claude off, adding why Claude was not asked after it', () => {
-    const usual = "Couldn't read the card's number. Type it in the box (like 199/165), or Scan again.";
-    expect(scanNote({ partial: true, claude: 'off' })).toBe(usual);
-    expect(scanNote({ partial: true, claude: 'spent' })).toBe(usual + " Today's Claude readings are used up.");
-    expect(scanNote({ partial: true, claude: 'ready', claudeError: "Couldn't reach Claude: timed out" })).toBe(usual + " Couldn't reach Claude: timed out");
+  it('says why the phone reads when Claude was not asked', () => {
+    expect(phoneWhy('spent')).toBe("today's Claude readings are used up");
+    expect(phoneWhy('off')).toBe('');
+    expect(phoneWhy('ready')).toBe('');
   });
 
-  it('says Claude read it, even when there was no number', () => {
-    expect(scanNote({ partial: true, by: 'claude', read: 'Mew SVI' })).toMatch(/^Read by Claude: Mew SVI\. Couldn't read a number\. Type it/);
-    expect(scanNote({ partial: false, by: 'claude', read: 'Mew' })).toBeNull();
+  it("turns Claude's answer into a reading to search, or says it has nothing", () => {
+    const full = fromClaude({ reading: { name: 'Mew', setCode: 'MEW', number: '151/165', language: 'en' } });
+    expect(full.why).toBe('');
+    expect(full.r).toMatchObject({ read: 'Mew MEW 151/165', queries: ['MEW 151/165', '151/165', 'Mew 151/165', 'Mew'] });
+    expect(fromClaude({ reading: { name: 'Mew', setCode: null, number: null, language: null } }).r).toMatchObject({ queries: ['Mew'], read: 'Mew' });
+    const none = { r: null, why: "Claude couldn't read a number" };
+    expect(fromClaude({ reading: { name: null, setCode: 'SVI', number: null, language: 'en' } })).toEqual(none);
+    expect(fromClaude({ reading: null })).toEqual(none);
+  });
+
+  it('says what the phone is doing', () => {
+    expect(phoneStatus('')).toBe('Reading…');
+    expect(phoneStatus("today's Claude readings are used up")).toBe("Today's Claude readings are used up; reading it on the phone…");
+  });
+
+  it('gives up waiting after the time', async () => {
+    await expect(inTime(Promise.resolve(7), 1000)).resolves.toBe(7);
+    await expect(inTime(new Promise(() => {}), 10)).rejects.toMatchObject({ code: 'timeout' });
+  });
+
+  it('begins the note with who read the card', () => {
     expect(readLead({ by: 'claude' })).toBe('Read by Claude');
+    expect(readLead({ by: 'phone', why: "Claude couldn't read it" })).toBe("Read on the phone (Claude couldn't read it)");
+    expect(readLead({ by: 'phone' })).toBe('Read from the card');
     expect(readLead({})).toBe('Read from the card');
   });
 
-  it('adds nothing after a no-match note when Claude is off or ready, and says why otherwise', () => {
-    expect(claudeTail({ claude: 'off' })).toBe('');
-    expect(claudeTail({ claude: 'ready' })).toBe('');
-    expect(claudeTail({ claude: 'spent' })).toBe(" Today's Claude readings are used up.");
-    expect(claudeTail({ claude: 'ready', claudeError: 'Claude could not read it' })).toBe(' Claude could not read it');
-    expect(claudeTail(null)).toBe('');
+  it('tells a partial read, adding why the phone read it', () => {
+    const usual = "Couldn't read the card's number. Type it in the box (like 199/165), or Scan again.";
+    expect(scanNote({ partial: false })).toBeNull();
+    expect(scanNote(null)).toBeNull();
+    expect(scanNote({ partial: true })).toBe(usual);
+    expect(scanNote({ partial: true, why: "Claude couldn't read it" })).toBe("Read on the phone (Claude couldn't read it). " + usual);
   });
 });
 

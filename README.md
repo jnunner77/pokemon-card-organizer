@@ -923,37 +923,37 @@ when you've rearranged the binder and want to keep the new layout instead.
   show once, at the first copy's place, with "· 4 copies"; sold or traded copies and placeholders or
   watchlist entries are listed apart. Arrow keys and Enter (Shift+Enter for full screen) work too.
 - **Scan a card** (the **Scan** button in *Find a card*): opens the phone's back camera with a
-  card-shaped outline. Line the card up so its bottom edge sits in the highlighted strip, where the
-  set code and number are printed (MEW 199/165, TG10/TG30, SWSH050), and tap **Read card**. The
-  reading happens on the phone (Tesseract.js, which the binder serves itself, loaded the first time you
-  scan), so the photo is never uploaded unless the phone can't read it and Claude reading is set up
-  (below), and nothing else is contacted. What it read goes in the *Any
-  card* search box: one match opens that card, several show the list. If a digit was misread, fix it
-  in the box. If no number was read, the box gets what was read and a note asks you to type the number.
-  A photo can't tell holo from reverse holo, so choose the printing before adding. Language marks
-  (EN), regulation marks, rarity letters and copyright years are ignored, Japanese set codes (SV2a) are
-  read, and the search uses the English or Japanese choice beside the box. Where the camera can't be
-  opened (it needs https or localhost, and permission), **Take or choose a photo** reads a whole photo
-  of the card instead. The camera turns off on Cancel, after reading, when Find a card closes and
-  when the page is hidden.
-  **Claude reads what the phone can't.** When an administrator has saved an Anthropic API key
-  (*Administration → Scan*), and an editor's scan reads no number, or the number it read matches no
-  card, the photo of the whole card (one JPEG, at most 1568 px across and 2 MB) is sent to the
-  binder's server, which asks Claude (Claude Sonnet 5.5 by default, `CARD_READER_MODEL`) for the card's
-  name, set code, number and language. This happens by itself, once per scan, with nothing to tap:
-  the note says "asking Claude…", then "Read by Claude: …", and what Claude read goes in the box and
-  is searched exactly like the phone's own reading. While it's on, the scan panel always says that a photo the
-  phone can't read is sent to Anthropic; the binder doesn't keep the photo. A search that still finds
-  nothing after Claude's reading doesn't ask again; typing in the box or scanning again starts over.
-  If Claude can't read it, refuses or can't be reached, the note says so after the usual message and
-  the box keeps what the phone read. Readings cost about $0.01 each and are capped at 100 a day
-  (`CARD_READER_DAILY_LIMIT`, counted across restarts); when the day's readings are used up the note
-  says so and Scan works as before. Viewers and guests never trigger it, and with no key saved Scan
-  works exactly as before.
+  card-shaped outline. Line the card up inside it, with its bottom edge in the highlighted strip, and
+  tap **Read card**. What was read goes in the *Any card* search box: one match opens that card,
+  several show the list. If a digit was misread, fix it in the box. If no number was read, the box gets
+  what was read and a note asks you to type the number. A photo can't tell holo from reverse holo, so
+  choose the printing before adding. Language marks (EN), regulation marks, rarity letters and
+  copyright years are ignored, Japanese set codes (SV2a) are read, and the search uses the English or
+  Japanese choice beside the box. Where the camera can't be opened (it needs https or localhost, and
+  permission), **Take or choose a photo** reads a whole photo of the card instead. The camera turns
+  off on Cancel, after reading, when Find a card closes and when the page is hidden.
+  **Claude reads first.** When an administrator has saved an Anthropic API key (*Administration →
+  Scan*), the daily limit isn't 0 and readings are left today, an editor's scan sends the photo of the
+  whole card (one JPEG, at most 1568 px across and 2 MB) to the binder's server, which asks Claude
+  (Claude Sonnet 5.5 by default, `CARD_READER_MODEL`) for the card's name, set code, number and
+  language. The panel says "Reading with Claude…" for a few seconds, then what Claude read goes in
+  the box and is searched, and the note begins "Read by Claude". The scan panel says that card photos
+  are sent to Anthropic and that the binder doesn't keep them.
+  **The phone is the backup.** When Claude is off, used up for today, can't be reached, doesn't answer
+  within 20 seconds, refuses the key, or reads nothing searchable, the phone (Tesseract.js, which the
+  binder serves itself) reads the bottom strip of the same capture, and the note begins "Read on the
+  phone (why)". It is one Claude call per scan, and a Claude reading whose number matches no card
+  doesn't fall back to the phone; typing in the box or scanning again starts over. Viewers and guests,
+  and anyone when no key is saved or the limit is 0, use the phone only, and the photo is never
+  uploaded. The phone's reader (about 7 MB) loads when Scan opens in that case, and otherwise only
+  when the phone has to read, with its progress shown.
+  Every editor scan uses a reading: about $0.01 each, capped at 100 a day (`CARD_READER_DAILY_LIMIT`,
+  counted across restarts, so at most about $1 a day). Running out of the day's readings is what
+  switches Scan to the phone.
   **Administration → Scan** (administrators only) is where the key is entered: make one on the Claude
   Console's API keys page (it starts with `sk-ant-`), paste it and save. Anthropic checks it first, so
   a key it refuses isn't saved. The tab then shows only whether a key is saved and when, the model in
-  use and today's readings out of the daily limit, with a note that unreadable scan photos are sent to
+  use and today's readings out of the daily limit, with a note that scan photos are sent to
   Anthropic. The key is kept in a file of its own in `SECRETS_DIR` (like PriceCharting's token): never
   shown again, logged, or put in backups or exports. *Remove key* turns Claude reading off.
 - **Look up any card** (*Find a card* → **Any card**, or *Look up … in any card* under your own
@@ -1203,8 +1203,8 @@ the existing free Google Cloud VM, at `binder.nunner.duckdns.org`).
 | `TZ` | `America/Vancouver` | Calendar for the price log and the daily run |
 | `PRICE_UPDATE_HOUR` | `5` | Daily update starts after this hour |
 | `PRICECHARTING_DAILY_LIMIT` | `2000` | Most PriceCharting API calls a day (UTC), counted across restarts |
-| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The Claude model that reads scanned cards the phone can't read (*Administration → Scan*) |
-| `CARD_READER_DAILY_LIMIT` | `100` | Most readings with Claude a day (UTC), counted across restarts; about $0.01 each. `0` turns reading with Claude off; anything but a whole number stops the server starting |
+| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The Claude model that reads scanned cards first (*Administration → Scan*); the phone reads them when Claude can't |
+| `CARD_READER_DAILY_LIMIT` | `100` | Most readings with Claude a day (UTC), counted across restarts; about $0.01 each, and each editor's scan uses one. `0` turns reading with Claude off; anything but a whole number stops the server starting |
 | `PRICE_UPDATES` | `on` | `off` turns automatic prices and pictures off |
 | `CARD_LOOKUPS` | `on` | `off` turns card details lookups (TCGdex) off, and *Find a card*'s Any card |
 | `TRUST_PROXY` | _(unset)_ | Set behind a reverse proxy (`1`) |
