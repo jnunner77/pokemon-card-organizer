@@ -4911,7 +4911,7 @@ function scanOpen(){
   SCAN.open = true; SCAN.busy = false; const gen = ++SCAN.gen;
   panel.innerHTML = `<div class="scan-view"><video id="scanVideo" playsinline muted autoplay></video><div class="scan-frame" id="scanFrame"><div class="scan-strip"></div></div></div>
     <p class="hint" id="scanStatus" aria-live="polite"></p>
-    <div class="scan-acts"><button type="button" class="btn primary sm" data-find="scanread" disabled>Read card</button><span class="btn sm filebtn"><span id="scanFileText">Choose a photo</span><input data-scanfile type="file" accept="image/*" capture="environment" aria-label="Take or choose a photo of the card"></span><button type="button" class="btn sm ghost" data-find="scanclose">Cancel</button></div>`;
+    <div class="scan-acts"><button type="button" class="btn primary sm" data-find="scanread" disabled>Read card</button><span class="btn sm filebtn"><span id="scanFileText">Choose a photo</span><input data-scanfile type="file" accept="image/*" aria-label="Take or choose a photo of the card"></span><button type="button" class="btn sm ghost" data-find="scanclose">Cancel</button></div>`;
   findRender();
   if(cam) void scanCamera(gen); else scanNoCamera();
   // The reader starts loading while the card is lined up.
