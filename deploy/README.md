@@ -72,7 +72,7 @@ On the VM (`gcloud compute ssh boards --zone=us-central1-a --tunnel-through-iap`
    Load your collection with **Settings → Restore from backup** (or **Restore from a backup** on
    the empty first page), choosing the backup file exported from the artifact. With a
    PriceCharting subscription, paste its API token (PriceCharting's *Subscription* page → *API/Download*)
-   under **Administration → Prices → PriceCharting**. To have Claude read scanned cards (the phone's reader is the backup),
+   under **Administration → Prices → PriceCharting**. To have Claude read scanned cards (the phone's reader is the backup; each editor's scan uses a reading, about $0.01, at most 100 a day by default),
    paste an Anthropic API key (the Claude Console's *API keys* page) under **Administration → Scan**. Then
    **Administration → Prices → Update all prices now** (about 5 minutes for 120 cards), or wait
    for the morning run.

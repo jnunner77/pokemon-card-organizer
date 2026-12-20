@@ -4880,7 +4880,7 @@ $("#findRoot").addEventListener("click", e => {
    is preloaded as Scan opens only when Claude isn't on; otherwise it loads when the phone has to read. public/scan.js turns
    either reading into searches for Any card. The camera is off after reading, on Cancel, when Find a card closes and when the
    page is hidden. The panel is built once: findRender only shows or hides it. */
-const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:null, gen:0, base:"", claude:null, label:""};
+const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:null, gen:0, base:"", claude:null, label:"", claudeKnown:false, claudeReady:Promise.resolve()};
 /* Claude reading is on for this person: an editor, a key is saved, and readings are left today. */
 const claudeOn = () => window.BinderScan.claudeState(SCAN.claude, canEdit())==="ready";
 /* How long the page waits for Claude before the phone reads instead. */
@@ -4913,7 +4913,7 @@ function scanOpen(){
   if(SCAN.open || !FIND.open) return;
   const panel = $("#findScan"); if(!panel) return;
   const cam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
-  SCAN.open = true; SCAN.busy = false; SCAN.claude = null; SCAN.label = ""; const gen = ++SCAN.gen;
+  SCAN.open = true; SCAN.busy = false; SCAN.claude = null; SCAN.label = ""; SCAN.claudeKnown = false; SCAN.claudeReady = Promise.resolve(); const gen = ++SCAN.gen;
   panel.innerHTML = `<div class="scan-view"><video id="scanVideo" playsinline muted autoplay></video><div class="scan-frame" id="scanFrame"><div class="scan-strip"></div></div></div>
     <p class="hint" id="scanStatus" aria-live="polite"></p>
     <p class="hint" id="scanClaudeNote" hidden></p>
@@ -4922,14 +4922,16 @@ function scanOpen(){
   // The reader starts loading while the card is lined up, unless Claude reads first: then it loads only when the phone has to read.
   const warm = () => scanEngine().then(() => { if(SCAN.open && gen===SCAN.gen && !SCAN.busy) scanSay(SCAN.base); }, scanEngineFailed);
   // Whether Claude reads first: asked once as Scan opens, and only of people who may use it. Any failure leaves Scan as it was.
-  if(canEdit() && window.ledgerApi) window.ledgerApi.call("GET", "api/lookup/photo-reader").then(r => {
+  // SCAN.claudeReady settles when the answer is in (or failed), so a scan tapped before it waits a moment for it.
+  if(canEdit() && window.ledgerApi) SCAN.claudeReady = window.ledgerApi.call("GET", "api/lookup/photo-reader").then(r => {
     if(!SCAN.open || gen!==SCAN.gen) return;
+    SCAN.claudeKnown = true;
     SCAN.claude = r && typeof r.available==="boolean" ? {available:r.available, readsLeft:+r.readsLeft || 0} : null;
     const text = window.BinderScan.claudeNotice(window.BinderScan.claudeState(SCAN.claude, canEdit()));
     const n = $("#scanClaudeNote"); if(n){ n.textContent = text || ""; n.hidden = !text; }
     if(!claudeOn()) warm();
-  }, () => { if(SCAN.open && gen===SCAN.gen) warm(); });
-  else warm();
+  }, () => { if(SCAN.open && gen===SCAN.gen){ SCAN.claudeKnown = true; warm(); } });
+  else{ SCAN.claudeKnown = true; warm(); }
   if(cam) void scanCamera(gen); else scanNoCamera();
 }
 function scanNoCamera(){
@@ -5044,6 +5046,14 @@ async function scanAskClaude(photo){
 function scanJpeg(canvas){
   return new Promise(ok => { try{ canvas.toBlob(b => ok(b), "image/jpeg", 0.85); }catch(_){ ok(null); } });
 }
+/* Whether the whole card's picture should be drawn now: Claude is on, or may turn out to be (an editor whose answer isn't in yet). */
+const scanWantWhole = () => claudeOn() || (canEdit() && !SCAN.claudeKnown);
+/* After the picture is drawn: waits (at most 3 s) for the answer on whether Claude reads, then makes the JPEG only if it does. Null when the scan was closed meanwhile. */
+async function scanPhotoIfClaude(whole, gen){
+  if(whole && !SCAN.claudeKnown) await window.BinderScan.inTime(SCAN.claudeReady, 3000).catch(() => {});
+  if(!SCAN.open || gen!==SCAN.gen) return null;
+  return whole && claudeOn() ? scanJpeg(whole) : null;
+}
 async function scanCapture(){
   const v = $("#scanVideo"), f = $("#scanFrame");
   if(SCAN.busy || !SCAN.open || !v || !f || !v.videoWidth) return;
@@ -5052,16 +5062,18 @@ async function scanCapture(){
   const canvas = document.createElement("canvas");
   canvas.width = 1600; canvas.height = Math.max(1, Math.round(r.sh * 1600 / r.sw));
   canvas.getContext("2d").drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, canvas.width, canvas.height);
-  // The whole outline, for Claude, only if it may be asked: drawn now, while the camera still shows the card.
-  let photo = null;
-  if(claudeOn()){
+  // The whole outline, for Claude, if it may be asked: drawn now, while the camera still shows the card.
+  let whole = null;
+  if(scanWantWhole()){
     const w = window.BinderScan.cropRect({w:v.videoWidth, h:v.videoHeight}, {w:vr.width, h:vr.height}, {x:fr.left-vr.left, y:fr.top-vr.top, w:fr.width, h:fr.height}, {top:0, bottom:1});
-    const d = window.BinderScan.fitWithin(w.sw, w.sh, 1568), whole = document.createElement("canvas");
+    const d = window.BinderScan.fitWithin(w.sw, w.sh, 1568);
+    whole = document.createElement("canvas");
     whole.width = d.w; whole.height = d.h;
     whole.getContext("2d").drawImage(v, w.sx, w.sy, w.sw, w.sh, 0, 0, d.w, d.h);
-    photo = scanJpeg(whole);
   }
-  SCAN.busy = true; scanStop(); scanSync();
+  SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
+  const photo = await scanPhotoIfClaude(whole, gen);
+  if(!SCAN.open || gen!==SCAN.gen) return;
   await scanRead(canvas, photo, gen);
 }
 async function scanFile(file){
@@ -5076,14 +5088,16 @@ async function scanFile(file){
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(bmp.width * k)); canvas.height = Math.max(1, Math.round(bmp.height * k));
   canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  let photo = null;
-  if(claudeOn()){
-    const d = window.BinderScan.fitWithin(bmp.width, bmp.height, 1568), whole = document.createElement("canvas");
+  let whole = null;
+  if(scanWantWhole()){
+    const d = window.BinderScan.fitWithin(bmp.width, bmp.height, 1568);
+    whole = document.createElement("canvas");
     whole.width = d.w; whole.height = d.h;
     whole.getContext("2d").drawImage(bmp, 0, 0, d.w, d.h);
-    photo = scanJpeg(whole);
   }
   bmp.close();
+  const photo = await scanPhotoIfClaude(whole, gen);
+  if(!SCAN.open || gen!==SCAN.gen) return;
   await scanRead(canvas, photo, gen);
 }
 /* What was read goes in the Any card search box, and is searched unless there's no number to search for. */
