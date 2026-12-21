@@ -948,7 +948,11 @@ when you've rearranged the binder and want to keep the new layout instead.
   watchlist entries are listed apart. Arrow keys and Enter (Shift+Enter for full screen) work too.
 - **Scan a card** (the **Scan** button in *Find a card*): opens the phone's back camera with a
   card-shaped outline. Line the card up inside it, with its bottom edge in the highlighted strip, and
-  tap **Read card**. What was read goes in the *Any card* search box: one match opens that card,
+  tap **Read card**, or just hold it steady: with **Auto-capture** on (the default; the switch is
+  remembered on this device) the picture is taken by itself once the card's four edges sit on the
+  outline and it has stayed still for about a second, with the outline lighting up and filling as it
+  gets there, then a flash. Each capture uses a Claude reading just as a tap does, and a plain,
+  contrasting surface under the card helps it see the edges. What was read goes in the *Any card* search box: one match opens that card,
   several show the list. If a digit was misread, fix it in the box. If no number was read, the box gets
   what was read and a note asks you to type the number. A photo can't tell holo from reverse holo, so
   choose the printing before adding. Language marks (EN), regulation marks, rarity letters and
@@ -1005,7 +1009,10 @@ when you've rearranged the binder and want to keep the new layout instead.
   only): opens a full-screen scanner that keeps the camera on. Each tap of **Read card** (or each
   photo chosen) adds a row to the list at once ("Reading…") and the next card can be lined up straight
   away; the rows are read one at a time, in order, the same way as *Scan a card* (Claude first, the
-  phone as the backup). The camera is set up the same way (sharp 4:3 picture, continuous focus, 2×
+  phone as the backup). With **Auto-capture** on (the default, remembered on this device) each card
+  is added by itself once it fills the outline and is held steady; the scanner then waits for the
+  outline to clear before it takes the next one, so lift the card away and put the next one in. **Read
+  card** still works at any time, and each capture uses one Claude reading as before. The camera is set up the same way (sharp 4:3 picture, continuous focus, 2×
   zoom where supported, with the size and zoom shown under it), and the zoom is set again after
   **Turn the camera on**. Each row ends up as the card found (picture, name, set and number), several
   matches to tap one of, no match or no number read (a search box in the row with what was read:
