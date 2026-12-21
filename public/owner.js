@@ -19,5 +19,21 @@
   /* The owner for a screen reader: "Megan's", "Megan and Justin's", or "" when unset */
   const ownerLabel = (owner) => { const k = key(owner); return has(NAMES, k) ? NAMES[k] : ""; };
 
-  root.BinderOwner = { dotOf, dotTitle, ownerLabel };
+  /* Which cards (ids) change to this owner, and how many already have it ("" is not set) */
+  function plan(cards, owner) {
+    const out = { owner, change: [], same: 0 };
+    for (const c of cards) {
+      if (!c) continue;
+      if ((c.owner || "") !== owner) out.change.push(c.id); else out.same++;
+    }
+    return out;
+  }
+  /* the question asked before changing several cards at once, or "" for fewer than two */
+  function ask(p) {
+    if (p.change.length < 2) return "";
+    const q = `Set the owner of ${p.change.length} cards to ${p.owner || "Not set"}?`;
+    return p.same > 0 ? `${q} ${p.same} already ${p.same === 1 ? "is" : "are"}.` : q;
+  }
+
+  root.BinderOwner = { dotOf, dotTitle, ownerLabel, plan, ask };
 })(typeof window !== "undefined" ? window : globalThis);

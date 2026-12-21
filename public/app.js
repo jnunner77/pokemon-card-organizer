@@ -331,17 +331,29 @@ function ownerModal(ids = [...(S.pick||[])]){
     <h2 id="ownTitle">Owner of ${l.length} card${l.length===1?"":"s"}</h2>
     <p class="lead">Who ${l.length===1?"does this card":"do these cards"} belong to?</p>
     <div class="ownerpick">${OWNERS.map(([v,lab])=>`<button class="btn" type="button" data-setowner="${esc(v)}">${esc(lab)}</button>`).join("")}</div>
+    <div class="askzone"></div>
     <div class="mfoot"><button class="btn" type="button" data-mclose>Cancel</button></div>
   </div></div>`;
-  $(".ownerpick").onclick = async e => {
-    const b = e.target.closest("[data-setowner]"); if(!b) return;
-    const owner = b.dataset.setowner, todo = l.filter(c=>(c.owner||"")!==owner);
-    document.querySelectorAll("[data-setowner]").forEach(x=>x.disabled=true);
+  const OW = window.BinderOwner;
+  async function save(p){
+    const owner = p.owner, todo = p.change.map(id=>l.find(c=>c.id===id)).filter(Boolean);
+    document.querySelectorAll("[data-setowner],#ownAskYes,#ownAskNo").forEach(x=>x.disabled=true);
     const res = await Promise.allSettled(todo.map(c => S.db.doc("cards/"+c.id).update({owner, updatedAt:nowISO()})));
     const ok = res.filter(r=>r.status==="fulfilled").length, who = owner || "not set";
     closeModal();
     toast(ok===todo.length ? `${l.length} card${l.length===1?"":"s"}: owner ${who}` : `${ok} of ${todo.length} saved. Try the rest again.`);
     if(S.pick) endPick();
+  }
+  $(".ownerpick").onclick = e => {
+    const b = e.target.closest("[data-setowner]"); if(!b) return;
+    const p = OW.plan(l, b.dataset.setowner), q = OW.ask(p);
+    if(!q) return void save(p);
+    const zone = $(".askzone"), pick = $(".ownerpick"), lead = $("#ownTitle ~ .lead");
+    pick.hidden = true; lead.hidden = true;
+    zone.innerHTML = `<p class="confirm">${esc(q)} <button class="btn sm primary" type="button" id="ownAskYes">Set ${p.change.length}</button><button class="btn sm" type="button" id="ownAskNo">Back</button></p>`;
+    $("#ownAskYes").onclick = () => void save(p);
+    $("#ownAskNo").onclick = () => { zone.innerHTML = ""; pick.hidden = false; lead.hidden = false; };
+    $("#ownAskYes").focus();
   };
 }
 /* set the status of one card (press and hold its status) or of every selected card; which ones
@@ -352,12 +364,13 @@ function statusModal(ids){
   const ST = window.BinderStatus, cur = ST.shared(l), one = l.length===1;
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="stTitle">
     <h2 id="stTitle">Status of ${one ? esc(l[0].name||"this card") : `${l.length} cards`}</h2>
-    <p class="lead">Tap ${one?"its":"their"} new status. It saves straight away.</p>
+    <p class="lead">Tap ${one?"its":"their"} new status.${one?" It saves straight away.":" You'll be asked before more than one card changes."}</p>
     <div class="statuspick">${STATUSES.map(([v,lab])=>`<button class="btn${v==="listed"?" primary":""}" type="button" data-setstatus="${v}" aria-pressed="${v===cur}">${esc(lab)}${v==="sold"?"…":""}${v===cur?` <small>· now</small>`:""}</button>`).join("")}</div>
     <p class="hint">Sold opens Quick sell, to record what ${one?"it":"they"} sold for.</p>
+    <div class="askzone"></div>
     <div class="mfoot"><button class="btn" type="button" data-mclose>Cancel</button></div>
   </div></div>`;
-  $(".statuspick").onclick = async e => {
+  $(".statuspick").onclick = e => {
     const b = e.target.closest("[data-setstatus]"); if(!b) return;
     const p = ST.plan(l, b.dataset.setstatus);
     if(p.status==="sold"){
@@ -366,14 +379,24 @@ function statusModal(ids){
       const left = ST.leftAlone(p); if(left) toast(`Quick sell has ${p.change.length} of ${l.length} cards. Left as they were: ${left}.`);
       return;
     }
+    const q = ST.ask(p);
+    if(!q) return void save(p);
+    const zone = $(".askzone"), hide = [$(".statuspick"), $("#stTitle ~ .lead"), $("#stTitle ~ .hint")];
+    hide.forEach(x=>x.hidden = true);
+    zone.innerHTML = `<p class="confirm">${esc(q)} <button class="btn sm primary" type="button" id="stAskYes">Change ${p.change.length}</button><button class="btn sm" type="button" id="stAskNo">Back</button></p>`;
+    $("#stAskYes").onclick = () => void save(p);
+    $("#stAskNo").onclick = () => { zone.innerHTML = ""; hide.forEach(x=>x.hidden = false); };
+    $("#stAskYes").focus();
+  };
+  async function save(p){
     const was = new Map(l.map(c=>[c.id, ST.statusOf(c)]));
-    document.querySelectorAll("[data-setstatus]").forEach(x=>x.disabled=true);
+    document.querySelectorAll("[data-setstatus],#stAskYes,#stAskNo").forEach(x=>x.disabled=true);
     const res = await Promise.allSettled(p.change.map(id => S.db.doc("cards/"+id).update({status:p.status, updatedAt:nowISO()})));
     const done = p.change.filter((_,i)=>res[i].status==="fulfilled"), failed = p.change.length-done.length;
     closeModal(); if(S.pick) endPick();
     if(failed && !done.length){ console.error(res.find(r=>r.status==="rejected")?.reason); return writeErr(res.find(r=>r.status==="rejected")?.reason); }
     toast(ST.summary(p, done.length) + (failed ? ` ${failed} didn't save. Try them again.` : ""), done.length ? {label:"Undo", run:()=>void undoStatus(done, was)} : null);
-  };
+  }
 }
 async function undoStatus(ids, was){
   const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).update({status:was.get(id)||"binder", updatedAt:nowISO()})));

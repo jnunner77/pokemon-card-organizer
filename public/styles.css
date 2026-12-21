@@ -231,6 +231,7 @@ tr.ended td{background:var(--bad-soft)}
 .filtacts{justify-content:flex-end;align-items:flex-start}
 .ownerpick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 8px}
 .ownerpick>:first-child{grid-column:1/-1}
+.askzone .confirm{margin:4px 0 8px}
 .statuspick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 8px}
 .statuspick>[data-setstatus="listed"]{grid-column:1/-1;order:-1}
 .statuspick .btn[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:1px}

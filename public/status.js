@@ -1,5 +1,6 @@
 /* Quick status change (press and hold a card's status, or Status in the selection bar): which of
-   the chosen cards take the new status, and which stay as they are and why.
+   the chosen cards take the new status, and which stay as they are and why, and the question asked
+   before more than one card changes.
    A plain script: the page uses window.BinderStatus, and the tests load it the same way. */
 (function (root) {
   "use strict";
@@ -53,5 +54,19 @@
     return s.size === 1 ? [...s][0] : "";
   }
 
-  root.BinderStatus = { plan: (cards, status) => ({ ...plan(cards, status), status }), summary, leftAlone, shared, statusOf };
+  /* the question asked before changing several cards at once, or "" when no question is needed
+   (fewer than two cards would change, or Sold, which opens Quick sell instead) */
+  const ASK = {
+    binder: k => `Put ${k} cards back in the binder?`,
+    listed: k => `List ${k} cards for sale?`,
+    grading: k => `Mark ${k} cards as out for grading?`,
+    traded: k => `Mark ${k} cards as traded?`,
+  };
+  function ask(p) {
+    if (p.change.length < 2 || p.status === "sold") return "";
+    const q = (ASK[p.status] || (k => `Change ${k} cards?`))(p.change.length), tail = leftAlone(p);
+    return tail ? `${q} Left as they are: ${tail}.` : q;
+  }
+
+  root.BinderStatus = { plan: (cards, status) => ({ ...plan(cards, status), status }), summary, leftAlone, shared, statusOf, ask };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -12,10 +12,11 @@ type Status = {
   leftAlone: (p: Plan) => string;
   shared: (cards: Card[]) => string;
   statusOf: (c: Card) => string;
+  ask: (p: Plan) => string;
 };
 const sandbox = { window: {} as { BinderStatus: Status } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/status.js'), 'utf8'), sandbox);
-const { plan, summary, leftAlone, shared, statusOf } = sandbox.window.BinderStatus;
+const { plan, summary, leftAlone, shared, statusOf, ask } = sandbox.window.BinderStatus;
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 const inBinder: Card = { id: 'a' };
@@ -75,5 +76,27 @@ describe('a quick status change', () => {
 
   it('does not count a sale that only remembers where the card was as Quick sold', () => {
     expect(plan([keptPlaceOnly], 'binder')).toMatchObject({ change: ['e'], quickSold: 0 });
+  });
+});
+
+describe('asking before a change', () => {
+  const b = (id: string): Card => ({ id });
+  it('asks nothing for one change or none', () => {
+    expect(ask(plan([b('a')], 'listed'))).toBe('');
+    expect(ask(plan([listed], 'listed'))).toBe('');
+  });
+  it('asks with the count of cards that change', () => {
+    expect(ask(plan([b('a'), b('b')], 'listed'))).toBe('List 2 cards for sale?');
+    expect(ask(plan([b('a'), b('b'), b('c')].map((c) => ({ ...c, status: 'listed' })), 'binder'))).toBe('Put 3 cards back in the binder?');
+    expect(ask(plan([b('a'), b('b')], 'grading'))).toBe('Mark 2 cards as out for grading?');
+    expect(ask(plan([b('a'), b('b')], 'traded'))).toBe('Mark 2 cards as traded?');
+  });
+  it('asks nothing for sold, which opens Quick sell', () => {
+    expect(ask(plan([b('a'), b('b'), b('c')], 'sold'))).toBe('');
+  });
+  it('says which cards are left as they are', () => {
+    const p = plan([b('a'), b('b'), listed], 'listed');
+    expect(ask(p)).toBe(`List 2 cards for sale? Left as they are: ${leftAlone(p)}.`);
+    expect(ask(p)).toContain('1 was already listed for sale');
   });
 });

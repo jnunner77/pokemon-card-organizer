@@ -382,7 +382,7 @@ on this device until *Clear filters*.
 
 To change many cards at once, filter, press and hold a row, *Select all*, then use the selection's
 buttons. *Owner* sets the owner of every selected card; for example, to make everything that isn't
-*Both* Justin's, tick Megan and Not set, select all, and choose Justin. The selection bar shows the
+*Both* Justin's, tick Megan and Not set, select all, and choose Justin. When more than one card would change, it asks first (*Set 3* or *Back*). The selection bar shows the
 selected cards' total value (CAD, each copy counted) next to the count, updating as you select and
 deselect, and says how many selected cards are unpriced and how many aren't counted (placeholders,
 sold or traded cards and watchlist-only cards, as in *Est. value held*).
@@ -1042,7 +1042,7 @@ when you've rearranged the binder and want to keep the new layout instead.
   leave the original open and say where they went.
 - **Quick status**, to list cards for sale fast: press and hold a card's status badge (*Listed*,
   *Grading*… on a pocket, or the status in the List view) and tap its new status, or press and hold
-  a card, select more, and tap *Status*. It saves straight away, with *Undo*. *Sold* opens Quick
+  a card, select more, and tap *Status*. One card saves straight away; several are confirmed first (*Change 3* or *Back*), then saved with *Undo*. *Sold* opens Quick
   sell, so the price is recorded; choosing *Sold* in a card's Status field does the same.
   Placeholders can't be listed, graded, sold or traded, and cards
   sold with Quick sell keep their sale (undo it to change them); it says which were left as they were.
