@@ -67,6 +67,12 @@ describe('checking a card', () => {
     assert.equal(problem(checkDocument('cards', cardFields({ sale: { bundle: { ...bundle, total: -1 } } }))), 'sale.bundle.total: Too small: at least 0');
   });
 
+  it("checks a card's choice of TCGplayer's price", () => {
+    value(checkDocument('cards', cardFields({ pricing: { source: 'none', prefer: 'tcgplayer' } })));
+    value(checkDocument('cards', cardFields({ pricing: { source: 'none', prefer: null } })));
+    assert.equal(problem(checkDocument('cards', cardFields({ pricing: { source: 'none', prefer: 'ebay' } }))), 'pricing.prefer: Expected one of "tcgplayer"');
+  });
+
   it('checks the price link and its pair', () => {
     value(checkDocument('cards', cardFields({ pricing: { source: 'none', candidates: [{ source: 'tcgplayer', id: '1', title: 'x' }], pair: { source: 'tcgplayer', off: true } } })));
     assert.equal(problem(checkDocument('cards', cardFields({ pricing: { source: 'ebay' } }))), 'pricing.source: Expected one of "pricecharting", "tcgplayer", "none", "off"');

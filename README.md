@@ -64,7 +64,8 @@ Every morning (after 5:00 in your time zone, catching up if the server was off) 
 
 Each card's drawer shows its PriceCharting and TCGplayer products, a 30-day price chart, and
 *Update now*, *Change match* (search PriceCharting, or take the TCGplayer product TCGdex names),
-*Don't use TCGplayer* (or PriceCharting) for that card, and *Turn off*. **Settings** shows the last
+*Don't use TCGplayer* (or PriceCharting) for that card, *Use TCGplayer's price* (ignore PriceCharting's
+for that card; *Use both prices again* undoes it), and *Turn off*. **Settings** shows the last
 run (updated, needing a match, problems), and *Update all cards* (below) starts one now, with
 *Stop the update* while one is running.
 
@@ -289,6 +290,15 @@ again with it.
 - **Highest**: the highest source, unless it's more than the tolerance from PriceCharting; then
   PriceCharting's price.
 - **PriceCharting first**: PriceCharting's price, else TCGplayer's.
+- **TCGplayer's price for one card**: a card's drawer has *Use TCGplayer's price* for the cards
+  where TCGplayer is more accurate. On a day TCGplayer has a price, that is the card's price,
+  whatever the method and tolerance (both prices are still kept on the entry, whose note says
+  PriceCharting's wasn't used); on a day it has none, PriceCharting's is used. *Use both prices
+  again* puts the card back on the method. The choice stays through *Change match*, *Turn off* and
+  a match found again, and *Rebuild past daily prices* and *Fix past daily prices* follow it. Graded
+  cards stay at PriceCharting's price for their grade, sealed items aren't affected, and a
+  TCGplayer price left out because TCGdex's card is another set than PriceCharting's product is
+  still left out.
 - A **graded card** is always PriceCharting's price for its grade.
 - **PriceCharting knows every set and variant; the card databases don't.** TCGplayer's
   prices come through TCGdex, which has subsets of them. So when a card has a

@@ -54,6 +54,8 @@ const pair = loose({
   error: optText(500),
 });
 
+export const PRICE_PREFERENCES = ['tcgplayer'] as const;
+
 /** Which product on a price site this card is, for the daily price and image update. */
 const pricing = loose({
   source: oneOf(PRICING_SOURCES),
@@ -74,6 +76,8 @@ const pricing = loose({
   candidates: nullish(arrayOf(loose({ source: text(20), id: text(300) }), 16)),
   /** The card's product on the other price site, whose price is compared with this one's. */
   pair: nullish(pair),
+  /** Use only TCGplayer's price for this card when it has one (else PriceCharting's), instead of the ledger's method. */
+  prefer: nullish(oneOf(PRICE_PREFERENCES)),
 });
 
 /** What a trade with a dealer was (ledger/trade.ts), kept on every card it touched. */

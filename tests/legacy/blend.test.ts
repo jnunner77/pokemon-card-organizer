@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 // public/blend.js is a plain browser script, also run by the server; load it the way they do.
 type Result = { usd: number; where: string; used: Record<string, number>; out: string[]; anchor: string; summary: string } | null;
-type Blend = { price: (q: Record<string, number | null | undefined>, o?: object) => Result; settings: (o?: object) => { method: string; weights: Record<string, number>; tolerance: number } };
+type Blend = { price: (q: Record<string, number | null | undefined>, o?: object, prefer?: string | null) => Result; settings: (o?: object) => { method: string; weights: Record<string, number>; tolerance: number } };
 const sandbox = { window: {} as { BinderBlend: Blend }, Object, Math, Number };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/blend.js'), 'utf8'), sandbox);
 const B = sandbox.window.BinderBlend;
@@ -26,6 +26,22 @@ describe('the blended daily price', () => {
     expect(B.price({ pricecharting: 100, tcgplayer: 125 })!.out).toEqual([]);
     expect(B.price({ pricecharting: 1.2, tcgplayer: 1.5 })!.out).toEqual([]);
     expect(B.price({ pricecharting: 100, tcgplayer: 70 })!.out).toEqual(['tcgplayer']);
+  });
+
+  it("takes TCGplayer's price alone for a card that prefers it, whatever the method and tolerance", () => {
+    const r = B.price({ pricecharting: 100, tcgplayer: 110 }, undefined, 'tcgplayer')!;
+    expect(r).toMatchObject({ usd: 110, where: 'TCGplayer', used: { tcgplayer: 1 }, out: [] });
+    expect(r.summary).toBe("TCGplayer US$110.00 (TCGplayer's price for this card; PriceCharting US$100.00 not used)");
+    for (const method of ['blend', 'highest', 'pricecharting']) {
+      expect(B.price({ pricecharting: 100, tcgplayer: 110 }, { method }, 'tcgplayer')).toMatchObject({ usd: 110, where: 'TCGplayer' });
+      // Even far outside the tolerance.
+      expect(B.price({ pricecharting: 102.71, tcgplayer: 352.67 }, { method }, 'tcgplayer')).toMatchObject({ usd: 352.67, where: 'TCGplayer' });
+      // No TCGplayer price that day: the method's result, PriceCharting's.
+      expect(B.price({ pricecharting: 100 }, { method }, 'tcgplayer')).toEqual(B.price({ pricecharting: 100 }, { method }));
+    }
+    expect(B.price({ tcgplayer: 50 }, undefined, 'tcgplayer')!.summary).toBe("TCGplayer US$50.00 (TCGplayer's price for this card)");
+    // Nothing else changes the price.
+    for (const other of [null, undefined, 'pricecharting', 'ebay']) expect(B.price({ pricecharting: 100, tcgplayer: 110 }, undefined, other)).toMatchObject({ usd: 105, where: 'Blend' });
   });
 
   it('uses the one source that has a price', () => {

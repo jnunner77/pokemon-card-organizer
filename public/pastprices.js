@@ -35,7 +35,7 @@
    * list and what happened to each daily price that changed: {date, before, after} (after null
    * when it's removed), newest first.
    */
-  function keepOnly(prices, keep, method) {
+  function keepOnly(prices, keep, method, prefer) {
     const kept = new Set(keep);
     const rows = [];
     const out = [];
@@ -49,7 +49,7 @@
       // A graded price is PriceCharting's for the grade; others need that day's rate to recompute.
       const rate = Number(e.usd) > 0 ? Number(e.amount) / Number(e.usd) : null;
       const quotes = Object.fromEntries(left.filter(k => q[k] != null).map(k => [k, q[k]]));
-      const p = Object.keys(quotes).length ? root.BinderBlend.price(quotes, method) : null;
+      const p = Object.keys(quotes).length ? root.BinderBlend.price(quotes, method, prefer) : null;
       if (!p || rate == null || !(rate > 0) || (e.grade && !left.includes("pricecharting"))) {
         rows.push({ date: e.date || "", before: e.amount, after: null, where: e.where || "" });
         continue;

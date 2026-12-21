@@ -814,6 +814,41 @@ describe('prices and pictures from the card databases', () => {
     expect(store.get('cards', 'old')!.officialImageId).toBe(pcPicture.id);
   });
 
+  it("logs TCGplayer's price for a card that prefers it, even far from PriceCharting's", async () => {
+    store.set('settings', 'main', { usdToCad: 1.4271 });
+    const pcLink = { source: 'pricecharting', id: LAPRAS_30TH, linkedBy: 'auto' };
+    store.set('cards', 'pref', lapras({ pricing: { ...pcLink, prefer: 'tcgplayer' } }));
+    expect(await updater(dbNet()).updateCard('pref')).toBe('updated');
+    const c = store.get('cards', 'pref')!;
+    const e = (c.prices as { where: string; usd: number; quotes: object; note: string }[])[0];
+    expect(e).toMatchObject({ where: 'TCGplayer', usd: 2.12, quotes: { pricecharting: 13.2, tcgplayer: 2.12 } });
+    expect(e.note).toContain('not used');
+    expect(c.pricing).toMatchObject({ prefer: 'tcgplayer', disagree: { quotes: { pricecharting: 13.2, tcgplayer: 2.12 } } });
+    // No TCGplayer price that day: PriceCharting's.
+    const noTcg = () => {
+      const card = JSON.parse(fixture('tcgdex-card.json'));
+      delete card.pricing.tcgplayer;
+      for (const v of card.variants_detailed) delete v.pricing.tcgplayer;
+      return Response.json(card);
+    };
+    store.set('cards', 'nopref', lapras({ pricing: { ...pcLink, prefer: 'tcgplayer' } }));
+    expect(await updater(dbNet({ 'api.tcgdex.net/v2/en/cards/sv03.5-131': noTcg })).updateCard('nopref')).toBe('updated');
+    expect((store.get('cards', 'nopref')!.prices as { where: string; usd: number }[])[0]).toMatchObject({ where: 'PriceCharting', usd: 13.2 });
+    // A graded card keeps PriceCharting's price for its grade.
+    store.set('cards', 'graded', lapras({ grader: 'PSA', grade: '10', pricing: { ...pcLink, prefer: 'tcgplayer' } }));
+    expect(await updater(dbNet()).updateCard('graded')).toBe('updated');
+    expect((store.get('cards', 'graded')!.prices as object[])[0]).toMatchObject({ where: 'PriceCharting', usd: 120, grade: 'PSA 10' });
+  });
+
+  it("re-prices a preferred card's past days at TCGplayer's price when rebuilt", () => {
+    const day = (quotes: Record<string, number>) => ({ id: 'd1', date: '2026-10-09', type: 'market', currency: 'CAD', auto: true, usd: 13.2, amount: 18.84, where: 'PriceCharting', quotes, note: 'x' });
+    store.set('cards', 'p', lapras({ pricing: { source: 'none', prefer: 'tcgplayer' }, prices: [day({ pricecharting: 13.2, tcgplayer: 2.12 })] }));
+    store.set('cards', 'q', lapras({ pricing: { source: 'none' }, prices: [day({ pricecharting: 13.2, tcgplayer: 2.12 })] }));
+    updater(dbNet()).rebuildPrices(true);
+    expect((store.get('cards', 'p')!.prices as object[])[0]).toMatchObject({ usd: 2.12, where: 'TCGplayer' });
+    expect((store.get('cards', 'q')!.prices as object[])[0]).toMatchObject({ usd: 13.2, where: 'PriceCharting' });
+  });
+
   it("doesn't price a card only Cardmarket prices", async () => {
     store.set('cards', 'c1', lapras({ variant: '', rarity: 'Common' }));
     // TCGdex has no TCGplayer price for it (so no product either), but Cardmarket's, which isn't used.
@@ -1225,6 +1260,20 @@ describe('pricing over HTTP', () => {
     const off = await request(app).post('/api/pricing/link/c2').send({ pair: 'off' }).expect(200);
     expect(off.body).toMatchObject({ outcome: 'updated', card: { pricing: { pair: { source: 'tcgplayer', off: true } } } });
     await request(app).post('/api/pricing/link/nope').send({ source: 'off' }).expect(404);
+    // TCGplayer's price alone for the card, kept through turning pricing off and on, and choosing a product.
+    const pref = await request(app).post('/api/pricing/link/c2').send({ prefer: 'tcgplayer' }).expect(200);
+    expect(pref.body.card.pricing.prefer).toBe('tcgplayer');
+    await request(app).post('/api/pricing/link/c2').send({ source: 'off' }).expect(200);
+    expect(store.get('cards', 'c2')!.pricing).toMatchObject({ source: 'off', prefer: 'tcgplayer' });
+    await request(app).post('/api/pricing/link/c2').send({ source: 'auto' }).expect(200);
+    expect(store.get('cards', 'c2')!.pricing).toMatchObject({ prefer: 'tcgplayer' });
+    await request(app).post('/api/pricing/link/c2').send({ source: 'pricecharting', id: LAPRAS_30TH, title: 'Lapras' }).expect(200);
+    expect(store.get('cards', 'c2')!.pricing).toMatchObject({ source: 'pricecharting', id: LAPRAS_30TH, prefer: 'tcgplayer' });
+    const back = await request(app).post('/api/pricing/link/c2').send({ prefer: 'method' }).expect(200);
+    expect(back.body.card.pricing.prefer ?? null).toBeNull();
+    await request(app).post('/api/pricing/link/c2').send({ prefer: 'ebay' }).expect(400);
+    store.set('cards', 'seal', { name: 'Box', kind: 'sealed', sealedType: 'booster-box', language: 'English', status: 'binder', prices: [], pricing: { source: 'tcgplayer', id: '111', groupId: 1 } });
+    await request(app).post('/api/pricing/link/seal').send({ prefer: 'tcgplayer' }).expect(400);
     await request(app).post('/api/pricing/run').expect(202);
     await updater.runAll('manual');
     expect((await request(app).post('/api/pricing/run').send({ scope: 'pictures', force: true }).expect(202)).body).toEqual({ started: true, scope: 'pictures' });
