@@ -232,6 +232,16 @@
       <div class="formfoot"><span class="hint">New daily prices use it from the next update. Past ones change only when you rebuild them.</span><span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="rebuildPreview">Rebuild past daily prices…</button><button class="btn primary" type="submit">Save</button></span></div>
       <div id="rebuildBox"></div></form>`;
   }
+  /* How the round buttons on a card's Price for guests round: the step and up or down (public/guestprice.js). */
+  function roundingForm(r) {
+    return `<form class="adminform" id="roundForm"><h3>Rounding prices you set</h3>
+      <div class="form">
+        <div class="field"><label for="r_inc">Increment (CAD)</label><input id="r_inc" name="increment" type="number" min="0.05" max="1000" step="0.01" value="${esc(r.increment)}" class="mono"></div>
+        <div class="field"><label for="r_dir">Round</label><select id="r_dir" name="direction">${[["up", "Up (the next step)"], ["down", "Down"]].map(([v, l]) => `<option value="${v}" ${r.direction === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      </div>
+      <p class="hint"><b>Price for guests</b> has round buttons: to the whole dollar and to this step (5: prices end in 0 or 5). Up: 12.30 → 15.00; down: 12.30 → 10.00, never below one step. Open binder pages use it when they're reloaded or come back into view.</p>
+      <div class="formfoot"><span></span><button class="btn primary" type="submit">Save</button></div></form>`;
+  }
   function rebuildHTML(r) {
     const money = n => `C$${Number(n).toFixed(2)}`;
     if (!r.prices) return `<p class="hint pad">Nothing to rebuild: every past daily price already matches this method (or was logged before each source's price was kept).</p>`;
@@ -250,7 +260,8 @@
   let problemLog = null;
   async function prices() {
     const p = await api("GET", "admin/pricing");
-    if (!p.available) return `<p class="empty-state">Automatic prices aren't available on this server.</p>`;
+    const rounding = roundingForm(await api("GET", "pricing/rounding"));
+    if (!p.available) return `<p class="empty-state">Automatic prices aren't available on this server.</p>${rounding}`;
     const s = p.schedule;
     // An update that was interrupted, stalled or failed: the red banner, with the update's log.
     let problem = "";
@@ -267,6 +278,7 @@
         <div class="field"><label for="p_hour">After this hour (${esc(s.timeZone)})</label><input id="p_hour" name="hour" type="number" min="0" max="23" value="${s.hour}" class="mono"></div>
       </div><p class="hint">Each card is priced from PriceCharting's ungraded price and TCGplayer's market price, as set below; a graded card at PriceCharting's price for its grade. PriceCharting's prices come from its API; TCGplayer's from the TCGdex card database. No site's pages are read. Pictures come from TCGplayer (717×1000) or TCGdex, and what TCGdex lacks from TCGplayer's own catalog (tcgcsv.com).</p><div class="formfoot"><span class="hint">${p.running ? `Running now: ${p.done} of ${p.total} cards${p.current?.card ? ` (now ${esc(p.current.card)})` : ""}.` : "If the server was off at that hour, it runs when it's back."}</span><span style="display:flex;gap:8px">${p.running && !p.problem ? `<button class="btn danger" type="button" data-runprob="stop">Stop the update</button>` : ""}<button class="btn" type="button" id="runNow" ${p.running ? "disabled" : ""}>Update all prices now</button><button class="btn primary" type="submit">Save</button></span></div></form>
       ${methodForm(s.priceMethod)}
+      ${rounding}
       ${pc ? `<form class="adminform" id="pcForm" autocomplete="off"><h3>PriceCharting</h3>
         <p>${pc.set ? `${chip("pass", "API token saved")} <span class="hint">on ${esc(when(pc.savedAt))}</span>` : chip("info", "No API token")}</p>
         ${pcUsage(pc.usage)}
@@ -277,6 +289,8 @@
       <div class="tablewrap"><table><thead><tr><th>Date</th><th>How</th><th class="r">Updated</th><th class="r">Need a match</th><th class="r">No price</th><th class="r">Failed</th><th class="r">USD→CAD</th><th class="r">Took</th></tr></thead><tbody>${rows || `<tr><td colspan="8" class="empty-state">No updates yet.</td></tr>`}</tbody></table></div>`;
   }
   function wirePrices() {
+    const rf = $("#roundForm");
+    if (rf) rf.onsubmit = e => { e.preventDefault(); const d = formData(e.target); act(() => api("PUT", "admin/pricing/rounding", { increment: Number(d.increment), direction: d.direction }), "Rounding saved"); };
     const f = $("#schedForm"); if (!f) return;
     f.onsubmit = e => { e.preventDefault(); const d = formData(e.target); act(() => api("PUT", "admin/pricing", { enabled: d.enabled === "1", hour: Number(d.hour) }), "Schedule saved"); };
     $("#runNow").onclick = () => act(() => api("POST", "pricing/run"), "Price update started; it takes a few minutes");
