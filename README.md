@@ -1044,9 +1044,10 @@ when you've rearranged the binder and want to keep the new layout instead.
 - **Quick status**, to list cards for sale fast: press and hold a card's status badge (*Listed*,
   *Grading*… on a pocket, or the status in the List view) and tap its new status, or press and hold
   a card, select more, and tap *Status*. One card saves straight away; several are confirmed first
-  (*Change 3* or *Back*), then saved with *Undo*. *Sold* opens Quick sell, so the price is recorded; choosing *Sold* in a card's Status field does the same.
-  Placeholders can't be listed, graded, sold or traded, and cards
-  sold with Quick sell keep their sale (undo it to change them); it says which were left as they were.
+  (*Change 3* or *Back*), then saved with *Undo*. *Sold* opens Quick sell, so the price is
+  recorded; choosing *Sold* in a card's Status field does the same. Placeholders can't be listed,
+  graded, sold or traded, and cards sold with Quick sell keep their sale (undo it to change them);
+  it says which were left as they were.
 - **Price for guests**, to sell at your own price: press and hold a card, select more (or *Select
   all*), tap *Price*, type an amount like `3` or `2.50` and *Save*. Guests then see that price (to the
   cent) instead of the market value, and sort by it; their page updates live. A blank box or *Use
