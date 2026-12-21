@@ -72,9 +72,9 @@ const isPrematureClose = (error: unknown): boolean => typeof error === 'object' 
 const NO_SUCH_LOG: Failure = { status: 404, code: 'not_found', message: 'No such log file' };
 
 /**
- * Administration's overview, price settings (and how the prices people set are rounded, which anyone signed in reads) and PriceCharting token, problems and logs, and the
- * pages' error reports, as routes relative to /api. Administrator-only routes check before reading
- * the request.
+ * Administration's overview, price settings (and how the prices people set are rounded, which
+ * anyone signed in reads) and PriceCharting token, problems and logs, and the pages' error reports,
+ * as routes relative to /api. Administrator-only routes check before reading the request.
  */
 export function adminRoutes(deps: AdminRouteDeps): Router {
   const allowed = (req: IncomingMessage, res: ServerResponse, needs: Role): Caller | null => {
