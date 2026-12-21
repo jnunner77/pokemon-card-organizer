@@ -5008,7 +5008,7 @@ function autoWatch({video, frame, live, paused, fire, onPhase, onSeen}){
   const ctx = cv.getContext("2d", {willReadFrequently:true});
   let state = AC.start(), prev = null, timer = null, stopped = false, idle = false, was = false;
   const phase = p => { onPhase(p); if(p.seen !== was){ was = p.seen; onSeen(p.seen); } };
-  const quiet = () => { if(!idle){ idle = true; phase({seen:false, progress:0}); } state = AC.start(); prev = null; };
+  const quiet = () => { if(!idle){ idle = true; phase({seen:false, progress:0}); } state = AC.pause(state); prev = null; };
   const tick = () => {
     if(stopped) return;
     try{

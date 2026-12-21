@@ -108,5 +108,9 @@
   /* After a picture was taken by hand: wait for the outline to clear before taking another by itself. */
   function afterShot(state) { return { phase: "waitclear", hits: 0, last: null, clear: 0 }; }
 
-  root.BinderAutoCapture = { SAMPLE, OPTS, outlineIn, luma, findCard, motion, start, step, afterShot };
+  /* While nothing is being looked at (waiting, switched off, page hidden): steadiness counted so far is dropped, but a card
+     that was just taken still has to leave the outline before the next one is taken. */
+  function pause(state) { return state.phase === "waitclear" ? { phase: "waitclear", hits: 0, last: null, clear: 0 } : start(); }
+
+  root.BinderAutoCapture = { SAMPLE, OPTS, outlineIn, luma, findCard, motion, start, step, afterShot, pause };
 })(window);

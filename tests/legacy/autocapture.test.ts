@@ -19,6 +19,7 @@ interface AutoCapture {
   start: () => State;
   step: (state: State, det: { found: boolean; rect: Box }, moved: number) => Stepped;
   afterShot: (state: State) => State;
+  pause: (state: State) => State;
 }
 const sandbox = { window: {} as { BinderAutoCapture: AutoCapture } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/autocapture.js'), 'utf8'), sandbox);
@@ -138,5 +139,13 @@ describe('step', () => {
     const s = AC.start(), copy = JSON.stringify(s);
     AC.step(s, seen, 0); AC.afterShot(s);
     expect(JSON.stringify(s)).toBe(copy);
+  });
+  it('drops steadiness when paused, but a card just taken still has to leave the outline', () => {
+    const building = AC.step(AC.start(), seen, 0).state;
+    expect(AC.pause(building)).toEqual(AC.start());
+    const taken = AC.afterShot(AC.start());
+    expect(AC.pause(taken).phase).toBe('waitclear');
+    let s = AC.pause(taken);
+    for (let i = 0; i < hold * 2; i++) { const r = AC.step(s, seen, 0); s = r.state; expect(r.fire).toBe(false); }
   });
 });
