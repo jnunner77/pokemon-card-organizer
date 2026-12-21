@@ -28,6 +28,12 @@ describe('AdminFile', () => {
     assert.equal(new AdminFile(dir).get().cardReaderModel, 'claude-opus-5-5');
   });
 
+  it('keeps the saved price rounding across restarts', () => {
+    const dir = tempDir();
+    new AdminFile(dir).set({ priceRounding: { increment: 0.5, direction: 'down' } });
+    assert.deepEqual(new AdminFile(dir).get().priceRounding, { increment: 0.5, direction: 'down' });
+  });
+
 
   it('reads an admin.json that still has Cardmarket settings, without them', () => {
     const dir = tempDir();

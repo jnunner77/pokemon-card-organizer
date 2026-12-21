@@ -57,6 +57,13 @@ describe('admin settings', () => {
     assert.equal(adminSettingsFrom({ priceMethod: null }, DEFAULT_ADMIN_SETTINGS).priceMethod, null);
   });
 
+  it('keep a saved price rounding, fix a bad one field by field, and leave it out when missing', () => {
+    assert.deepEqual(adminSettingsFrom({ priceRounding: { increment: 0.5, direction: 'down' } }, DEFAULT_ADMIN_SETTINGS).priceRounding, { increment: 0.5, direction: 'down' });
+    assert.deepEqual(adminSettingsFrom({ priceRounding: { increment: 'x', direction: 'down' } }, DEFAULT_ADMIN_SETTINGS).priceRounding, { increment: 5, direction: 'down' });
+    assert.equal(adminSettingsFrom({ priceRounding: null }, DEFAULT_ADMIN_SETTINGS).priceRounding, null);
+    assert.ok(!('priceRounding' in adminSettingsFrom({}, DEFAULT_ADMIN_SETTINGS)));
+  });
+
   it('take the most readings with Claude a day: a whole number 0-10000, or null for the server default', () => {
     for (const limit of [0, 250, 10000]) assert.deepEqual(checkCardReaderLimit({ limit }), { ok: true, value: limit });
     assert.deepEqual(checkCardReaderLimit({ limit: null }), { ok: true, value: null });

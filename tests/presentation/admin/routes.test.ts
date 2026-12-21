@@ -34,6 +34,8 @@ async function setUp(over: Partial<AdminRouteDeps> = {}) {
     readPriceSettings: record({ available: false, schedule: null, pricecharting: null, running: false, done: 0, total: 0, current: null, problem: null, history: [] }),
     changePriceSchedule: record(ok({ schedule: { enabled: true, hour: 7 } })),
     changePriceMethod: record(err({ code: 'INVALID_SETTING' as const, message: 'Give at least one source a weight.' })),
+    readPriceRounding: record({ increment: 5, direction: 'up' as const }),
+    changePriceRounding: { execute: (input) => (asked.push(input), input.body && typeof input.body === 'object' && 'increment' in input.body ? ok({ increment: 0.5, direction: 'down' as const }) : err({ code: 'INVALID_SETTING' as const, message: 'Invalid input: expected number, received undefined' })) },
     savePriceChartingToken: { execute: async (input) => (asked.push(input), err({ code: 'TOKEN_CHECK_FAILED' as const, message: 'timed out' })) },
     removePriceChartingToken: record(err({ code: 'PRICECHARTING_UNAVAILABLE' as const })),
     readCardReaderSettings: { execute: () => ok({ key: { set: true, savedAt: '2026-10-03T12:00:00.000Z' }, model: 'claude-sonnet-5-5', today: { reads: 3, limit: 100 }, dailyLimit: { saved: null, serverDefault: 100 }, readerModel: { saved: null, serverDefault: 'claude-sonnet-5-5' as const, choices: CARD_READER_MODELS } }) },
@@ -62,7 +64,7 @@ const answer = async (r: Response) => [r.status, await r.json()];
 describe('admin routes', () => {
   it('are for administrators only, checked before the request is read', async () => {
     const { base, asked } = await setUp();
-    for (const [method, path] of [['GET', '/admin/overview'], ['GET', '/admin/pricing'], ['PUT', '/admin/pricing'], ['PUT', '/admin/pricing/method'], ['PUT', '/admin/pricing/pricecharting-token'], ['DELETE', '/admin/pricing/pricecharting-token'], ['GET', '/admin/card-reader'], ['PUT', '/admin/card-reader/limit'], ['PUT', '/admin/card-reader/model'], ['PUT', '/admin/card-reader/key'], ['DELETE', '/admin/card-reader/key'], ['GET', '/admin/problems'], ['POST', '/admin/problems/seen'], ['GET', '/admin/logs'], ['GET', '/admin/logs/files/2026-10-03.jsonl']] as const) {
+    for (const [method, path] of [['GET', '/admin/overview'], ['GET', '/admin/pricing'], ['PUT', '/admin/pricing'], ['PUT', '/admin/pricing/method'], ['PUT', '/admin/pricing/rounding'], ['PUT', '/admin/pricing/pricecharting-token'], ['DELETE', '/admin/pricing/pricecharting-token'], ['GET', '/admin/card-reader'], ['PUT', '/admin/card-reader/limit'], ['PUT', '/admin/card-reader/model'], ['PUT', '/admin/card-reader/key'], ['DELETE', '/admin/card-reader/key'], ['GET', '/admin/problems'], ['POST', '/admin/problems/seen'], ['GET', '/admin/logs'], ['GET', '/admin/logs/files/2026-10-03.jsonl']] as const) {
       const r = await fetch(`${base}${path}`, as('editor', method === 'GET' || method === 'DELETE' ? { method } : json({}, method)));
       assert.deepEqual(await answer(r), [403, { error: 'Only administrators can do this.', code: 'forbidden' }], `${method} ${path}`);
       assert.equal((await fetch(`${base}${path}`, { method })).status, 401);
@@ -78,6 +80,15 @@ describe('admin routes', () => {
     const trusted = await setUp({ trustsProxy: true });
     await fetch(`${trusted.base}/admin/overview`, as('admin', {}, { 'X-Forwarded-For': '198.51.100.1', 'X-Secure': '1' }));
     assert.deepEqual(trusted.asked, [{ secure: true, untrustedProxy: false, localRequest: false }]);
+  });
+
+  it('let anyone signed in read how prices are rounded, and administrators change it', async () => {
+    const { base, asked } = await setUp();
+    assert.deepEqual(await answer(await fetch(`${base}/pricing/rounding`, as('viewer'))), [200, { increment: 5, direction: 'up' }]);
+    assert.equal((await fetch(`${base}/pricing/rounding`)).status, 401);
+    assert.deepEqual(await answer(await fetch(`${base}/admin/pricing/rounding`, as('admin', json({ increment: 0.5, direction: 'down' }, 'PUT')))), [200, { increment: 0.5, direction: 'down' }]);
+    assert.deepEqual(asked.at(-1), { actor: 'justin', body: { increment: 0.5, direction: 'down' } });
+    assert.deepEqual(await answer(await fetch(`${base}/admin/pricing/rounding`, as('admin', json({}, 'PUT')))), [400, { error: 'Invalid input: expected number, received undefined', code: 'invalid_argument' }]);
   });
 
   it('change the schedule and the method, answering 400 with the reason', async () => {
