@@ -2210,22 +2210,31 @@ function quoteText(e){
   return ` (US$${Number(e.usd).toFixed(2)}${e.where?` from ${e.where}`:""}${others.length?`; ${others.join(", ")}`:""})`;
 }
 const graded = c => !!c.grader && c.grader!=="Raw" && !!String(c.grade||"").trim();
+/** The card uses TCGplayer's price alone when it has one (pricing.prefer); TCGplayer turned off for it. */
+const prefersTcg = c => c.pricing?.prefer==="tcgplayer";
+const tcgOff = p => p?.pair?.source==="tcgplayer" && !!p.pair.off;
 /** The latest automatic price, what it is, and how the card's value follows from it. */
 function latestLine(c, last){
   const at = `Latest ${esc(money(last.amount))}`, on = ` on ${esc(last.date)}${esc(quoteText(last))}`;
   if(last.grade) return `${at}${on} for this ${esc(c.grader)} ${esc(c.grade)} card. A graded card is valued at PriceCharting's price for its grade, or the nearest grade it has, updated every day; the last 30 days are kept.`;
   const cond = window.BinderCondition.factor(c)!==1 ? `, so ${esc(money(window.BinderCondition.adjust(c, last)))} for this ${esc(c.condition)} copy (${Math.round(window.BinderCondition.factor(c)*100)}%)` : "";
   const ungraded = graded(c) ? ` PriceCharting has no graded price for this card${pcReady()?"":" (it isn't set up on this server)"}, so its ungraded price is used.` : "";
-  return `${at} near mint${on}${cond}. ${methodText()} Updated every day; the last 30 days are kept.${ungraded}`;
+  return `${at} near mint${on}${cond}. ${methodText(c)} Updated every day; the last 30 days are kept.${ungraded}`;
 }
 /* How daily prices are worked out (Administration → Prices; public/blend.js), in a sentence. */
 const priceMethod = () => window.BinderBlend.settings(S.pricing?.priceMethod);
-function methodText(){
+function methodText(c){
+  if(c && prefersTcg(c) && !graded(c)) return "TCGplayer's price is used for this card (PriceCharting's on a day TCGplayer has none), instead of the method set under Administration → Prices.";
   const m = priceMethod(), w = m.weights, t = m.tolerance;
   if(m.method==="highest") return `The higher of PriceCharting's and TCGplayer's prices is used, unless it's more than ${t}% from PriceCharting's; then PriceCharting's is.`;
   if(m.method==="pricecharting") return "PriceCharting's price is used (TCGplayer's when it has none).";
   const total = w.pricecharting + w.tcgplayer, share = x => total > 0 ? Math.round(x / total * 100) : 50;
   return `It's a blend: PriceCharting ${share(w.pricecharting)}%, TCGplayer ${share(w.tcgplayer)}%, leaving out a source more than ${t}% from PriceCharting's price.`;
+}
+/** The card's choice of TCGplayer's price alone, and the way back. Not for graded cards or when TCGplayer is turned off for the card. */
+function preferLine(c){
+  if(graded(c) || tcgOff(c.pricing) || !prefersTcg(c)) return "";
+  return `<p class="hint pairline">TCGplayer's price is used for this card when it has one. <button class="btn sm ghost" type="button" data-pr="prefermethod">Use both prices again</button></p>`;
 }
 function autoInfo(c){
   const p = c.pricing || null, daily = dailyPrices(c), last = daily[daily.length-1];
@@ -2245,10 +2254,10 @@ function autoInfo(c){
     ${p?.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
     <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button>${pcReady()&&what&&held(c)?`<button class="btn sm" type="button" data-pr="pick">${pc?"Change":"Choose"} PriceCharting product</button>`:""}${pc&&held(c)?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use PriceCharting</button>`:""}</div>`;
   }
-  if(isLinked(p)) return `${productLine(p)}${pairInfo(p)}
+  if(isLinked(p)) return `${productLine(p)}${pairInfo(p)}${preferLine(c)}
     ${last?`<p class="hint" style="margin:4px 0 0">${latestLine(c, last)}</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
     ${p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
-    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button><button class="btn sm" type="button" data-pr="pick">Change match</button>${p.pair&&p.pair.id&&!p.pair.off?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use ${esc(SRC[p.pair.source])}</button>`:""}<button class="btn sm ghost" type="button" data-pr="off">Turn off</button></div>`;
+    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button><button class="btn sm" type="button" data-pr="pick">Change match</button>${p.pair&&p.pair.id&&!p.pair.off?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use ${esc(SRC[p.pair.source])}</button>`:""}${!prefersTcg(c)&&!graded(c)&&!tcgOff(p)?`<button class="btn sm ghost" type="button" data-pr="prefertcg">Use TCGplayer's price</button>`:""}<button class="btn sm ghost" type="button" data-pr="off">Turn off</button></div>`;
   if(p && p.source==="off") return `<p class="hint" style="margin:0">Automatic pricing is off for this card, so its value comes from the prices you log.</p>${busy}<div class="links"><button class="btn sm" type="button" data-pr="auto">Turn it back on</button></div>`;
   if(p && p.source==="none") return `${last?`<p class="hint" style="margin:0 0 4px">Latest ${esc(money(last.amount))} near mint on ${esc(last.date)}${esc(quoteText(last))}, from the card database's prices.</p>${sparkline(daily)}`:""}<p class="autoerr">${pcReady()?"No certain match on PriceCharting. If one of these is the card, choose it.":"PriceCharting isn't set up on this server, and the card database has no price for this card."}</p>${p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${candList(p.candidates||[], "stored")}${busy}<div class="links"><button class="btn sm" type="button" data-pr="pick">Search</button><button class="btn sm ghost" type="button" data-pr="off">Turn off</button></div>`;
   return `<p class="hint" style="margin:0">This card is matched to PriceCharting and to the card database's TCGplayer product at the next daily update, and priced from their prices. You can do it now.</p>${p&&p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${busy}<div class="links"><button class="btn sm primary" type="button" data-pr="refresh">Find its price now</button><button class="btn sm" type="button" data-pr="pick">Choose the match</button></div>`;
@@ -2271,6 +2280,7 @@ async function priceCall(method, url, body){
   catch(e){ toast(e?.message || "That didn't work. Try again."); throw e; }
 }
 const PAIR = {pairoff:"off", pairauto:"auto"};
+const PREFER = {prefertcg:"tcgplayer", prefermethod:"method"};
 const OUTCOME = {updated:"Price updated", needsMatch:"No certain match found. Choose one from the list.", noPrice:"Matched, but the site has no price for it yet.", failed:"The price site didn't answer. It'll try again tomorrow.", skipped:"Sold and traded cards aren't priced automatically.", off:"Automatic pricing turned off"};
 async function priceAction(kind, c, arg){
   if(!c || S.sel==="__new") return;
@@ -2279,9 +2289,10 @@ async function priceAction(kind, c, arg){
   S.priceBusy=c.id; renderAutoInfo();
   try{
     const r = kind==="refresh" ? await priceCall("POST", "api/pricing/refresh/"+encodeURIComponent(c.id))
-      : await priceCall("POST", "api/pricing/link/"+encodeURIComponent(c.id), kind==="link" ? arg : PAIR[kind] ? {pair:PAIR[kind]} : {source:kind});
+      : await priceCall("POST", "api/pricing/link/"+encodeURIComponent(c.id), kind==="link" ? arg : PAIR[kind] ? {pair:PAIR[kind]} : PREFER[kind] ? {prefer:PREFER[kind]} : {source:kind});
     if(kind==="link"){ S.pricePick=null; S.pickRes=null; renderPicker(); }
     const many = r.items>1 ? `${kind==="pairoff" ? "Removed from" : "Saved for"} ${r.items} items of this product. ` : "";
+    if(PREFER[kind]) return void toast(kind==="prefertcg" ? "Now priced from TCGplayer when it has a price" : "Priced by the ledger's method again");
     toast(many + (kind==="auto" && r.outcome==="updated" ? "Automatic pricing is back on" : OUTCOME[r.outcome] || "Done"));
   }catch(_){}
   finally{ S.priceBusy=null; renderAutoInfo(); }
@@ -2571,7 +2582,7 @@ function fixPastModal(id){
 }
 function renderFixPast(){
   const c = S.cards.find(x=>x.id===FP?.id), box = $("#fpPreview"); if(!c || !box) return;
-  const r = window.BinderPastPrices.keepOnly(c.prices, [...FP.keep], priceMethod());
+  const r = window.BinderPastPrices.keepOnly(c.prices, [...FP.keep], priceMethod(), c.pricing?.prefer);
   $("#fpSave").disabled = !r.rows.length;
   if(!FP.keep.size){ box.innerHTML = `<p class="hint">Keep at least one source; to stop automatic prices, use <b>Turn off</b> instead.</p>`; $("#fpSave").disabled = true; return; }
   if(!r.rows.length){ box.innerHTML = `<p class="hint">Nothing changes: no daily price used ${esc([...window.BinderPastPrices.sources(c.prices)].filter(k=>!FP.keep.has(k)).map(k=>window.BinderPastPrices.NAME[k]||k).join(" or ") || "the sources left out")}.</p>`; return; }
@@ -2581,7 +2592,7 @@ function renderFixPast(){
 async function saveFixPast(){
   const c = S.cards.find(x=>x.id===FP?.id); if(!c) return;
   const before = c.prices || [];
-  const r = window.BinderPastPrices.keepOnly(before, [...FP.keep], priceMethod());
+  const r = window.BinderPastPrices.keepOnly(before, [...FP.keep], priceMethod(), c.pricing?.prefer);
   if(!r.rows.length) return;
   $("#fpSave").disabled = true;
   const diff = window.BinderPriceOps.diff;

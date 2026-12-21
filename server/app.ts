@@ -332,6 +332,8 @@ export function createExpressApp(o: AppOptions) {
     z.object({ source: z.enum(['off', 'auto']) }),
     // Stop (or start again) using the card's other price site.
     z.object({ pair: z.enum(['off', 'auto']) }),
+    // Use only TCGplayer's price for the card (or the ledger's method again).
+    z.object({ prefer: z.enum(['tcgplayer', 'method']) }),
     z.object({ source: z.enum(['pricecharting', 'tcgplayer']), id: z.string().min(1).max(300), url: z.string().max(500).optional(), title: z.string().max(300).optional(), set: z.string().max(200).optional() }),
   ]);
   api.post('/pricing/link/:id', need('editor'), json, async (req, res) => {
@@ -340,6 +342,7 @@ export function createExpressApp(o: AppOptions) {
     if (!choice.success) throw new HttpError(400, choice.error.issues[0].message);
     const c = choice.data;
     if (isSealed(card)) {
+      if ('prefer' in c) throw new HttpError(400, "A sealed item is priced by the ledger's method; TCGplayer's price alone is only for cards.");
       // A sealed item keeps its TCGplayer product; only its PriceCharting product can be chosen or dropped.
       if (card.status === 'sold' || card.status === 'traded') throw new HttpError(400, "A sold or traded item isn't priced, so its PriceCharting product can't be changed.");
       const sealedLink = card.pricing as { source?: string; id?: string; groupId?: number } | null | undefined;

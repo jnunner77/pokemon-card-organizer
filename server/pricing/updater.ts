@@ -9,7 +9,7 @@ import type { DetailsStatus } from '#domain/catalog/details.ts';
 import { catalogLanguage, japaneseProductOf, matchLanguage } from '#domain/catalog/japanese.ts';
 import type { ServerLog as Logger } from '#application/logging.ts';
 import { quietLogger } from '#infrastructure/logging/logger.ts';
-import { type BlendSettings, blend } from '../blend.ts';
+import { type BlendSettings, type PricePreference, blend } from '../blend.ts';
 import { safely } from '../recover.ts';
 import type { Doc } from '../schema.ts';
 import type { Store } from '#infrastructure/json-store/store.ts';
@@ -124,9 +124,10 @@ export function repriced<E extends { amount: number; usd?: number | null; where?
   quotes: Partial<Record<PriceSource, number>>,
   method: BlendSettings,
   why: string,
+  prefer: PricePreference | null = null,
 ): E | null {
   const rate = Number(e.usd) > 0 ? e.amount / Number(e.usd) : null;
-  const p = blend().price(quotes, method);
+  const p = blend().price(quotes, method, prefer);
   if (!p || !rate) return null;
   return { ...e, quotes, usd: p.usd, where: p.where, amount: round2(p.usd * rate), note: `Daily update · ${p.summary} at ${rate.toFixed(4)} (${why})` };
 }
@@ -169,6 +170,8 @@ interface PriceEntry {
   /** A graded card's price: the PriceCharting grade it is ("PSA 10", "Grade 9"). */
   grade?: string | null;
 }
+/** Whether the card's price is TCGplayer's alone when it has one (pricing.prefer). */
+const preferOf = (c: { pricing?: { prefer?: string | null } | null }): PricePreference | null => (c.pricing?.prefer === 'tcgplayer' ? 'tcgplayer' : null);
 interface Link {
   source: Source | 'none' | 'off';
   id?: string | null;
@@ -185,6 +188,8 @@ interface Link {
   candidates?: Candidate[] | null;
   /** The card's product on the other site; the higher of the two sites' prices is logged. */
   pair?: Pair | null;
+  /** The person chose TCGplayer's price alone for this card (when it has one that day; else the ledger's method). */
+  prefer?: PricePreference | null;
   /** The card's TCGdex id as last priced (catalog.ts). */
   catalog?: { tcgdexId?: string | null } | null;
 }
@@ -905,7 +910,7 @@ export class PriceUpdater {
       const kept = keptPair(card.pricing?.pair);
       if (pairLinked(kept)) {
         // The product the person chose on the other site stands in until the main one is found (findPair).
-        this.store.update('cards', id, { pricing: { imageUrl: card.pricing?.imageUrl ?? null, catalog: card.pricing?.catalog ?? null, ...productOf(kept), candidates: null, error: null, pair: null } });
+        this.store.update('cards', id, { pricing: { imageUrl: card.pricing?.imageUrl ?? null, catalog: card.pricing?.catalog ?? null, prefer: card.pricing?.prefer ?? null, ...productOf(kept), candidates: null, error: null, pair: null } });
       } else {
         let found: Awaited<ReturnType<PriceUpdater['autoMatch']>> | null = null;
         try {
@@ -1017,7 +1022,7 @@ export class PriceUpdater {
     if (graded) quotes = { pricecharting: graded.usd };
     // The day's price, by the chosen method (blend.ts): a blend of the sources by default, leaving
     // out one too far from PriceCharting's price. A graded card: PriceCharting's price for its grade.
-    const picked = graded ? null : blend().price(quotes, this.priceMethod());
+    const picked = graded ? null : blend().price(quotes, this.priceMethod(), preferOf(card));
     const best: { usd: number; where: string; summary: string } | null = graded
       ? { usd: graded.usd, where: SOURCE_NAME.pricecharting, summary: '' }
       : picked && { usd: picked.usd, where: picked.where, summary: picked.summary };
@@ -1630,7 +1635,7 @@ export class PriceUpdater {
         let quotes = e.quotes && typeof e.quotes === 'object' ? e.quotes : null;
         if (!e.auto || e.grade || !quotes || !Object.values(quotes).some((v) => typeof v === 'number' && v > 0)) return e;
         if (mismatch && quotes.pricecharting != null) quotes = { pricecharting: quotes.pricecharting };
-        const again = repriced(e, quotes, method, `rebuilt: ${name}${mismatch && Object.keys(e.quotes!).length > 1 ? `; TCGplayer left out: ${mismatch}` : ''}`);
+        const again = repriced(e, quotes, method, `rebuilt: ${name}${mismatch && Object.keys(e.quotes!).length > 1 ? `; TCGplayer left out: ${mismatch}` : ''}`, preferOf(c));
         if (!again || Math.abs(again.amount - e.amount) < 0.005) return e;
         changed++;
         return again;
@@ -1697,7 +1702,7 @@ export class PriceUpdater {
         // PriceCharting set this entry, or was part of its blend: worked out again from the day's
         // other prices, at the same rate (a graded price was PriceCharting's alone, so it goes).
         if (e.grade) return [];
-        const again = repriced(e, rest, method, "PriceCharting's price removed");
+        const again = repriced(e, rest, method, "PriceCharting's price removed", preferOf(c));
         return again ? [again] : [];
       });
       if (changed) {
@@ -1720,14 +1725,18 @@ export class PriceUpdater {
 
   /**
    * The person chose a product (or turned automatic pricing off, or back on, or stopped or
-   * restarted using the card's other site). Updates the card straight away. A product chosen on
+   * restarted using the card's other site, or chose TCGplayer's price alone, or the method again). Updates the card straight away. A product chosen on
    * the card's other site becomes its pair; PriceCharting's, when chosen, is always the main one.
    */
-  async link(id: string, choice: { source: 'off' | 'auto' } | { pair: 'off' | 'auto' } | Pick<Candidate, 'source' | 'id' | 'url' | 'title' | 'set'>): Promise<CardOutcome> {
+  async link(id: string, choice: { source: 'off' | 'auto' } | { pair: 'off' | 'auto' } | { prefer: 'tcgplayer' | 'method' } | Pick<Candidate, 'source' | 'id' | 'url' | 'title' | 'set'>): Promise<CardOutcome> {
     const card = this.store.get('cards', id) as Card | undefined;
     if (!card) throw new SourceError('No such card');
     if (isSealed(card)) throw new SourceError('A sealed item keeps the TCGplayer product it was added with. Add it again to change it.');
     const at = this.now().toISOString();
+    if ('prefer' in choice) {
+      this.patchLink(id, { prefer: choice.prefer === 'tcgplayer' ? 'tcgplayer' : null });
+      return this.updateCard(id);
+    }
     if ('pair' in choice) {
       if (!isLinked(card.pricing)) throw new SourceError('Match the card on one site first');
       this.patchLink(id, { pair: choice.pair === 'off' ? { source: otherSite(card.pricing.source), off: true, checkedAt: at } : null });
@@ -1756,7 +1765,7 @@ export class PriceUpdater {
     // The person said this product is their card, so a variant in its title is the card's variant.
     const variant = variantFromProduct(card, c.title);
     if (variant) this.log.info('pricing', `${label(card)}: variant ${variant}${String(card.variant ?? '').trim() ? ` (was ${card.variant})` : ''} from ${SOURCE_NAME[c.source]}`);
-    this.store.update('cards', id, { pricing: { imageUrl: p?.imageUrl ?? null, ...productOf(mainLink), candidates: null, error: null, pair: links[otherSite(mainSite)] ?? null }, ...(variant ? { variant } : {}) });
+    this.store.update('cards', id, { pricing: { imageUrl: p?.imageUrl ?? null, prefer: p?.prefer ?? null, ...productOf(mainLink), candidates: null, error: null, pair: links[otherSite(mainSite)] ?? null }, ...(variant ? { variant } : {}) });
     return this.updateCard(id);
   }
 
@@ -1764,7 +1773,7 @@ export class PriceUpdater {
   private patchLink(id: string, link: Partial<Link>, replace = false) {
     const card = this.store.get('cards', id) as Card | undefined;
     if (!card) return;
-    const base = replace ? { imageUrl: card.pricing?.imageUrl ?? null, catalog: card.pricing?.catalog ?? null, pair: keptPair(card.pricing?.pair) } : (card.pricing ?? { source: 'none' });
+    const base = replace ? { imageUrl: card.pricing?.imageUrl ?? null, catalog: card.pricing?.catalog ?? null, prefer: card.pricing?.prefer ?? null, pair: keptPair(card.pricing?.pair) } : (card.pricing ?? { source: 'none' });
     this.store.update('cards', id, { pricing: { ...base, ...link } });
   }
 }

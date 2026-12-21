@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 type Entry = { id: string; date?: string; amount: number; currency?: string; type?: string; auto?: boolean; usd?: number; where?: string; quotes?: Record<string, number>; note?: string; grade?: string };
 type Past = {
   sources: (prices: Entry[]) => string[];
-  keepOnly: (prices: Entry[], keep: string[], method?: object) => { prices: Entry[]; rows: { date: string; before: number; after: number | null; where: string }[]; changed: number; removed: number };
+  keepOnly: (prices: Entry[], keep: string[], method?: object, prefer?: string | null) => { prices: Entry[]; rows: { date: string; before: number; after: number | null; where: string }[]; changed: number; removed: number };
   suggested: (card: { prices?: Entry[]; pricing?: { source?: string; disagree?: object | null } }) => string[];
 };
 // After blend.js, as the page loads them: each day is worked out by the price method.
@@ -67,6 +67,17 @@ describe('fixing past daily prices', () => {
     // The Magikarp's Cardmarket price is the other card's too: more than 25% away, so PriceCharting's.
     expect(P.keepOnly(magikarp, ['pricecharting', 'cardmarket']).prices.find((x) => x.id === '2026-10-08')).toMatchObject({ usd: 102.1, where: 'PriceCharting' });
     expect(P.keepOnly(magikarp, ['pricecharting', 'tcgplayer', 'cardmarket'])).toMatchObject({ changed: 0, removed: 0 });
+  });
+
+  it("follows a card's choice of TCGplayer's price", () => {
+    const days: Entry[] = [
+      day('2026-10-08', { pricecharting: 100, tcgplayer: 400, cardmarket: 110 }, 'PriceCharting'),
+      day('2026-10-09', { pricecharting: 100, cardmarket: 110 }, 'PriceCharting'),
+    ];
+    const r = P.keepOnly(days, ['pricecharting', 'tcgplayer'], undefined, 'tcgplayer').prices;
+    expect(r[0]).toMatchObject({ usd: 400, where: 'TCGplayer', quotes: { pricecharting: 100, tcgplayer: 400 } });
+    // A day without TCGplayer's price falls back to PriceCharting's.
+    expect(r[1]).toMatchObject({ usd: 100, where: 'PriceCharting' });
   });
 
   it('removes a graded price when PriceCharting is left out', () => {
