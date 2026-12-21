@@ -4976,12 +4976,76 @@ $("#findRoot").addEventListener("click", e => {
    is preloaded as Scan opens only when Claude isn't on; otherwise it loads when the phone has to read. public/scan.js turns
    either reading into searches for Any card. The camera is off after reading, on Cancel, when Find a card closes and when the
    page is hidden. The panel is built once: findRender only shows or hides it. */
-const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:null, gen:0, base:"", claude:null, label:"", claudeKnown:false, claudeReady:Promise.resolve()};
+const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:null, gen:0, base:"", claude:null, label:"", claudeKnown:false, claudeReady:Promise.resolve(), auto:null};
 /* Claude reading is on for this person: an editor, a key is saved, and readings are left today. */
 const claudeOn = (st=SCAN) => window.BinderScan.claudeState(st.claude, canEdit())==="ready";
 /* How long the page waits for Claude before the phone reads instead. */
 const CLAUDE_WAIT_MS = 20000;
-const SCAN_LINEUP = "Line the card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card.";
+const SCAN_LINEUP_HAND = "Line the card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card.";
+const SCAN_LINEUP_AUTO = "Line the card up inside the outline, with its bottom edge in the highlighted strip. It's read once it's held steady, or tap Read card.";
+const BULK_LINEUP_HAND = "Line a card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card. The camera stays on for the next one.";
+const BULK_LINEUP_AUTO = "Line a card up inside the outline, with its bottom edge in the highlighted strip. It's read once it's held steady (or tap Read card), and the camera stays on for the next one.";
+/* Whether a card is read by itself once it fills the outline: the Auto-capture switch, remembered on this device. */
+const autoOn = () => store.get("scanAuto", true) !== false;
+const scanLineup = () => autoOn() ? SCAN_LINEUP_AUTO : SCAN_LINEUP_HAND;
+const bulkLineup = () => autoOn() ? BULK_LINEUP_AUTO : BULK_LINEUP_HAND;
+const scanAutoHTML = () => `<label class="scan-auto"><input type="checkbox" data-scanauto ${autoOn() ? "checked" : ""}> Auto-capture</label>`;
+const AUTO_SEEN = "Hold still…";
+/* Shows how close the picture is to being taken: the outline lights up and fills along its top edge, and a flash (and a buzz) says it was taken. */
+function autoShow(frameEl, viewEl, {seen, progress, flash}){
+  if(frameEl){ frameEl.classList.toggle("auto-seen", !!seen); frameEl.style.setProperty("--auto", String(progress || 0)); }
+  if(flash && viewEl){
+    viewEl.classList.add("auto-flash"); setTimeout(() => viewEl.classList.remove("auto-flash"), 200);
+    try{ navigator.vibrate?.(30); }catch(_){}
+  }
+}
+/* Watches the camera picture (video()) for a card lined up in the outline (frame()) and calls fire() when it has been held steady.
+   live() says whether the scanner still wants it (else it stops), paused() whether to wait, onPhase({seen, progress, flash}) shows it, onSeen(seen) hears only when a card appears or leaves.
+   Returns {stop, shot}: shot() says a picture was just taken by hand, so the next waits for the outline to clear. */
+function autoWatch({video, frame, live, paused, fire, onPhase, onSeen}){
+  const AC = window.BinderAutoCapture, BS = window.BinderScan;
+  const cv = document.createElement("canvas"); cv.width = AC.SAMPLE.w; cv.height = AC.SAMPLE.h;
+  const ctx = cv.getContext("2d", {willReadFrequently:true});
+  let state = AC.start(), prev = null, timer = null, stopped = false, idle = false, was = false;
+  const phase = p => { onPhase(p); if(p.seen !== was){ was = p.seen; onSeen(p.seen); } };
+  const quiet = () => { if(!idle){ idle = true; phase({seen:false, progress:0}); } state = AC.start(); prev = null; };
+  const tick = () => {
+    if(stopped) return;
+    try{
+      if(!live()){ stop(); return; }
+      const v = video(), f = frame();
+      if(!v || !f || paused() || document.hidden || !v.videoWidth || !autoOn()) quiet();
+      else{
+        idle = false;
+        const vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect();
+        const view = {w:vr.width, h:vr.height}, box = {x:fr.left-vr.left, y:fr.top-vr.top, w:fr.width, h:fr.height};
+        const r = BS.cropRect({w:v.videoWidth, h:v.videoHeight}, view, {x:0, y:0, w:view.w, h:view.h}, {top:0, bottom:1});
+        ctx.drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, cv.width, cv.height);
+        const gray = AC.luma(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);
+        const det = AC.findCard(gray, cv.width, cv.height, AC.outlineIn(view, box, cv.width, cv.height));
+        const res = AC.step(state, det, AC.motion(prev, gray));
+        state = res.state; prev = gray;
+        phase({seen:res.seen, progress:res.progress, flash:res.fire});
+        if(res.fire){ fire(); }
+      }
+    }catch(_){ stop(); return; }
+    if(!stopped) timer = setTimeout(tick, AC.OPTS.everyMs);
+  };
+  const stop = () => { stopped = true; clearTimeout(timer); };
+  timer = setTimeout(tick, AC.OPTS.everyMs);
+  return {stop, shot(){ state = AC.afterShot(state); prev = null; }};
+}
+/* Stops the watcher in st, and takes the lit outline away. */
+function autoEnd(st, frameSel, viewSel){
+  st.auto?.stop(); st.auto = null;
+  autoShow(document.querySelector(frameSel), document.querySelector(viewSel), {seen:false, progress:0});
+}
+/* The Auto-capture switch was changed in a scanner panel (st: SCAN or BULK). */
+function autoSwitched(el, st, frameSel, viewSel, lineup, say){
+  store.set("scanAuto", el.checked);
+  if(!el.checked) autoShow(document.querySelector(frameSel), document.querySelector(viewSel), {seen:false, progress:0});
+  if(st.stream){ st.base = lineup(); say(st.base); }
+}
 const SCAN_NOCAM = "The camera can't open here. Take or choose a photo of the card instead.";
 function scanSay(t){ SCAN.status = t; const el = $("#scanStatus"); if(el) el.textContent = t; }
 /* Who hears the reader's progress (its first-time loading, and each pass): {say, st} of the scanner that is reading, Find's or Scan cards'. */
@@ -4995,6 +5059,7 @@ function scanStop(){
   SCAN.stream = null;
   const v = $("#scanVideo"); if(v) v.srcObject = null;
   scanCamInfoOff(v, $("#scanCamInfo"));
+  autoEnd(SCAN, "#scanFrame", "#findScan .scan-view");
 }
 /* Everything the scan holds is let go: the camera and the reader's worker. */
 function scanEnd(){
@@ -5023,7 +5088,7 @@ function scanOpen(){
     <p class="hint scan-caminfo" id="scanCamInfo" hidden></p>
     <p class="hint" id="scanStatus" aria-live="polite"></p>
     <p class="hint" id="scanClaudeNote" hidden></p>
-    <div class="scan-acts"><button type="button" class="btn primary sm" data-find="scanread" disabled>Read card</button><span class="btn sm filebtn"><span id="scanFileText">Choose a photo</span><input data-scanfile type="file" accept="image/*" aria-label="Take or choose a photo of the card"></span><button type="button" class="btn sm ghost" data-find="scanclose">Cancel</button></div>`;
+    <div class="scan-acts"><button type="button" class="btn primary sm" data-find="scanread" disabled>Read card</button>${scanAutoHTML()}<span class="btn sm filebtn"><span id="scanFileText">Choose a photo</span><input data-scanfile type="file" accept="image/*" aria-label="Take or choose a photo of the card"></span><button type="button" class="btn sm ghost" data-find="scanclose">Cancel</button></div>`;
   findRender();
   // The reader starts loading while the card is lined up, unless Claude reads first: then it loads only when the phone has to read.
   const warm = () => scanEngine().then(() => { if(SCAN.open && gen===SCAN.gen && !SCAN.busy) scanSay(SCAN.base); }, scanEngineFailed);
@@ -5039,6 +5104,7 @@ function scanNoCamera(){
   const v = document.querySelector("#findScan .scan-view"); if(v) v.hidden = true;
   scanCamInfoOff($("#scanVideo"), $("#scanCamInfo"));
   const r = document.querySelector("#findScan [data-find=scanread]"); if(r) r.hidden = true;
+  const sw = document.querySelector("#findScan [data-scanauto]")?.closest("label"); if(sw) sw.hidden = true;
   const t = $("#scanFileText"); if(t) t.textContent = "Take or choose a photo";
   SCAN.base = SCAN_NOCAM; scanSay(SCAN_NOCAM); scanSync();
 }
@@ -5087,8 +5153,12 @@ async function scanCamera(gen){
     SCAN.stream = stream; v.srcObject = stream;
     try{ await v.play(); }catch(_){}
     scanCamInfo(v, $("#scanCamInfo"), stream);
-    SCAN.base = SCAN_LINEUP; if(!SCAN.busy) scanSay(SCAN_LINEUP);
+    SCAN.base = scanLineup(); if(!SCAN.busy) scanSay(SCAN.base);
     scanSync();
+    SCAN.auto?.stop();
+    SCAN.auto = autoWatch({video: () => $("#scanVideo"), frame: () => $("#scanFrame"), live: () => SCAN.open && gen===SCAN.gen && !!SCAN.stream, paused: () => SCAN.busy, fire: () => void scanCapture(),
+      onPhase: p => autoShow($("#scanFrame"), $("#scanFrame")?.parentElement, p),
+      onSeen: seen => { if(SCAN.busy || !SCAN.stream) return; if(seen) scanSay(AUTO_SEEN); else if(SCAN.status===AUTO_SEEN) scanSay(SCAN.base); }});
   }catch(_){
     if(!SCAN.open || gen!==SCAN.gen) return;
     scanNoCamera();
@@ -5290,7 +5360,7 @@ document.addEventListener("visibilitychange", () => { if(document.hidden && SCAN
    after another. Each scan is a row in a list, read in the background one at a time (the same reading as Find a card → Scan, above), then
    searched; a row ends up found, to choose from, not found / not read (fix its search) or failed. Nothing is saved until Add, which puts the
    rows in a binder's pockets in scan order (full pockets skipped) or on the trade's side. The list's rules are in public/scanbatch.js. */
-const BULK = {open:false, target:null, rows:[], busy:false, stream:null, gen:0, claude:null, label:"", status:"", base:"", claudeKnown:false, claudeReady:Promise.resolve(), start:null, adding:false, error:"", back:null, hidden:false, cam:false};
+const BULK = {open:false, target:null, rows:[], busy:false, stream:null, gen:0, claude:null, label:"", status:"", base:"", claudeKnown:false, claudeReady:Promise.resolve(), start:null, adding:false, error:"", back:null, hidden:false, cam:false, auto:null};
 const BULK_GRABS = new Map(); // row key -> the pictures taken, until it's read
 const BS = () => window.BinderScanBatch;
 const bulkIsBinder = () => BULK.target?.kind==="binder";
@@ -5325,7 +5395,7 @@ function bulkOpen(target){
         <p class="hint scan-caminfo" id="bscanCamInfo" hidden></p>
         <p class="hint" id="bscanStatus" aria-live="polite"></p>
         <p class="hint" id="bscanClaudeNote" hidden></p>
-        <div class="scan-acts"><button type="button" class="btn primary" data-bscan="read" disabled>${camIcon} Read card</button><button type="button" class="btn" data-bscan="camera" hidden>Turn the camera on</button><span class="btn filebtn"><span id="bscanFileText">Choose a photo</span><input data-bscanfile type="file" accept="image/*" aria-label="Take or choose a photo of a card"></span></div>
+        <div class="scan-acts"><button type="button" class="btn primary" data-bscan="read" disabled>${camIcon} Read card</button><button type="button" class="btn" data-bscan="camera" hidden>Turn the camera on</button>${scanAutoHTML()}<span class="btn filebtn"><span id="bscanFileText">Choose a photo</span><input data-bscanfile type="file" accept="image/*" aria-label="Take or choose a photo of a card"></span></div>
         ${target.kind==="trade" && target.side==="mine" ? "" : findLangHTML("scan")}
         ${per ? `<div class="bscan-start"><span>Start at</span><label for="bscanPage">Page</label><input id="bscanPage" class="mono" inputmode="numeric" autocomplete="off" value="${BULK.start.page}"><label for="bscanSlot">Pocket</label><input id="bscanSlot" class="mono" inputmode="numeric" autocomplete="off" value="${BULK.start.slot}"><span class="hint">of ${per}</span></div><p class="hint err" id="bscanStartErr" hidden>Choose a page from 1 and a pocket from 1 to ${per}.</p>` : ""}
       </div>
@@ -5354,6 +5424,7 @@ function bulkNoCamera(){
   scanCamInfoOff($("#bscanVideo"), $("#bscanCamInfo"));
   const r = document.querySelector("#scanRoot [data-bscan=read]"); if(r) r.hidden = true;
   const c = document.querySelector("#scanRoot [data-bscan=camera]"); if(c) c.hidden = true;
+  const sw = document.querySelector("#scanRoot [data-scanauto]")?.closest("label"); if(sw) sw.hidden = true;
   const t = $("#bscanFileText"); if(t) t.textContent = "Take or choose a photo";
   BULK.base = "The camera can't open here. Take or choose a photo of each card instead."; bulkSay(BULK.base); bulkSync();
 }
@@ -5366,9 +5437,13 @@ async function bulkCamera(gen){
     BULK.stream = stream; BULK.hidden = false; v.srcObject = stream;
     try{ await v.play(); }catch(_){}
     scanCamInfo(v, $("#bscanCamInfo"), stream);
-    BULK.base = "Line a card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card. The camera stays on for the next one.";
+    BULK.base = bulkLineup();
     bulkSay(BULK.base);
     bulkSync();
+    BULK.auto?.stop();
+    BULK.auto = autoWatch({video: () => $("#bscanVideo"), frame: () => $("#bscanFrame"), live: () => BULK.open && gen===BULK.gen && !!BULK.stream, paused: () => BULK.adding || BULK.rows.length >= BS().MAX, fire: () => bulkCapture(),
+      onPhase: p => autoShow($("#bscanFrame"), $("#bscanView"), p),
+      onSeen: seen => { if(seen && BULK.stream) bulkSay(AUTO_SEEN); else if(!seen && BULK.stream && BULK.status===AUTO_SEEN) bulkSay(BULK.base); }});
   }catch(_){
     if(!bulkLive(gen)()) return;
     bulkNoCamera();
@@ -5379,6 +5454,7 @@ function bulkStopCamera(){
   BULK.stream = null;
   const v = $("#bscanVideo"); if(v) v.srcObject = null;
   scanCamInfoOff(v, $("#bscanCamInfo"));
+  autoEnd(BULK, "#bscanFrame", "#bscanView");
 }
 function bulkSync(){
   const r = document.querySelector("#scanRoot [data-bscan=read]"); if(r && BULK.cam) r.disabled = !BULK.stream || BULK.adding;
@@ -5394,6 +5470,7 @@ function bulkCapture(){
   if(!BULK.open || BULK.adding || !v || !f || !v.videoWidth || !BULK.stream) return;
   if(bulkFull()) return;
   bulkQueue(scanGrabVideo(v, f, BULK));
+  BULK.auto?.shot();
 }
 async function bulkFile(file){
   if(!BULK.open || BULK.adding || bulkFull()) return;
@@ -5664,6 +5741,7 @@ $("#scanRoot").addEventListener("click", e => {
   if(k==="camera"){ BULK.hidden = false; return void bulkCamera(BULK.gen); }
 });
 $("#scanRoot").addEventListener("change", e => {
+  if(e.target.matches("[data-scanauto]")) return autoSwitched(e.target, BULK, "#bscanFrame", "#bscanView", bulkLineup, bulkSay);
   if(e.target.matches("[data-bscanfile]")){ const f = e.target.files && e.target.files[0]; try{ e.target.value = ""; }catch(_){} if(f) void bulkFile(f); return; }
   if(e.target.matches("[data-bscanpr]")){ bulkUpd(e.target.dataset.bscanpr, r => ({...r, pi:+e.target.value})); return; }
 });
@@ -5681,6 +5759,7 @@ document.addEventListener("visibilitychange", () => {
 
 /* The binder chooser: a choice re-renders the button; prices arriving while it has focus wait until it's left. */
 $("#findRoot").addEventListener("change", e => {
+  if(e.target.matches("[data-scanauto]")) return autoSwitched(e.target, SCAN, "#scanFrame", "#findScan .scan-view", scanLineup, scanSay);
   if(e.target.matches("[data-scanfile]")){ const f = e.target.files && e.target.files[0]; try{ e.target.value = ""; }catch(_){} if(f) void scanFile(f); return; }
   if(e.target.id!=="lk_bin" || !FIND.look) return;
   FIND.look.addTo = e.target.value; FIND.look.held = false; findRender(); $("#lk_bin")?.focus();
