@@ -384,8 +384,9 @@ To change many cards at once, filter, press and hold a row, *Select all*, then u
 buttons. *Owner* sets the owner of every selected card; for example, to make everything that isn't
 *Both* Justin's, tick Megan and Not set, select all, and choose Justin. When more than one card
 would change, it asks first (*Set 3* or *Back*). The selection bar shows the selected cards' total
-value (CAD, each copy counted) next to the count, updating as you select and deselect, and says how many selected cards are unpriced and how many aren't counted (placeholders,
-sold or traded cards and watchlist-only cards, as in *Est. value held*).
+value (CAD, each copy counted) next to the count, updating as you select and deselect, and says
+how many selected cards are unpriced and how many aren't counted (placeholders, sold
+or traded cards and watchlist-only cards, as in *Est. value held*).
 
 In a binder's pages, the selection bar has *Select page* (every card on the page you're looking at, every copy
 of a stacked pocket) and *Select binder* (every card in the binder, on every page); each becomes *Clear page* /
