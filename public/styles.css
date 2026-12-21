@@ -1154,6 +1154,8 @@ html.tblopen,html.tblopen body{overflow:hidden}
 .wstates{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .watchform{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
 .watchform .btns{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
+.gpround{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+@media (max-width:640px){.gpround .btn.sm{min-height:36px}}
 .watchnote{border:1px solid var(--info);background:var(--info-soft);border-radius:8px;padding:10px 12px;margin-bottom:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
 .watchnote p{margin:0;flex:1 1 220px}
 .watchtbl .wcell{white-space:nowrap}

@@ -2,6 +2,8 @@ import { AdminOverview } from '#application/admin/admin-overview.ts';
 import { ChangeCardReaderModel } from '#application/admin/change-card-reader-model.ts';
 import { ChangeCardReaderLimit } from '#application/admin/change-card-reader-limit.ts';
 import { ChangePriceMethod } from '#application/admin/change-price-method.ts';
+import { ChangePriceRounding } from '#application/admin/change-price-rounding.ts';
+import { ReadPriceRounding } from '#application/admin/read-price-rounding.ts';
 import { ChangePriceSchedule } from '#application/admin/change-price-schedule.ts';
 import type { AccountChecks, AdminDeps } from '#application/admin/deps.ts';
 import { ListProblems } from '#application/admin/list-problems.ts';
@@ -85,6 +87,8 @@ export function setUp(o: { readonly prices?: boolean; readonly pricecharting?: b
     readPriceSettings: new ReadPriceSettings(deps),
     changePriceSchedule: new ChangePriceSchedule(deps),
     changePriceMethod: new ChangePriceMethod(deps),
+    readPriceRounding: new ReadPriceRounding(deps),
+    changePriceRounding: new ChangePriceRounding(deps),
     saveToken: new SavePriceChartingToken(deps),
     removeToken: new RemovePriceChartingToken(deps),
     readCardReader: new ReadCardReaderSettings(deps),

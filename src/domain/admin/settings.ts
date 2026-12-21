@@ -2,6 +2,7 @@ import { err, ok, type Result } from '#shared/result.ts';
 import { DEFAULT_RETENTION, type Retention } from '../backups/retention.ts';
 import { type AlertSettings, alertSettingsFrom } from './alerts.ts';
 import { CARD_READER_MODEL_IDS, type CardReaderModelId, isCardReaderModel } from '../catalog/card-reader-models.ts';
+import { type PriceRounding, priceRoundingFrom } from './price-rounding.ts';
 import { booleanProblem, choiceProblem, expected, isRecord, numberProblem, unrecognized } from './input.ts';
 
 // Settings only administrators change, kept outside the ledger so restoring a backup of it never
@@ -32,6 +33,8 @@ export interface AdminSettings {
   readonly pricing: PricingSchedule;
   /** How a card's daily price is worked out; the default (blend 50/50, 25%) when not set. */
   readonly priceMethod?: PriceMethod | null;
+  /** Rounding prices people set, from Administration → Prices; null or missing: up to $5. */
+  readonly priceRounding?: PriceRounding | null;
   /** When someone last downloaded a full backup (a copy that leaves the server). */
   readonly lastFullBackupAt: string | null;
   /** When an administrator last marked the problems (warnings and errors) as seen. */
@@ -158,6 +161,8 @@ export function adminSettingsFrom(saved: Readonly<Record<string, unknown>> | nul
   const pricing = isRecord(saved?.['pricing']) ? saved['pricing'] : {};
   const method = saved?.['priceMethod'];
   const priceMethod = method === undefined ? base.priceMethod : method === null ? null : priceMethodFrom(method);
+  const rounding = saved?.['priceRounding'];
+  const priceRounding = rounding === undefined ? base.priceRounding : rounding === null ? null : priceRoundingFrom(rounding);
   const savedLimit = saved?.['cardReaderDailyLimit'];
   const cardReaderDailyLimit =
     savedLimit === undefined ? base.cardReaderDailyLimit : typeof savedLimit === 'number' && Number.isInteger(savedLimit) && savedLimit >= 0 && savedLimit <= MAX_CARD_READER_LIMIT ? savedLimit : null;
@@ -172,6 +177,7 @@ export function adminSettingsFrom(saved: Readonly<Record<string, unknown>> | nul
       hour: numberOr(pricing['hour'], base.pricing.hour),
     },
     ...(priceMethod === undefined ? {} : { priceMethod }),
+    ...(priceRounding === undefined ? {} : { priceRounding }),
     lastFullBackupAt: timeOr(saved?.['lastFullBackupAt'], base.lastFullBackupAt),
     ...(seen === undefined ? {} : { problemsSeenAt: seen }),
     ...(alerts === undefined ? {} : { alerts }),

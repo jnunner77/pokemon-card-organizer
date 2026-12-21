@@ -9,6 +9,8 @@ import type { ReadCardReaderSettings } from '#application/admin/read-card-reader
 import type { RemoveAnthropicKey } from '#application/admin/remove-anthropic-key.ts';
 import type { SaveAnthropicKey } from '#application/admin/save-anthropic-key.ts';
 import type { ChangePriceMethod } from '#application/admin/change-price-method.ts';
+import type { ChangePriceRounding } from '#application/admin/change-price-rounding.ts';
+import type { ReadPriceRounding } from '#application/admin/read-price-rounding.ts';
 import type { ChangePriceSchedule } from '#application/admin/change-price-schedule.ts';
 import type { ListProblems } from '#application/admin/list-problems.ts';
 import type { MarkProblemsSeen } from '#application/admin/mark-problems-seen.ts';
@@ -44,6 +46,8 @@ export interface AdminRouteDeps {
   readonly readPriceSettings: Pick<ReadPriceSettings, 'execute'>;
   readonly changePriceSchedule: Pick<ChangePriceSchedule, 'execute'>;
   readonly changePriceMethod: Pick<ChangePriceMethod, 'execute'>;
+  readonly readPriceRounding: Pick<ReadPriceRounding, 'execute'>;
+  readonly changePriceRounding: Pick<ChangePriceRounding, 'execute'>;
   readonly savePriceChartingToken: Pick<SavePriceChartingToken, 'execute'>;
   readonly removePriceChartingToken: Pick<RemovePriceChartingToken, 'execute'>;
   readonly changeCardReaderLimit: Pick<ChangeCardReaderLimit, 'execute'>;
@@ -68,9 +72,9 @@ const isPrematureClose = (error: unknown): boolean => typeof error === 'object' 
 const NO_SUCH_LOG: Failure = { status: 404, code: 'not_found', message: 'No such log file' };
 
 /**
- * Administration's overview, price settings and PriceCharting token, problems and logs, and the
- * pages' error reports, as routes relative to /api. Administrator-only routes check before reading
- * the request.
+ * Administration's overview, price settings (and how the prices people set are rounded, which
+ * anyone signed in reads) and PriceCharting token, problems and logs, and the pages' error reports,
+ * as routes relative to /api. Administrator-only routes check before reading the request.
  */
 export function adminRoutes(deps: AdminRouteDeps): Router {
   const allowed = (req: IncomingMessage, res: ServerResponse, needs: Role): Caller | null => {
@@ -131,6 +135,19 @@ export function adminRoutes(deps: AdminRouteDeps): Router {
       const sent = await body(req, res);
       if (!sent) return;
       const r = deps.changePriceMethod.execute({ actor: caller.name, method: sent.value });
+      if (r.ok) sendJson(res, 200, r.value);
+      else sendFailure(res, adminFailure(r.error));
+    })
+    .add('GET', '/pricing/rounding', async (req, res) => {
+      if (!allowed(req, res, 'viewer')) return;
+      sendJson(res, 200, deps.readPriceRounding.execute());
+    })
+    .add('PUT', '/admin/pricing/rounding', async (req, res) => {
+      const caller = allowed(req, res, 'admin');
+      if (!caller) return;
+      const sent = await body(req, res);
+      if (!sent) return;
+      const r = deps.changePriceRounding.execute({ actor: caller.name, body: sent.value });
       if (r.ok) sendJson(res, 200, r.value);
       else sendFailure(res, adminFailure(r.error));
     })

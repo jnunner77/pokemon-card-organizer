@@ -19,7 +19,7 @@ const OWNERS = [["","Not set"],["Megan","Megan"],["Justin","Justin"],["Maiya","M
 const LANGS = ["English","Japanese","Korean","Chinese (Traditional)","Chinese (Simplified)","Other"];
 
 const S = {
-  db:null, assets:null, downloads:null, mode:"loading",
+  db:null, assets:null, rounding:window.BinderGuestPrice.DEFAULT_ROUNDING, gpEach:null, downloads:null, mode:"loading",
   binders:[], cards:[], settings:{usdToCad:1.37},
   binderId: null, page: 1, view: store.get("view","pages") === "list" ? "list" : "pages",
   q:"", scope: store.get("scope","binder"), sort: store.get("sort",{k:"loc",d:1}),
@@ -680,17 +680,18 @@ function guestPriceModal(ids){
   const GP = window.BinderGuestPrice, l = ids.map(id => S.cards.find(c => c.id===id)).filter(Boolean); if(!l.length) return;
   const one = l.length===1 ? l[0] : null, v = one ? valueOf(one) : null;
   const plan = window.BinderStatus.plan(l, "listed"), cant = l.length - plan.change.length - plan.same;
-  S.gp = l.map(c => c.id); S.gpBusy = false; S.gpJob = null;
+  S.gp = l.map(c => c.id); S.gpBusy = false; S.gpJob = null; S.gpEach = null;
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="gpTitle">
     <h2 id="gpTitle">Price for guests: ${one ? esc(one.name||"this card") : `${l.length} cards`}</h2>
     <p class="lead">Guests see this price instead of the market value. The market price is still tracked${v!=null?` (market now ${money(v)})`:""}.</p>
-    <div class="form"><div class="field"><label for="gp_price">Price for guests (CAD)</label><input id="gp_price" class="mono" inputmode="decimal" autocomplete="off" value="${esc(GP.sameText(l))}" placeholder="e.g. 3.00"></div></div>
+    <div class="form"><div class="field"><label for="gp_price">Price for guests (CAD)</label><input id="gp_price" class="mono" inputmode="decimal" autocomplete="off" value="${esc(GP.sameText(l))}" placeholder="e.g. 3.00"></div>${roundButtons()}<p class="hint" id="gpEach" role="status" hidden></p></div>
     ${plan.change.length ? `<label style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="gp_list" checked> Also list them for sale (guests only see listed cards): ${plan.change.length}</label>` : ""}
     ${cant ? `<p class="hint">${cant} can't be listed (placeholders or sold).</p>` : ""}
     <p class="hint">A blank box shows guests the market value, rounded up to the dollar.</p>
     <p class="hint" id="gpProg" role="status" aria-live="polite" hidden></p>
     <div class="formfoot"><span>${l.some(c => GP.priceOf(c)!=null) ? `<button class="btn sm ghost" type="button" id="gpClear">Use market price</button>` : ""}</span><span style="display:flex;gap:8px"><button class="btn sm" type="button" id="gpCancel" data-mclose>Cancel</button><button class="btn sm primary" type="button" id="gpSave">Save</button></span></div>
   </div></div>`;
+  $("#gp_price").addEventListener("input", () => { S.gpEach = null; const n = $("#gpEach"); if(n){ n.hidden = true; n.textContent = ""; } });
   $("#gp_price").addEventListener("keydown", e => { if(e.key==="Enter"){ e.preventDefault(); void guestPricePicked(false); } });
   setTimeout(() => $("#gp_price")?.focus(), 30);
 }
@@ -698,9 +699,15 @@ async function guestPricePicked(clear){
   if(S.gpBusy) return;
   if(S.gpJob) return void guestPriceRun(S.gpJob);
   const GP = window.BinderGuestPrice, ids = S.gp || []; if(!ids.length) return closeModal();
+  const cards = ids.map(id => S.cards.find(c => c.id===id)).filter(Boolean);
+  if(!clear && S.gpEach && !($("#gp_price")?.value || "").trim()){
+    const {prices, skipped} = GP.roundEach(cards, valueOf, S.gpEach, S.rounding.direction), ownCards = cards.filter(c => c.id in prices);
+    if(!ownCards.length) return toast("None of these cards has a market value yet.");
+    const change = $("#gp_list")?.checked ? window.BinderStatus.plan(ownCards, "listed").change : [];
+    return void guestPriceRun({ids:ownCards.map(c => c.id), r:{guestPrice:null}, prices, skipped, step:S.gpEach, direction:S.rounding.direction, change, total:ownCards.length});
+  }
   const r = clear ? {guestPrice:null} : GP.fromInput($("#gp_price")?.value);
   if(r.error) return toast(r.error);
-  const cards = ids.map(id => S.cards.find(c => c.id===id)).filter(Boolean);
   const listIt = !clear && r.guestPrice!=null && !!$("#gp_list")?.checked, change = listIt ? window.BinderStatus.plan(cards, "listed").change : [];
   return void guestPriceRun({ids, r, change, total: ids.length});
 }
@@ -712,13 +719,13 @@ async function guestPriceRun(job){
   S.gpBusy = true; if(card) card.setAttribute("aria-busy", "true");
   for(const sel of ["#gp_price", "#gp_list", "#gpSave", "#gpClear", "#gpCancel"]) off(sel, true);
   if(prog){ prog.hidden = false; prog.textContent = B.progressText(job.savedBefore || 0, job.total); }
-  const res = await B.run(job.ids, id => S.db.doc("cards/"+id).update({guestPrice: job.r.guestPrice, ...(job.change.includes(id) ? {status:"listed"} : {}), updatedAt: nowISO()}),
+  const res = await B.run(job.ids, id => S.db.doc("cards/"+id).update({guestPrice: job.prices ? job.prices[id] : job.r.guestPrice, ...(job.change.includes(id) ? {status:"listed"} : {}), updatedAt: nowISO()}),
     { onProgress: (n, t) => { const p = $("#gpProg"); if(p) p.textContent = B.progressText((job.savedBefore || 0) + n, job.total); } });
   S.gpBusy = false; $("#modalRoot .mcard")?.removeAttribute("aria-busy");
   const again = B.retryJob(job, res);
   if(!again){
-    S.gp = S.gpJob = null; closeModal(); if(S.pick) endPick();
-    toast(GP.words(job.total, job.r.guestPrice) + (job.change.length ? ` · ${job.change.length} listed for sale` : ""));
+    S.gp = S.gpJob = null; S.gpEach = null; closeModal(); if(S.pick) endPick();
+    toast((job.prices ? GP.eachWords(job.total, job.step, job.direction) + (job.skipped ? ` · ${job.skipped} without a market value left as they were` : "") : GP.words(job.total, job.r.guestPrice)) + (job.change.length ? ` · ${job.change.length} listed for sale` : ""));
     return;
   }
   console.error(again.error);
@@ -1984,6 +1991,41 @@ function renderPriceSummary(c){
   box.innerHTML = `<span class="stat"><span class="k">Current value</span></span><span class="big">${money(v)}</span><span class="sub">${esc(basis)}${google}</span>
     <dl class="kv"><dt>Paid</dt><dd>${money(pd)}</dd>${sd!=null?`<dt>Sold for</dt><dd>${money(sd)}</dd>`:""}${gain!=null?`<dt>${si?`Profit ${BASIS_LABEL[si.basis]}`:"Unrealized"}</dt><dd class="${gain>=0?"pos":"neg"}">${gain>=0?"+":""}${money(gain)}</dd>`:""}<dt>Entries</dt><dd>${prices(c).length}</dd></dl>`;
 }
+/* How the round buttons round (set under Administration → Prices); read again when the page comes back into view */
+async function loadRounding(){
+  const GP = window.BinderGuestPrice;
+  try{
+    const next = GP.rounding(await window.ledgerApi.call("GET","api/pricing/rounding"));
+    if(next.increment===S.rounding.increment && next.direction===S.rounding.direction) return;
+    S.rounding = next;
+    if(S.mode==="ready" && S.sel && S.sel!=="__new" && $("#gpSec") && !S.gpTouched) refreshParts(selCard(), {gp:true});
+  }catch(_){ /* keep what the page has */ }
+}
+/* The round buttons: to the next dollar and to the administrator's step, up or down (guestprice.js) */
+function roundButtons(){
+  const GP = window.BinderGuestPrice;
+  return `<div class="btns gpround">${GP.steps(S.rounding).map(step => `<button class="btn sm ghost" type="button" data-gpround="${step}">${GP.roundLabel(step, S.rounding.direction)}</button>`).join("")}</div>`;
+}
+/* Fills the price box with the amount rounded; a blank box starts from the market value, and with several cards each gets its own */
+function roundGuestPrice(step){
+  const GP = window.BinderGuestPrice, dir = S.rounding.direction, modal = !!$("#gp_price"), box = $(modal ? "#gp_price" : "#g_price"); if(!box) return;
+  const cards = modal ? (S.gp||[]).map(id => S.cards.find(c => c.id===id)).filter(Boolean) : [selCard()].filter(Boolean);
+  if(!modal) S.gpTouched = true;
+  const note = $("#gpEach"), hideNote = () => { S.gpEach = null; if(note){ note.hidden = true; note.textContent = ""; } };
+  const n = GP.parse(box.value);
+  if(Number.isNaN(n)) return toast(GP.fromInput(box.value).error);
+  if(n!=null){ box.value = GP.round(n, step, dir).toFixed(2); return hideNote(); }
+  if(cards.length>1){
+    const {prices, skipped} = GP.roundEach(cards, valueOf, step, dir), got = Object.keys(prices).length;
+    if(!got) return toast("None of these cards has a market value yet.");
+    S.gpEach = step;
+    if(note){ note.hidden = false; note.textContent = GP.eachNote(got, skipped, step, dir); }
+    return;
+  }
+  const v = cards.length ? valueOf(cards[0]) : null, r = v==null ? null : GP.round(v, step, dir);
+  if(r==null) return toast("Type a price to round: this card has no market value yet.");
+  box.value = r.toFixed(2); hideNote();
+}
 /* Price for guests, in a card's details: what guests see instead of the market value */
 function guestPriceSection(c){
   const GP = window.BinderGuestPrice, p = GP.priceOf(c), v = valueOf(c), listed = (c.status||"binder")==="listed" && !c.placeholder;
@@ -1991,6 +2033,7 @@ function guestPriceSection(c){
     <p class="hint">Guests see this instead of the market value${v!=null?` (now ${money(v)})`:""}. Blank: the market value, rounded up to the dollar.${listed?"":" They only see it while the card is Listed for sale."}</p>
     <div class="watchform">
       <div class="field"><label for="g_price">Price for guests (CAD)</label><input id="g_price" class="mono" inputmode="decimal" autocomplete="off" placeholder="e.g. 3.00" value="${p!=null?esc(p.toFixed(2)):""}"></div>
+      ${roundButtons()}
       <div class="btns"><button class="btn sm primary" type="button" id="btnGpSave">Save price</button>${p!=null ? `<button class="btn sm ghost" type="button" id="btnGpClear">Use market price</button>` : ""}</div>
     </div>
   </div>`;
@@ -4405,6 +4448,7 @@ document.addEventListener("click", e => {
   if(t.closest("#btnWatchSave")) return void saveWatch();
   if(t.closest("#btnWatchStop")) return void saveWatch(true);
   if(t.closest("#btnGotIt")) return void gotWatched();
+  const rb = t.closest("[data-gpround]"); if(rb) return void roundGuestPrice(Number(rb.dataset.gpround));
   if(t.closest("#gpSave")) return void guestPricePicked(false);
   if(t.closest("#gpClear")) return void guestPricePicked(true);
   if(t.closest("#btnGpSave")) return void saveGuestPrice();
@@ -6748,6 +6792,7 @@ async function boot(){
   db.collection("cards").onSnapshot(s => { S.cards = s.docs.map(d=>({id:d.id, ...d.data()})); got.c=true; trPrune(); if(S.sel && S.sel!=="__new" && !S.cards.some(c=>c.id===S.sel)) { S.sel=null; } done(); if($("#chkCard")) renderChecks(); }, onErr);
   db.doc("settings/main").onSnapshot(s => { if(s.exists) S.settings = {...S.settings, ...s.data()}; if(S.mode==="ready") render(); }, onErr);
   db.doc("settings/details").onSnapshot(s => { S.detailsRun = s.exists ? s.data() : {}; const sd=$("#sDetails"); if(sd) sd.outerHTML = detailsSettingsHTML(); const ua=$("#sUpdateAll"); if(ua) ua.outerHTML = updateAllHTML(); }, onErr);
+  loadRounding(); document.addEventListener("visibilitychange", () => { if(document.visibilityState==="visible") loadRounding(); });
   db.doc("settings/pricing").onSnapshot(s => { S.pricing = s.exists ? s.data() : {}; if(S.mode==="ready"){ renderBanner(); renderStats(); const sp=$("#sPricing"); if(sp){ sp.outerHTML = pricingSettingsHTML(); scrollRunLog($("#sPricing")); } const ua=$("#sUpdateAll"); if(ua) ua.outerHTML = updateAllHTML(); } }, onErr);
 }
 boot();

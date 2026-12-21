@@ -1053,7 +1053,12 @@ when you've rearranged the binder and want to keep the new layout instead.
   cent) instead of the market value, and sort by it; their page updates live. A blank box or *Use
   market price* clears it. Guests only see *Listed* cards, so when some selected cards aren't
   listed, the dialog offers *Also list them for sale* (ticked; placeholders and sold cards stay as
-  they are). A card's details have a *Price for guests* section too. The market price is still
+  they are). A card's details have a *Price for guests* section too. Under the box, *Round up to
+  $1* and *Round up to $5* fill it with the amount rounded up to the next dollar or to the next
+  step (with $5, prices end in 0 or 5): 12.30 becomes 13.00 or 15.00. A blank box starts from the
+  card's market value; with several cards selected and a blank box, each card gets its own market
+  value rounded. Nothing is saved until *Save*. An administrator picks the step and whether it
+  rounds up (the default) or down under Administration → Prices. The market price is still
   tracked: your pockets, totals, watches and Pricing keep using it, and the List view shows the
   guest price next to the value. While it saves, the dialog counts the cards saved and can't be
   saved again or closed. It closes by itself when all are done; if some didn't save, those stay
@@ -1159,7 +1164,8 @@ including Administration), **editor** (changes the ledger) and **viewer** (looks
   [Guests from a QR code](#guests-from-a-qr-code)).
 - **Backups:** full backup download; copies on the server (daily, thinning out to weekly and
   monthly) and snapshots, each downloadable or restorable; how long copies are kept.
-- **Prices:** daily schedule (on/off, hour), update now, recent runs with their problems.
+- **Prices:** daily schedule (on/off, hour), update now, recent runs with their problems, and the
+  rounding for prices you set (step in CAD, up or down).
 - **Security:** blocked addresses (unblock), limits, recent security events.
 - **Problems:** every warning and error since they were last marked as seen, repeats grouped
   ("12× PriceCharting answered 500"), with *Include ones already seen* (the last two weeks) and

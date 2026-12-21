@@ -47,6 +47,23 @@ describe('price settings', () => {
   });
 });
 
+describe('price rounding', () => {
+  it('reads the default when nothing is saved', () => {
+    assert.deepEqual(setUp().readPriceRounding.execute(), { increment: 5, direction: 'up' });
+  });
+
+  it('changes it, logs who did, and refuses a bad one', () => {
+    const a = setUp();
+    assert.deepEqual(a.changePriceRounding.execute({ actor: 'ash', body: { increment: 0.5, direction: 'down' } }), { ok: true, value: { increment: 0.5, direction: 'down' } });
+    assert.deepEqual(a.settings.get().priceRounding, { increment: 0.5, direction: 'down' });
+    assert.deepEqual(a.log.query({ cat: 'admin' }).map((e) => [e.msg, e.data]), [['ash set prices people set to round down to $0.50', { increment: 0.5, direction: 'down' }]]);
+    assert.deepEqual(a.readPriceRounding.execute(), { increment: 0.5, direction: 'down' });
+    const refused = a.changePriceRounding.execute({ actor: 'ash', body: { increment: 2.555, direction: 'up' } });
+    assert.equal(!refused.ok && refused.error.code, 'INVALID_SETTING');
+    assert.deepEqual(a.settings.get().priceRounding, { increment: 0.5, direction: 'down' });
+  });
+});
+
 describe("PriceCharting's token", () => {
   it('is saved only once PriceCharting accepts it, and never logged', async () => {
     const a = setUp();
