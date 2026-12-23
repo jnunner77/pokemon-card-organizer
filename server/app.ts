@@ -467,16 +467,18 @@ export function createExpressApp(o: AppOptions) {
 /** Log API requests, failures and slow requests (pictures and page files only when they fail). */
 function requestLog(log: ServerLog) {
   return (req: Request, res: Response, next: NextFunction) => {
+    // Read now: by finish time Express has cut it to the path inside the /api router. No query string, which can hold a guest key.
+    const asked = req.path;
     const start = process.hrtime.bigint();
     const id = crypto.randomBytes(6).toString('hex');
     res.setHeader('X-Request-Id', id);
     res.on('finish', () => {
       const ms = Number(process.hrtime.bigint() - start) / 1e6;
-      const isApi = req.path.startsWith('/api/') && req.path !== '/api/health' && req.path !== '/api/events';
+      const isApi = asked.startsWith('/api/') && asked !== '/api/health' && asked !== '/api/events';
       if (!isApi && res.statusCode < 400 && ms < 3000) return;
       const level = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 && res.statusCode !== 401 && res.statusCode !== 404 ? 'warn' : 'info';
       const user = (res.locals.caller as Identity | undefined)?.name;
-      log.log(level, 'http', `${req.method} ${req.path} ${res.statusCode} ${Math.round(ms)} ms`, { id, ip: req.ip, ...(user ? { user } : {}) });
+      log.log(level, 'http', `${req.method} ${asked} ${res.statusCode} ${Math.round(ms)} ms`, { id, ip: req.ip, ...(user ? { user } : {}) });
     });
     next();
   };

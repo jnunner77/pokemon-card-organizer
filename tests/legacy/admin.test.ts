@@ -496,6 +496,27 @@ describe('logs and checks', () => {
     await admin.get('/api/admin/logs?level=nonsense').expect(400);
   });
 
+  it('logs every API request with its full path, and page files only when they fail', async () => {
+    const app = makeApp();
+    const admin = await signIn(app, 'admin', 'start password 1');
+    await admin.get('/api/admin/overview?probe=1').expect(200);
+    await admin.get('/api/pricing/log').expect(200);
+    await admin.put('/api/docs/cards/x').send({ name: 5 }).expect(400);
+    await admin.get('/api/nope').expect(404);
+    await admin.get('/api/health').expect(200);
+    await admin.get('/styles.css').expect(200);
+    await admin.get('/missing.js').expect(404);
+    const lines = log.query({ cat: 'http' }).reverse().map((e) => `${e.level} ${e.msg.replace(/ \d+ ms$/, '')}`);
+    expect(lines).toEqual([
+      'info POST /api/auth/login 200',
+      'info GET /api/admin/overview 200',
+      'info GET /api/pricing/log 200',
+      'warn PUT /api/docs/cards/x 400',
+      'info GET /api/nope 404',
+      'info GET /missing.js 404',
+    ]);
+  });
+
   it('reports what still needs doing before going public', async () => {
     const app = makeApp({ security: new Security({}, log, () => clock), trustProxy: 1 });
     const admin = await signIn(app, 'admin', 'start password 1');
