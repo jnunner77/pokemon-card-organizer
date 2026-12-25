@@ -1137,7 +1137,7 @@ when you've rearranged the binder and want to keep the new layout instead.
   *PriceCharting product* columns carry sealed product (see [Sealed product](#sealed-product)).
   A large import slows down when the server asks it to. A row the server refuses shows the
   server's reason (also in the rows-to-fix file) while the other rows still import. A view-only or
-  signed-out account, a blocked network or a full ledger stops the import and says so.
+  signed-out account, a blocked network or a server that can't save stops the import and says so.
 - **Full backups** with photos: *Settings → Download full backup* / *Restore from backup*.
   The server also keeps the ledger as it was at the start of each of the last 14 days.
 - **Live updates** between every open tab and device.

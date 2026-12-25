@@ -10,7 +10,7 @@
       case "forbidden": return "you have view-only access. Ask an administrator if you need to make changes.";
       case "not_granted": case "signin": return `you were signed out. Sign in and import ${row} again.`;
       case "blocked": return `access from your network is temporarily blocked. Import ${row} again later.`;
-      case "save_failed": case "quota_exceeded": return `the ledger is full: the server has no room to save. Make room, then import ${row} again.`;
+      case "save_failed": return `the server couldn't save the ledger (its disk may be full or unwritable). Import ${row} again once it can save.`;
       case "binder": return `its new binder couldn't be created${e.cause?.message ? ` (${e.cause.message.replace(/\.$/, "")})` : ""}. Import ${row} again.`;
       default: return null;
     }
