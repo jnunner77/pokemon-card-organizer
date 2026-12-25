@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # The card reader for Find a card -> Scan (Tesseract.js) comes from dev dependencies, so it is
-# copied into public/vendor/ocr here and the final image still installs production dependencies only.
+# copied into public/vendor/ocr here. The server itself has no runtime dependencies, so the final
+# image installs nothing.
 FROM node:22-bookworm-slim AS ocr
 WORKDIR /app
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
@@ -14,12 +15,10 @@ WORKDIR /app
 ENV NODE_ENV=production \
     PORT=4100 \
     DATA_DIR=/data \
-    SECRETS_DIR=/secrets \
-    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+    SECRETS_DIR=/secrets
+# package.json for its "imports" map (#domain/... and the other layers) and "type": "module".
+COPY package.json ./
 COPY src ./src
-COPY server ./server
 COPY scripts ./scripts
 COPY public ./public
 COPY --from=ocr /app/public/vendor/ocr ./public/vendor/ocr
