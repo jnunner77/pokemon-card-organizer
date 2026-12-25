@@ -10,11 +10,13 @@ import { numberWithTotal } from '#domain/catalog/any-card.ts';
 import { everyCopyStamps } from '#domain/catalog/printings.ts';
 import { mapRarity } from '#domain/catalog/rarity.ts';
 import { tcgplayerUrl } from '#domain/catalog/tcgplayer.ts';
-import { blend } from '../blend.ts';
-import { catalogMismatch, chooseMatch, searchQuery } from './match.ts';
-import type { PcProduct } from './pricecharting.ts';
-import type { TcgCsvCard } from './tcgcsv.ts';
+import { catalogMismatch, chooseMatch, searchQuery } from '#domain/pricing/matching.ts';
+import type { PcProduct } from '#domain/pricing/pricecharting.ts';
+import type { TcgplayerCard as TcgCsvCard } from '#domain/pricing/tcgplayer-products.ts';
+import { PagePriceBlend } from '#infrastructure/pricing/page-price-blend.ts';
 import type { PriceUpdater } from './updater.ts';
+
+const blend = new PagePriceBlend();
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -59,7 +61,7 @@ export class TodaysPrices implements AnyCardPricing {
     const { card: td, setCode, total, parentSet } = o;
     const notes: string[] = [];
     const rates = this.updater?.savedRates() ?? { usd: 1.37 };
-    const method = this.updater?.priceMethod() ?? blend().settings(null);
+    const method = this.updater?.priceMethod() ?? blend.settings(null);
     const base = o.printings.map((p) => ({ ...p }));
 
     // PriceCharting is asked while TCGplayer's catalog is looking; its answer is awaited below.
@@ -103,9 +105,9 @@ export class TodaysPrices implements AnyCardPricing {
     const stamps = everyCopyStamps(td);
     const printings = base.map((p): { printing: LookupPrinting; product: string | null } => {
       const card = { name: td.name, number: td.localId, set: td.set.name, variant: p.variant };
-      let pc = asked ? (chooseMatch(card, products, stamps).match as PcProduct | null) : null;
+      let pc = asked ? (chooseMatch(card, products, stamps).match) : null;
       // A reprint sub-set's card (30th Classic Collection) is PriceCharting's under the set it belongs to (30th Celebration).
-      if (asked && !pc && parentSet) pc = chooseMatch({ ...card, set: parentSet }, products, stamps).match as PcProduct | null;
+      if (asked && !pc && parentSet) pc = chooseMatch({ ...card, set: parentSet }, products, stamps).match;
       const quotes: Record<string, number> = {};
       if (pc?.usd != null) quotes.pricecharting = pc.usd;
       if (p.tcgplayer) quotes.tcgplayer = p.tcgplayer.usd;
@@ -114,7 +116,7 @@ export class TodaysPrices implements AnyCardPricing {
       if (leftOut) {
         delete quotes.tcgplayer;
       }
-      const picked = blend().price(quotes, method);
+      const picked = blend.price(quotes, method);
       const grades = Object.entries(pc?.grades ?? {}).map(([label, usd]) => ({ label, usd, cad: round2(usd * rates.usd) }));
       return {
         printing: {

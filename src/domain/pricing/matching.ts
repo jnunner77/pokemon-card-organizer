@@ -1,8 +1,7 @@
-import { cardNumber } from '#domain/catalog/names.ts';
-import { withoutStamps } from '#domain/catalog/printings.ts';
-import { mapRarity } from '#domain/catalog/rarity.ts';
-import { printingOf } from './catalog.ts';
-import type { Candidate, ProductInfo } from './sources.ts';
+import { cardNumber, isBlank, norm } from '../catalog/names.ts';
+import { printingOf, withoutStamps } from '../catalog/printings.ts';
+import { mapRarity } from '../catalog/rarity.ts';
+import type { Candidate, ProductInfo } from './products.ts';
 
 // Deciding which product on a price site is the card in the binder. A card is linked
 // automatically only when exactly one product in its language (English, or Japanese for a
@@ -11,13 +10,13 @@ import type { Candidate, ProductInfo } from './sources.ts';
 // match quietly gives a wrong value.
 
 export interface CardForMatch {
-  name?: string | null;
-  set?: string | null;
-  setCode?: string | null;
-  number?: string | null;
-  variant?: string | null;
+  readonly name?: unknown;
+  readonly set?: unknown;
+  readonly setCode?: unknown;
+  readonly number?: unknown;
+  readonly variant?: unknown;
   /** The card's language; blank or English is English, Japanese is matched to Japanese products. */
-  language?: string | null;
+  readonly language?: unknown;
 }
 
 /**
@@ -30,16 +29,6 @@ export function languageOf(language: unknown): 'english' | 'japanese' | 'other' 
   if (/^(ja|jp|japan)/i.test(l)) return 'japanese';
   return 'other';
 }
-
-export const norm = (s: unknown) =>
-  String(s ?? '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]/g, '');
-
-/** "131/128" -> "131", "024" -> "24", "SWSH298" -> "swsh298" (the domain's, src/domain/catalog/names.ts). */
-export { cardNumber };
 
 /**
  * Name as the sites write it: "Hisuian Zoroark V Star" and "Hisuian Zoroark VSTAR" are the
@@ -120,10 +109,10 @@ function distance(a: string, b: string) {
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
     const cur = [i];
-    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1));
     prev = cur;
   }
-  return prev[b.length];
+  return prev[b.length] ?? 0;
 }
 const nearly = (a: string, b: string) => a === b || (a.length >= 5 && distance(a, b) <= (a.length >= 8 ? 2 : 1));
 
@@ -132,7 +121,7 @@ function setMatches(card: CardForMatch, candidateSet: string): number {
   const got = setKey(candidateSet);
   if (!got) return 0;
   // Black Star promos are numbered with a letter prefix (SWSH298, SVP 85) whatever set they shipped with.
-  const isPromo = /promo/i.test(card.set ?? '') || PROMO_CODES.has(norm(card.setCode)) || /^(swsh|svp|sm|xy|bw|hgss|dp|np|mep)\s*\d+$/i.test(String(card.number ?? '').trim());
+  const isPromo = /promo/i.test(String(card.set ?? '')) || PROMO_CODES.has(norm(card.setCode)) || /^(swsh|svp|sm|xy|bw|hgss|dp|np|mep)\s*\d+$/i.test(String(card.number ?? '').trim());
   if (isPromo) return /promo/i.test(candidateSet) ? 2 : 0;
   if (!want) return 0;
   if (got === want || got === `${want}energy`) return 3;
@@ -145,8 +134,6 @@ function setMatches(card: CardForMatch, candidateSet: string): number {
   return 0;
 }
 
-const blank = (v: unknown) => v == null || String(v).trim() === '';
-
 /**
  * What a card takes from the product its price comes from: its empty set, release date and
  * rarity. When the person chose the product and the card is filed under a different set, the
@@ -154,12 +141,12 @@ const blank = (v: unknown) => v == null || String(v).trim() === '';
  * with the card's set, so it only fills blanks. (TCGdex details come first: they fill blanks before
  * the price update runs.)
  */
-export function detailsFromProduct(card: CardForMatch & { released?: unknown; rarity?: unknown }, info: ProductInfo, chosen: boolean): { patch: Record<string, string>; filled: string[] } {
+export function detailsFromProduct(card: CardForMatch & { readonly released?: unknown; readonly rarity?: unknown }, info: ProductInfo, chosen: boolean): { patch: Record<string, string>; filled: string[] } {
   const patch: Record<string, string> = {};
-  if (info.set && (blank(card.set) || (chosen && setMatches(card, info.set) === 0))) patch.set = info.set;
-  if (info.released && blank(card.released)) patch.released = info.released;
+  if (info.set && (isBlank(card.set) || (chosen && setMatches(card, info.set) === 0))) patch['set'] = info.set;
+  if (info.released && isBlank(card.released)) patch['released'] = info.released;
   const rarity = mapRarity(info.rarity);
-  if (rarity && blank(card.rarity)) patch.rarity = rarity;
+  if (rarity && isBlank(card.rarity)) patch['rarity'] = rarity;
   return { patch, filled: Object.keys(patch) };
 }
 
@@ -178,15 +165,15 @@ function variantAgrees(variant: string, title: string): boolean {
  */
 export function variantFromProduct(card: CardForMatch, title: string | null | undefined): string | null {
   const br = bracket(String(title ?? ''));
-  if (!br || (!blank(card.variant) && variantAgrees(card.variant!, String(title)))) return null;
+  if (!br || (!isBlank(card.variant) && variantAgrees(String(card.variant ?? ''), String(title)))) return null;
   return br;
 }
 
-export interface MatchResult {
+export interface MatchResult<C extends Candidate = Candidate> {
   /** The product to link, when the match is certain. */
-  match: Candidate | null;
+  readonly match: C | null;
   /** Plausible products, best first, for the person to choose from. */
-  candidates: Candidate[];
+  readonly candidates: C[];
 }
 
 /**
@@ -195,7 +182,7 @@ export interface MatchResult {
  * these cards without naming it ("Victini" in "Pokemon 30th Celebration"), so when no product fits
  * the Variant as written, it's matched without the stamp. A product that names the stamp still wins.
  */
-export function chooseMatch(card: CardForMatch, all: Candidate[], everyCopy: readonly string[] = []): MatchResult {
+export function chooseMatch<C extends Candidate>(card: CardForMatch, all: readonly C[], everyCopy: readonly string[] = []): MatchResult<C> {
   const written = matchAsWritten(card, all);
   const variant = withoutStamps(card.variant, everyCopy);
   // Two certain products are the person's choice, not a reason to look for a third.
@@ -204,7 +191,7 @@ export function chooseMatch(card: CardForMatch, all: Candidate[], everyCopy: rea
 }
 
 /** `certain`: how many products were sure to be the card with its Variant as written. */
-function matchAsWritten(card: CardForMatch, all: Candidate[]): MatchResult & { certain: number } {
+function matchAsWritten<C extends Candidate>(card: CardForMatch, all: readonly C[]): MatchResult<C> & { certain: number } {
   const num = cardNumber(card.number);
   const name = nameKey(card.name);
   const variant = norm(card.variant);
@@ -222,13 +209,14 @@ function matchAsWritten(card: CardForMatch, all: Candidate[]): MatchResult & { c
       // No variant on the card, or one that only names its regular or holo printing ("Holo",
       // "Non-Holo"): the plain product, as PriceCharting lists a holo rare. A variant: a product whose
       // bracket shares a word with it, of the same printing.
-      const variantOk = (plain && !bracket(c.title)) || (!!variant && variantAgrees(card.variant!, c.title));
+      const variantOk = (plain && !bracket(c.title)) || (!!variant && variantAgrees(String(card.variant ?? ''), c.title));
       return { c, numOk, nameScore, setScore, variantOk, score: (numOk ? 8 : 0) + nameScore * 2 + setScore + (variantOk ? 1 : 0) };
     })
     .filter((x) => x.numOk || x.nameScore > 0)
     .sort((a, b) => b.score - a.score);
   const certain = scored.filter((x) => x.numOk && x.nameScore === 2 && x.setScore >= 2 && x.variantOk);
-  return { match: certain.length === 1 ? certain[0].c : null, candidates: scored.slice(0, 8).map((x) => x.c), certain: certain.length };
+  const [only] = certain;
+  return { match: certain.length === 1 && only ? only.c : null, candidates: scored.slice(0, 8).map((x) => x.c), certain: certain.length };
 }
 
 /** Words that only say what kind of variant it is: "Pokemon Day Stamp" and "[Prerelease Stamp]" aren't the same one. */
@@ -253,10 +241,15 @@ const searchName = (card: CardForMatch) =>
  * isn't Paldea Evolved's card), and a product for a variant beyond the plain printings (a stamp, a
  * Poké Ball pattern) must be the variant the card is priced for.
  */
-export function catalogMismatch(card: CardForMatch, pc: { title?: string | null; set?: string | null } | null | undefined, tcgdexSet: string | null | undefined, parentSet?: string | null): string | null {
+export function catalogMismatch(
+  card: CardForMatch,
+  pc: { readonly title?: string | null | undefined; readonly set?: string | null | undefined } | null | undefined,
+  tcgdexSet: string | null | undefined,
+  parentSet?: string | null,
+): string | null {
   if (!pc) return null;
   // A reprint sub-set (30th Classic Collection) agrees through the set it belongs to (30th Celebration).
-  const agrees = (s: string | null | undefined) => !!s && (setMatches({ ...card, set: pc.set }, s) >= 2 || setMatches({ ...card, set: s }, pc.set!) >= 2);
+  const agrees = (s: string | null | undefined) => !!s && (setMatches({ ...card, set: pc.set }, s) >= 2 || setMatches({ ...card, set: s }, pc.set ?? '') >= 2);
   if (pc.set && tcgdexSet && !agrees(tcgdexSet) && !agrees(parentSet)) {
     return `the card database's card is from ${tcgdexSet}, PriceCharting's product from ${pc.set.replace(/^Pokemon\s+/i, '')}`;
   }

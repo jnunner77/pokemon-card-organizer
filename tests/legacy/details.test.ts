@@ -12,7 +12,7 @@ import { mapRarity } from '../../src/domain/catalog/rarity.ts';
 import { LookUpCard } from '../../src/application/catalog/look-up-card.ts';
 import { TcgdexCardDatabase } from '../../src/infrastructure/catalog/tcgdex.ts';
 import type { PriceUpdater } from '../../server/pricing/updater.ts';
-import { type Fetcher, retryPolicy } from '../../server/pricing/sources.ts';
+import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
 
 retryPolicy.baseMs = 1;

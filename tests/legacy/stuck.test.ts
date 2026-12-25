@@ -7,8 +7,8 @@ import { createApp } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
 import { Logger } from '../../src/infrastructure/logging/logger.ts';
-import { PriceCharting } from '../../server/pricing/pricecharting.ts';
-import { type Fetcher, retryPolicy } from '../../server/pricing/sources.ts';
+import { PriceCharting } from '../../src/infrastructure/pricing/pricecharting.ts';
+import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
 import { PriceUpdater, type RunProblem, type RunSummary } from '../../server/pricing/updater.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
 

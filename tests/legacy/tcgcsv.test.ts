@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { printingOf } from '../../server/pricing/catalog.ts';
-import { retryPolicy } from '../../server/pricing/sources.ts';
-import { TcgCsv, candidateGroups, chooseProduct, ownNumber, productName, setName, tcgPrice, variantFits, type TcgGroup, type TcgPrice, type TcgProduct } from '../../server/pricing/tcgcsv.ts';
+import { printingOf } from '../../src/domain/catalog/printings.ts';
+import { retryPolicy } from '../../src/infrastructure/http/get.ts';
+import { TcgCsv } from './support/tcgcsv.ts';
+import { candidateGroups, chooseProduct, tcgPrice, variantFits } from '../../src/domain/pricing/tcgplayer-products.ts';
+import { ownNumber, productName, setName, type TcgGroup, type TcgPrice, type TcgProduct } from '../../src/domain/catalog/tcgplayer.ts';
 
 retryPolicy.baseMs = 1; // retries happen at once in tests
 
