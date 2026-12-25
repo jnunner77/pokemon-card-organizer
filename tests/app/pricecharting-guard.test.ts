@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 import { Logger } from '../../src/infrastructure/logging/logger.ts';
 import { SourcePaused as Paused } from '../../src/application/pricing/errors.ts';
 import { PC_RULES, PriceCharting } from '../../src/infrastructure/pricing/pricecharting.ts';
@@ -40,7 +41,7 @@ const pc = (n: ReturnType<typeof net>, o: Partial<ConstructorParameters<typeof P
   new PriceCharting({ token: () => 'test-token', fetcher: n.fetcher, gapMs: 0, log, now: () => clock, usageFile: path.join(dir, 'usage.json'), ...o });
 
 describe('PriceCharting’s one call a second', () => {
-  it('spaces every request, retries included, at least a second apart', async () => {
+  it('spaces every request, retries included, at least a second apart', { timeout: 10_000 }, async () => {
     // The first answer is busy (retried), then two more calls.
     const n = net((i) => (i === 1 ? 503 : 200));
     const api = new PriceCharting({ token: () => 'test-token', fetcher: n.fetcher, log, cacheMs: 0 });
@@ -51,7 +52,7 @@ describe('PriceCharting’s one call a second', () => {
     // Asking for less spacing than PriceCharting allows gets the minimum.
     expect(new PriceCharting({ token: () => 't', gapMs: 200 }).usageNow().gapMs).toBe(PC_RULES.minGapMs);
     expect(new PriceCharting({ token: () => 't' }).usageNow().gapMs).toBe(PC_RULES.gapMs);
-  }, 10_000);
+  });
 });
 
 describe('when PriceCharting says too many requests', () => {

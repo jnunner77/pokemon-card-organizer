@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/picktotal.js is a plain browser script; load it the way the page does.
 type Card = { v?: number | null; ph?: boolean };
 type Total = { sum: number; priced: number; unpriced: number; notCounted: number };
 const sandbox = { window: {} as { BinderPickTotal: { total: (cards: Card[] | undefined, value: (c: Card) => number | null, counted: (c: Card) => boolean) => Total; note: (t: Total) => string } } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/picktotal.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/picktotal.js'), 'utf8'), sandbox);
 const { total, note } = sandbox.window.BinderPickTotal;
 const sum = (cards: Card[] | undefined) => total(cards, (c) => c.v ?? null, (c) => !c.ph);
 

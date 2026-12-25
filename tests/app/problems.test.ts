@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import request from './support/request.ts';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 import { type Accounts, createAccounts, createApp } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
@@ -65,7 +66,7 @@ describe('the problems API', () => {
     store = new Store(dir);
     accounts = createAccounts({ dataDir: dir, log, now: () => new Date(clock) });
     await accounts.bootstrap.execute({ envPassword: 'start password 1' });
-    app = createApp({ store, assets: new Assets(dir), accounts, log, config: new Config(dir), publicDir: path.join(__dirname, '../../public'), envPassword: 'start password 1', now: () => new Date(clock) });
+    app = createApp({ store, assets: new Assets(dir), accounts, log, config: new Config(dir), publicDir: path.join(import.meta.dirname, '../../public'), envPassword: 'start password 1', now: () => new Date(clock) });
   });
   const signIn = async (username: string, password: string) => {
     const agent = request.agent(app);
@@ -123,7 +124,7 @@ type Problems = {
   catcher: (win: unknown, o: { page?: string; send: (r: unknown) => unknown; show: (m: string) => void }) => (kind: string, msg: string, extra?: object) => boolean;
 };
 const sandbox = { window: {} as { BinderProblems: Problems }, Intl, Date, JSON, Object, String, Promise, Map, Number };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/problems.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/problems.js'), 'utf8'), sandbox);
 const P = sandbox.window.BinderProblems;
 
 describe('the problems banner', () => {

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/formsync.js is a plain browser script; load it the way the page does.
 type Field = { name: string; value: string; defaultValue: string };
@@ -23,7 +24,7 @@ const sandbox = {
     };
   },
 };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/formsync.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/formsync.js'), 'utf8'), sandbox);
 const { updates, shownValue, markShown, show, edited, unsaved, saveDisabled, changedSince, markSaved } = sandbox.window.BinderFormSync;
 
 /** A dropdown as the drawer draws it: `drawn` is the option marked chosen, `value` what it shows now. */

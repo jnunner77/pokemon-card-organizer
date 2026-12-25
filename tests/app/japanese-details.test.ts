@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import request from './support/request.ts';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 import { createApp, createCardLookups } from '../../src/compose.ts';
 import { TcgdexCardDatabase } from '../../src/infrastructure/catalog/tcgdex.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
@@ -53,13 +54,13 @@ describe('Japanese card details over HTTP', () => {
     const lookups = createCardLookups({ store, database, tcgcsvJapanese, japaneseDatabase: new TcgdexCardDatabase({ fetcher: n.fetcher, language: 'ja' }), now: () => NOW, backfillAfterMs: null });
     await lookups.refreshJapaneseCatalog.execute();
     lookups.refreshJapaneseCatalog.stop();
-    return { app: createApp({ store, assets: new Assets(dir), publicDir: path.join(__dirname, '../../public'), cardLookups: lookups }), n, tcgcsvJapanese, database };
+    return { app: createApp({ store, assets: new Assets(dir), publicDir: path.join(import.meta.dirname, '../../public'), cardLookups: lookups }), n, tcgcsvJapanese, database };
   }
 
   it('looks a Japanese card up by name and number after the index is built, and never before', async () => {
     const n = net();
     const tcgcsvJapanese = new TcgCsv({ fetcher: n.fetcher, gapMs: 0, category: TCGCSV_JAPANESE });
-    const early = createApp({ store, assets: new Assets(dir), publicDir: path.join(__dirname, '../../public'), cardLookups: createCardLookups({ store, database: new TcgdexCardDatabase({ fetcher: n.fetcher }), tcgcsvJapanese, now: () => NOW }) });
+    const early = createApp({ store, assets: new Assets(dir), publicDir: path.join(import.meta.dirname, '../../public'), cardLookups: createCardLookups({ store, database: new TcgdexCardDatabase({ fetcher: n.fetcher }), tcgcsvJapanese, now: () => NOW }) });
     const wait = await request(early).get('/api/cards/lookup').query({ name: 'Charizard ex', number: '201/165', lang: 'ja' }).expect(503);
     expect(wait.body.error).toMatch(/about to be downloaded/);
     const { app: built } = await app();

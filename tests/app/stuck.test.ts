@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import request from './support/request.ts';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { expect } from './support/expect.ts';
 import { createApp } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
@@ -263,8 +264,7 @@ describe('how often a running update saves its progress', () => {
   });
 
   it('writes progress the 15 seconds held back on the watchdog’s next tick, without another card starting', async () => {
-    const { vi } = await import('vitest');
-    vi.useFakeTimers({ toFake: ['setInterval'] });
+    mock.timers.enable({ apis: ['setInterval'] });
     try {
       five();
       let calls = 0;
@@ -275,40 +275,39 @@ describe('how often a running update saves its progress', () => {
       // Lapras was saved when it started; done=1 and the start of Mew were held back.
       expect(status()).toMatchObject({ done: 0, current: { card: expect.stringContaining('Lapras') } });
       clock += 16_000;
-      vi.advanceTimersByTime(30_000);
+      mock.timers.tick(30_000);
       expect(status()).toMatchObject({ done: 1, current: { card: expect.stringContaining('Mew') } });
       expect(status().problem ?? null).toBeNull();
       // Nothing new to show: no write.
       const writes = countStatusWrites();
       clock += 16_000;
-      vi.advanceTimersByTime(30_000);
+      mock.timers.tick(30_000);
       expect(writes.n).toBe(0);
       waiting.forEach((r) => r());
       await run;
       expect(status()).toMatchObject({ running: false, done: 5, current: null });
     } finally {
-      vi.useRealTimers();
+      mock.timers.reset();
     }
   });
 });
 
 describe('the daily update’s first check', () => {
   it('doesn’t check before firstMs (10 minutes by default) after the start', async () => {
-    const { vi } = await import('vitest');
-    vi.useFakeTimers();
+    mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
     try {
       const u = updater(net());
       let checks = 0;
       const sch = u as unknown as { schedule: () => unknown };
       sch.schedule = () => (checks++, { enabled: false, hour: 0 });
       u.startScheduler(3_600_000, 600_000);
-      vi.advanceTimersByTime(599_999);
+      mock.timers.tick(599_999);
       expect(checks).toBe(0);
-      vi.advanceTimersByTime(1);
+      mock.timers.tick(1);
       expect(checks).toBe(1);
       u.stopScheduler();
     } finally {
-      vi.useRealTimers();
+      mock.timers.reset();
     }
   });
 });
@@ -336,7 +335,7 @@ describe('the update’s log', () => {
   it('is served to editors with the problem, and they can stop an update and dismiss the banner', async () => {
     const n = net();
     const u = updater(n);
-    const app = createApp({ store, assets, log, config: new Config(dir), updater: u, publicDir: path.join(__dirname, '../../public'), now: () => new Date(clock) });
+    const app = createApp({ store, assets, log, config: new Config(dir), updater: u, publicDir: path.join(import.meta.dirname, '../../public'), now: () => new Date(clock) });
     log.info('pricing', 'something from before the update');
     clock += 60 * 60_000;
     store.set('settings', 'pricing', { running: true, startedAt: new Date(clock).toISOString(), reason: 'schedule', done: 24, total: 40, current: { card: 'Lapras' } });

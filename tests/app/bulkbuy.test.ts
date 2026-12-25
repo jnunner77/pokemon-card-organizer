@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/bulkbuy.js is a plain browser script; load it the way the page does.
 type Card = { id: string; binderId?: string; name?: string; number?: string; set?: string; setCode?: string; variant?: string; language?: string; placeholder?: boolean; status?: string; slot?: number };
@@ -22,7 +23,7 @@ type Bulk = {
   printingKey: (c: Card) => string;
 };
 const sandbox = { window: {} as { BinderBulkBuy: Bulk } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/bulkbuy.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/bulkbuy.js'), 'utf8'), sandbox);
 const { match, allocate, cost, amount, plan, numberMatches, nameScore, printingKey } = sandbox.window.BinderBulkBuy;
 const sum = (a: number[]) => Math.round(a.reduce((x, y) => x + y, 0) * 100) / 100;
 const order = { order: (c: Card) => String(c.slot ?? 0).padStart(3, '0') };

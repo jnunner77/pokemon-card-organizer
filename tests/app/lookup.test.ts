@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import request from './support/request.ts';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { expect } from './support/expect.ts';
 import { createApp } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { SearchAnyCard } from '../../src/application/catalog/search-any-card.ts';
@@ -21,7 +22,7 @@ import { Store } from '../../src/infrastructure/json-store/store.ts';
 retryPolicy.baseMs = 1;
 
 const API = 'https://api.tcgdex.net/v2/en';
-const CHARIZARD = JSON.parse(fs.readFileSync(path.join(__dirname, '../fixtures/tcgdex-charizard.json'), 'utf8')) as TcgdexCard;
+const CHARIZARD = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../fixtures/tcgdex-charizard.json'), 'utf8')) as TcgdexCard;
 
 // A small TCGdex: three sets (oldest first, as TCGdex lists them), one of them TCG Pocket's.
 const SETS = [
@@ -100,8 +101,8 @@ class CardLookup {
 }
 
 function fakeUpdater(o: { products?: () => Promise<unknown>; method?: string; tcgcsv?: (card: TcgCsvCard, product: string | null) => Promise<unknown> } = {}) {
-  const lookupProducts = vi.fn(o.products ?? (async () => PC));
-  const lookupTcgplayer = vi.fn(o.tcgcsv ?? (async () => null));
+  const lookupProducts = mock.fn(o.products ?? (async () => PC));
+  const lookupTcgplayer = mock.fn(o.tcgcsv ?? (async () => null));
   const updater = {
     lookupProducts,
     lookupTcgplayer,
@@ -212,7 +213,7 @@ describe("one card's prices", () => {
   it("keeps PriceCharting's calls for the daily update once lookups have used their share of its budget", async () => {
     const { PriceUpdater, LOOKUP_SHARE } = await import('./support/price-updater.ts');
     const usage = { calls: 0, limit: 100 };
-    const search = vi.fn(async () => PC);
+    const search = mock.fn(async () => PC);
     const pricecharting = { ready: true, out: () => null, usageNow: () => usage, search };
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'binder-lookup-'));
     try {
@@ -287,13 +288,13 @@ describe("one card's prices", () => {
 
   it("lets a lookup tell a tcgcsv.com failure from a card TCGplayer's catalog doesn't have", async () => {
     const { PriceUpdater } = await import('./support/price-updater.ts');
-    const quote = vi.fn(async () => Promise.reject(new Error('tcgcsv.com answered 503')));
+    const quote = mock.fn(async () => Promise.reject(new Error('tcgcsv.com answered 503')));
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'binder-lookup-'));
     try {
       const updater = new PriceUpdater({ store: new Store(tmp), assets: {} as Assets, tcgcsv: { quote } as never });
       const card = { name: 'Charizard', set: 'Base Set', setCode: 'BS', number: '4/102', variant: 'Holo', rarity: 'Rare', tcgdexSet: 'Base Set' };
       await expect(updater.lookupTcgplayer(card, null)).rejects.toThrow('tcgcsv.com answered 503');
-      quote.mockResolvedValueOnce(null as never);
+      quote.mock.mockImplementationOnce(async () => null as never);
       expect(await updater.lookupTcgplayer(card, null)).toBeNull();
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -339,7 +340,7 @@ describe('the lookup API', () => {
     store = new Store(dir);
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const app = (details?: CardDetails, updater?: PriceUpdater) => createApp({ store, assets: new Assets(dir), publicDir: path.join(__dirname, '../../public'), cardDatabase: details, updater });
+  const app = (details?: CardDetails, updater?: PriceUpdater) => createApp({ store, assets: new Assets(dir), publicDir: path.join(import.meta.dirname, '../../public'), cardDatabase: details, updater });
 
   it('searches and shows a card without changing the ledger', async () => {
     const { updater, lookupProducts } = fakeUpdater();

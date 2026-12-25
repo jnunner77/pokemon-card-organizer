@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/importpockets.js and public/stack.js are plain browser scripts; load them the way the page does.
 type Data = { name: string; number?: string };
@@ -9,8 +10,8 @@ type Row = { line: number; data: Data; errors: string[]; warns: string[]; bkey: 
 type Existing = Map<string, { id: string; name: string; number?: string }[]>;
 type Assign = (rows: Row[], existing: Existing, o: { taken: string; pocketsFor: (bkey: string) => number }, same: (a: unknown, b: unknown) => boolean) => Row[];
 const sandbox = { window: {} as { BinderStack: { same: (a: unknown, b: unknown) => boolean }; BinderImportPockets: { assign: Assign } } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/stack.js'), 'utf8'), sandbox);
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/importpockets.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/stack.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/importpockets.js'), 'utf8'), sandbox);
 const { same } = sandbox.window.BinderStack;
 const { assign } = sandbox.window.BinderImportPockets;
 

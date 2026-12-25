@@ -1,14 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/stack.js is a plain browser script; load it the way the page does.
 type F = Record<string, unknown>;
 type C = { id: string; binderId?: string | null; page?: number | null; slot?: number | null } & F;
 type Stack = { same: (a: F, b: F) => boolean; order: (a: C, b: C) => number; units: (cards: C[]) => C[][]; fits: (list: C[], card: C) => boolean; mixed: (list: C[]) => boolean };
 const sandbox = { window: {} as { BinderStack: Stack } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/stack.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/stack.js'), 'utf8'), sandbox);
 const { same, order, units, fits, mixed } = sandbox.window.BinderStack;
 
 // The same cases are in tests/domain/cards/identity.test.ts for the server's copy of the rule

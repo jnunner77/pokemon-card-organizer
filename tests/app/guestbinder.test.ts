@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/guestbinder.js is a plain browser script; load it the way the page does.
 interface Place {
@@ -32,7 +33,7 @@ interface GuestBinder {
   tileIndex(list: Card[], shown: Card | undefined): number;
 }
 const sandbox = { window: {} as { GuestBinder: GuestBinder } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/guestbinder.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/guestbinder.js'), 'utf8'), sandbox);
 const G = sandbox.window.GuestBinder;
 
 const place = (over: Partial<Place> = {}): Place => ({ binderId: 'b1', binder: 'Trade', color: null, kind: 'binder', order: 0, pockets: 9, page: 1, pocket: 1, ...over });

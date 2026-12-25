@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/google.js is a plain browser script; load it the way the page does.
 type Card = Record<string, unknown>;
@@ -13,7 +14,7 @@ interface Google {
   missing: (c: Card) => { picture: boolean; price: boolean; details: string[] };
 }
 const sandbox = { window: {} as { BinderGoogle: Google } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/google.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/google.js'), 'utf8'), sandbox);
 const G = sandbox.window.BinderGoogle;
 const q = (u: string) => new URL(u).searchParams.get('q');
 

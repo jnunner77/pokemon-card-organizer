@@ -4,8 +4,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import request from './support/request.ts';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { expect } from './support/expect.ts';
 import { type Accounts, createAccounts, createApp } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { createBackups } from '../../src/compose.ts';
@@ -56,7 +57,7 @@ beforeEach(async () => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const makeApp = (extra: Partial<Parameters<typeof createApp>[0]> = {}) =>
-  createApp({ store, assets, accounts, log, config, publicDir: path.join(__dirname, '../../public'), envPassword: 'start password 1', now: () => new Date(clock), ...extra });
+  createApp({ store, assets, accounts, log, config, publicDir: path.join(import.meta.dirname, '../../public'), envPassword: 'start password 1', now: () => new Date(clock), ...extra });
 
 /** An /api/events stream's data lines as they arrive. */
 async function openEvents(app: ReturnType<typeof createApp>, cookie: string) {
@@ -254,12 +255,12 @@ describe('people and sign-in', () => {
   it('checks one password per sign-in attempt, so a real username takes no longer than a made-up one', async () => {
     await accounts.createUser({ username: 'ash', name: 'Ash', role: 'viewer', password: 'a good password', mustChange: false }, 'admin');
     const tries = async (username: string, password: string) => {
-      const spy = vi.spyOn(crypto, 'scrypt');
+      const spy = mock.method(crypto, 'scrypt');
       try {
         await accounts.login(username, password, '1.2.3.4').catch(() => null);
         return spy.mock.calls.length;
       } finally {
-        spy.mockRestore();
+        spy.mock.restore();
       }
     };
     expect(await tries('nobody', 'the wrong password')).toBe(1);
@@ -392,7 +393,7 @@ describe('rate limits and blocks', () => {
   });
 
   it('still limits callers when sign-in is off (everyone is the local owner)', async () => {
-    const app = createApp({ store, assets, log, config, publicDir: path.join(__dirname, '../../public'), now: () => new Date(clock), security: strict({ ip: { burst: 3, perMinute: 1 } }) });
+    const app = createApp({ store, assets, log, config, publicDir: path.join(import.meta.dirname, '../../public'), now: () => new Date(clock), security: strict({ ip: { burst: 3, perMinute: 1 } }) });
     for (let i = 0; i < 3; i++) await request(app).get('/login.html').expect(200);
     await request(app).get('/login.html').expect(429);
   });

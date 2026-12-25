@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 import { type HttpError, ThrowingSecurity as Security } from './support/security.ts';
 
 // public/bulk.js is a plain browser script; load it the way the page does.
@@ -14,7 +15,7 @@ interface BinderBulk {
   partialText(saved: number, total: number, failed: number, error?: { message?: string } | null, words?: Words): string;
 }
 const sandbox = { window: {} as { BinderBulk: BinderBulk } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/bulk.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/bulk.js'), 'utf8'), sandbox);
 const B = sandbox.window.BinderBulk;
 
 const clock = () => {

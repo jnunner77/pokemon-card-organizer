@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/runtime.js is the page's storage layer; load it with a fake browser and call the API the way the page does.
 type Api = { call(method: string, url: string, body?: unknown): Promise<unknown> };
@@ -14,7 +15,7 @@ function load(answer: { status: number; headers?: Record<string, string>; body?:
     json: async () => answer.body ?? {},
   };
   const window: Record<string, unknown> = {};
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/runtime.js'), 'utf8'), { window, fetch: async () => response, location: { assign() {} }, console });
+  vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/runtime.js'), 'utf8'), { window, fetch: async () => response, location: { assign() {} }, console });
   return window['ledgerApi'] as Api;
 }
 const rejection = async (api: Api) => api.call('PATCH', 'api/docs/cards/c1', {}).then(() => null, (e: Error & { code?: string; retryAfter?: number }) => e);
@@ -48,8 +49,8 @@ describe('when the session has ended', () => {
   const signedOut = async (cancel: boolean) => {
     const went: string[] = [], events: { type: string; cancelable?: boolean }[] = [];
     const window: Record<string, unknown> = { dispatchEvent: (e: { type: string; cancelable?: boolean }) => { events.push(e); return !cancel; } };
-    const CustomEvent = class { cancelable: boolean; constructor(public type: string, init?: { cancelable?: boolean }) { this.cancelable = !!init?.cancelable; } };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/runtime.js'), 'utf8'), { window, CustomEvent, console, location: { assign: (url: string) => went.push(url) }, fetch: async () => ({ ok: false, status: 401 }) });
+    const CustomEvent = class { type: string; cancelable: boolean; constructor(type: string, init?: { cancelable?: boolean }) { this.type = type; this.cancelable = !!init?.cancelable; } };
+    vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/runtime.js'), 'utf8'), { window, CustomEvent, console, location: { assign: (url: string) => went.push(url) }, fetch: async () => ({ ok: false, status: 401 }) });
     const error = await rejection(window['ledgerApi'] as Api);
     expect(error?.code).toBe('not_granted');
     expect(events.map((e) => [e.type, e.cancelable])).toEqual([['binder:signedout', true]]);
@@ -77,7 +78,8 @@ class FakeEventSource {
   listeners = new Map<string, (() => void)[]>();
   onmessage: ((m: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
-  constructor(public url: string) { FakeEventSource.instances.push(this); }
+  url: string;
+  constructor(url: string) { this.url = url; FakeEventSource.instances.push(this); }
   addEventListener(name: string, fn: () => void) { this.listeners.set(name, [...(this.listeners.get(name) ?? []), fn]); }
   emit(name: string) { for (const fn of this.listeners.get(name) ?? []) fn(); }
   message(obj: unknown) { this.onmessage?.({ data: JSON.stringify(obj) }); }
@@ -95,7 +97,7 @@ function startPage() {
   const window: Record<string, unknown> = { dispatchEvent: (e: { type: string }) => { events.push(e.type); }, reportError: (e: unknown) => { throw e; } };
   const sandbox = {
     window, console: { error() {}, log() {} },
-    CustomEvent: class { constructor(public type: string, public init?: unknown) {} },
+    CustomEvent: class { type: string; init: unknown; constructor(type: string, init?: unknown) { this.type = type; this.init = init; } },
     EventSource: FakeEventSource,
     location: { assign() {} },
     document: { createElement: () => { const el = { setAttribute() {}, remove() { notices.delete(el); } }; return el; }, body: { appendChild: (el: object) => { notices.add(el); } } },
@@ -109,7 +111,7 @@ function startPage() {
       }));
     },
   };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/runtime.js'), 'utf8'), sandbox);
+  vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/runtime.js'), 'utf8'), sandbox);
   const claude = window['claude'] as { use(n: string): Promise<Db | null> };
   const names = (db: Db) => { let seen: string[] = []; db.collection('cards').onSnapshot(s => { seen = s.docs.map(d => d.data().name).sort(); }); return () => seen; };
   const change = (id: string, name: string) => ({ type: 'change', change: { collection: 'cards', id, doc: { id, name } } });

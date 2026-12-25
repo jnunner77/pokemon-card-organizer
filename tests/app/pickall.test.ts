@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/pickall.js is a plain browser script; load it the way the page does.
 type Btn = { scope: string; ids: string[]; on: boolean; label: string };
 type Opts = { paged: boolean; pageIds?: string[]; binderIds?: string[]; pick?: Set<string> | string[] };
 const sandbox = { window: {} as { BinderPickAll: { buttons: (o: Opts) => Btn[]; offPage: (p: Set<string> | string[], ids: string[]) => number } } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/pickall.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/pickall.js'), 'utf8'), sandbox);
 const { buttons, offPage } = sandbox.window.BinderPickAll;
 const labels = (o: Opts) => buttons(o).map((b) => `${b.scope}:${b.label}`);
 

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/updateall.js is a plain browser script; load it the way the page does.
 type Card = Record<string, unknown>;
@@ -12,7 +13,7 @@ interface UpdateAll {
   lastPictures: (pricing: Card) => string;
 }
 const sandbox = { window: {} as { BinderUpdateAll: UpdateAll } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/updateall.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/updateall.js'), 'utf8'), sandbox);
 const U = sandbox.window.BinderUpdateAll;
 
 describe('Settings → Update all cards', () => {

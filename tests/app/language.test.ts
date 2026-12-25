@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 import { matchedOtherCatalog as serverMatchedOtherCatalog, matchLanguage } from '../../src/domain/catalog/japanese.ts';
 
 // public/language.js and public/lookup.js are plain browser scripts; load them the way the page does.
@@ -14,7 +15,7 @@ interface Language {
   matchedOtherCatalog: (card: Record<string, unknown>) => boolean;
 }
 const sandbox = { window: {} as { BinderLanguage: Language; BinderLookup: { binderCard: (c: Record<string, unknown>, p: undefined, loc: { binderId: string }, owner: string, at: string, language?: string) => Record<string, unknown> } } };
-for (const file of ['language.js', 'lookup.js']) vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public', file), 'utf8'), sandbox);
+for (const file of ['language.js', 'lookup.js']) vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public', file), 'utf8'), sandbox);
 const { catalogLanguage, looksUp, param, ofId, label, matchedOtherCatalog } = sandbox.window.BinderLanguage;
 
 describe("a card's language and the catalog it is looked up in", () => {

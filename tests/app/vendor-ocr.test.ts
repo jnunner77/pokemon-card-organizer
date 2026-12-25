@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 import { vendorOcr } from '../../scripts/vendor-ocr.ts';
 
-const repoRoot = path.join(__dirname, '../..');
+const repoRoot = path.join(import.meta.dirname, '../..');
 
 describe('vendoring the card reader', () => {
   it('copies the reader, its engines and the English data, with their licences', () => {

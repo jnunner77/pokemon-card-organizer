@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/scanbatch.js is a plain browser script; load it the way the page does.
 interface Hit { id: string; name?: string; set?: string; number?: string; card?: unknown }
@@ -45,7 +46,7 @@ const sandbox = {
     };
   },
 };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scanbatch.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/scanbatch.js'), 'utf8'), sandbox);
 const B = sandbox.window.BinderScanBatch;
 
 const reading = (o: Partial<Reading> = {}): Reading => ({ read: 'MEW 199/165', lang: 'en', partial: false, box: 'MEW 199/165', queries: ['MEW 199/165', '199/165'], ...o });

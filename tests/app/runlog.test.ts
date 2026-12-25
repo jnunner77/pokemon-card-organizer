@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/runlog.js is a plain browser script; load it the way the pages do.
 type Entry = { at: string; level: 'info' | 'warn' | 'error'; cat: string; msg: string; data?: Record<string, unknown> };
@@ -14,7 +15,7 @@ type RunLog = {
   key: (p: Problem | null) => string;
 };
 const sandbox = { window: {} as { BinderRunLog: RunLog }, Intl, Date, JSON, Object, String, Number };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/runlog.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/runlog.js'), 'utf8'), sandbox);
 const { banner, text, line, stat, key } = sandbox.window.BinderRunLog;
 const tz = 'America/Vancouver';
 

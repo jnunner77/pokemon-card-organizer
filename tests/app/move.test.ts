@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/move.js is a plain browser script; load it the way the page does.
 type Spot = { page: number; slot: number };
@@ -9,7 +10,7 @@ type Card = { id: string; page?: number | null; slot?: number | null };
 type Unit = string | string[];
 type Plan = (pockets: number | null, cards: Card[], ids: Unit[], at: Spot | null, o?: { joins?: (unit: string[], occupants: string[]) => boolean }) => { moves: ({ id: string } & (Spot | { page: null; slot: null }))[]; shifted: number };
 const sandbox = { window: {} as { BinderMove: { plan: Plan; end: (pockets: number | null, cards: Card[], ids: Unit[]) => Spot | null; target: (ids: string[], current: string | null, last: string | null) => string | null } } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/move.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/move.js'), 'utf8'), sandbox);
 const { plan, end, target } = sandbox.window.BinderMove;
 const c = (id: string, page: number, slot: number) => ({ id, page, slot });
 

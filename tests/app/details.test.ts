@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import request from './support/request.ts';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { expect } from './support/expect.ts';
 import { createApp, createCardLookups } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { DETAILS_VERSION } from '../../src/domain/cards/attention.ts';
@@ -18,7 +19,7 @@ import { Store } from '../../src/infrastructure/json-store/store.ts';
 retryPolicy.baseMs = 1;
 
 // Real TCGdex responses recorded for these cards (tests/fixtures/tcgdex), replayed by URL.
-const FIXTURES = path.join(__dirname, '../fixtures/tcgdex');
+const FIXTURES = path.join(import.meta.dirname, '../fixtures/tcgdex');
 const API = 'https://api.tcgdex.net/v2/en';
 function replay(calls: string[] = []): Fetcher {
   return async (url) => {
@@ -395,7 +396,7 @@ describe('new cards fill themselves in', () => {
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
   const fakeUpdater = (o: { enabled?: boolean; running?: boolean } = {}) => {
-    const updateCard = vi.fn(async (id: string) => {
+    const updateCard = mock.fn(async (id: string) => {
       store.update('cards', id, { pricing: { source: 'pricecharting', id: '/game/x/y' } });
       return 'updated' as const;
     });
@@ -411,7 +412,7 @@ describe('new cards fill themselves in', () => {
     store.set('cards', 'new2', { name: 'Nidorina', number: '101' });
     store.update('cards', 'old', { notes: 'edited' }); // an existing card being edited isn't new
     await a.idle();
-    expect(updateCard.mock.calls.map((c) => c[0])).toEqual(['new1', 'new2']);
+    expect(updateCard.mock.calls.map((c) => c.arguments[0])).toEqual(['new1', 'new2']);
     expect(store.get('cards', 'new1')).toMatchObject({ set: 'Perfect Order', setCode: 'POR', rarity: 'Double Rare', artist: '5ban Graphics', pricing: { source: 'pricecharting' } });
     expect(store.get('cards', 'new2')).toMatchObject({ details: { result: 'notFound' }, pricing: { source: 'pricecharting' } });
     expect(store.get('cards', 'old')!.details).toBeUndefined();
@@ -428,7 +429,7 @@ describe('new cards fill themselves in', () => {
     // match, as an edit in the drawer would).
     store.set('cards', 'pocket', { name: 'Charizard V', number: '17/172', binderId: 'b', page: 1, slot: 1, details: { source: 'tcgdex', result: 'complete', id: 'base1-87', released: '1999-01-09', checkedAt: new Date().toISOString() } });
     await a.idle();
-    expect(updateCard.mock.calls.map((c) => c[0])).toEqual(['pocket']);
+    expect(updateCard.mock.calls.map((c) => c.arguments[0])).toEqual(['pocket']);
     expect(store.get('cards', 'pocket')).toMatchObject({ set: 'Brilliant Stars', setCode: 'BRS', rarity: 'Ultra Rare', artist: 'N-DESIGN Inc.', released: '2022-02-25', details: { id: 'swsh9-017' } });
     a.stop();
   });
@@ -442,7 +443,7 @@ describe('new cards fill themselves in', () => {
     store.set('cards', 'pairMine', { name: 'Pikachu', number: '51', pricing: { source: 'pricecharting', id: '/mine', linkedBy: 'user', pair: { source: 'tcgplayer', id: '9', linkedBy: 'user' } } });
     const { updater, updateCard } = fakeUpdater();
     const seen: Record<string, unknown> = {};
-    updateCard.mockImplementation(async (id: string) => {
+    updateCard.mock.mockImplementation(async (id: string) => {
       seen[id] = store.get('cards', id)!.pricing ?? null;
       return 'updated' as const;
     });
@@ -539,7 +540,7 @@ describe('lookup routes', () => {
   it('looks a card up for the Add card form, and starts Fill in missing details', async () => {
     const details = new CardDetails({ fetcher: replay() });
     const autofill = new Autofill({ store, details, delayMs: 1 });
-    const app = createApp({ store, assets: new Assets(dir), publicDir: path.join(__dirname, '../../public'), cardLookups: autofill.lookups });
+    const app = createApp({ store, assets: new Assets(dir), publicDir: path.join(import.meta.dirname, '../../public'), cardLookups: autofill.lookups });
     const r = await request(app).get('/api/cards/lookup').query({ name: 'Pikachu', number: '51' }).expect(200);
     expect(r.body.matches.map((m: { setCode: string }) => m.setCode).sort()).toEqual(['30C', 'TEF']);
     await request(app).get('/api/cards/lookup').query({ name: 'Pikachu' }).expect(400);
@@ -551,9 +552,9 @@ describe('lookup routes', () => {
 
   it('uses the TCGdex card a person chose for a card, and prices it', async () => {
     const details = new CardDetails({ fetcher: replay() });
-    const updateCard = vi.fn(async () => 'updated' as const);
+    const updateCard = mock.fn(async () => 'updated' as const);
     const updater = { schedule: () => ({ enabled: true, hour: 5, timeZone: 'UTC' }), running: false, updateCard } as unknown as PriceUpdater;
-    const app = createApp({ store, assets: new Assets(dir), publicDir: path.join(__dirname, '../../public'), cardDatabase: details.database, updater });
+    const app = createApp({ store, assets: new Assets(dir), publicDir: path.join(import.meta.dirname, '../../public'), cardDatabase: details.database, updater });
     store.set('cards', 'a', { name: 'Pikachu', number: '51', details: { source: 'tcgdex', result: 'several', v: DETAILS_VERSION, checkedAt: new Date().toISOString() } });
     const r = await request(app).post('/api/cards/a/details').send({ id: '30th-051' }).expect(200);
     expect(r.body).toMatchObject({ result: 'filled', card: { set: '30th Celebration', setCode: '30C', details: { id: '30th-051' } } });
@@ -563,11 +564,11 @@ describe('lookup routes', () => {
   });
 
   it('answers 503 when lookups are turned off, and 502 when TCGdex is down', async () => {
-    await request(createApp({ store, assets: new Assets(dir), publicDir: path.join(__dirname, '../../public') }))
+    await request(createApp({ store, assets: new Assets(dir), publicDir: path.join(import.meta.dirname, '../../public') }))
       .get('/api/cards/lookup')
       .query({ name: 'Pikachu', number: '51' })
       .expect(503);
-    const app = createApp({ store, assets: new Assets(dir), publicDir: path.join(__dirname, '../../public'), cardDatabase: new CardDetails({ fetcher: down }).database });
+    const app = createApp({ store, assets: new Assets(dir), publicDir: path.join(import.meta.dirname, '../../public'), cardDatabase: new CardDetails({ fetcher: down }).database });
     const r = await request(app).get('/api/cards/lookup').query({ name: 'Pikachu', number: '51' }).expect(502);
     expect(r.body.error).toMatch(/Couldn't reach api\.tcgdex\.net/);
   });

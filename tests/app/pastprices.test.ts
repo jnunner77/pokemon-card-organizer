@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/pastprices.js is a plain browser script; load it the way the page does.
 type Entry = { id: string; date?: string; amount: number; currency?: string; type?: string; auto?: boolean; usd?: number; where?: string; quotes?: Record<string, number>; note?: string; grade?: string };
@@ -13,7 +14,7 @@ type Past = {
 // After blend.js, as the page loads them: each day is worked out by the price method.
 const sandbox = { window: {} as { BinderPastPrices: Past }, Object, Math, Number, Set, String };
 vm.createContext(sandbox);
-for (const f of ['blend.js', 'pastprices.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../public', f), 'utf8'), sandbox);
+for (const f of ['blend.js', 'pastprices.js']) vm.runInContext(fs.readFileSync(path.join(import.meta.dirname, '../../public', f), 'utf8'), sandbox);
 const P = sandbox.window.BinderPastPrices;
 
 // The 30th Celebration Magikarp (a Classic Collection reprint) priced as Paldea Evolved's: from

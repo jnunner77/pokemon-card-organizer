@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/status.js is a plain browser script; load it the way the page does.
 type Card = { id: string; status?: string; placeholder?: boolean; watchlist?: boolean; sale?: object | null };
@@ -16,7 +17,7 @@ type Status = {
   cantSell: (c: Card) => string;
 };
 const sandbox = { window: {} as { BinderStatus: Status } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/status.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/status.js'), 'utf8'), sandbox);
 const { plan, summary, leftAlone, shared, statusOf, ask, cantSell } = sandbox.window.BinderStatus;
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 

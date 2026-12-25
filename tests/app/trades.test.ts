@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/trades.js is a plain browser script; load it the way the page does (after trade.js).
 type Side = { pct: string; cash: string; items: Record<string, unknown>[] };
@@ -47,7 +48,7 @@ type Trades = {
   createSaver: (o: SaverOptions) => Saver;
 };
 const sandbox = { window: {} as { BinderTrades: Trades } };
-for (const f of ['bulkbuy.js', 'language.js', 'trade.js', 'trades.js']) vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public', f), 'utf8'), sandbox);
+for (const f of ['bulkbuy.js', 'language.js', 'trade.js', 'trades.js']) vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public', f), 'utf8'), sandbox);
 const B = sandbox.window.BinderTrades;
 
 const item = (extra: Record<string, unknown> = {}) => ({ key: 'k1', cardId: null, look: null, name: 'Pikachu', grader: 'Raw', grade: '', value: '5', valueFrom: '', pct: '', ...extra });

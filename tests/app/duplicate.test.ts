@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/duplicate.js is a plain browser script; load it the way the page does.
 type Card = { id: string; binderId: string | null; page: number | null; slot: number | null };
@@ -12,7 +13,7 @@ type Dup = {
   plan: (sources: Card[], times: number, binder: (id: string) => { pockets: number | null } | null, cardAt: (b: string, p: number, s: number) => unknown, lastPage: (b: string) => number, o?: { here?: boolean }) => Card[];
 };
 const sandbox = { window: {} as { BinderDuplicate: Dup } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/duplicate.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/duplicate.js'), 'utf8'), sandbox);
 const { MAX, most, count, plan } = sandbox.window.BinderDuplicate;
 
 describe('duplicating cards several times', () => {

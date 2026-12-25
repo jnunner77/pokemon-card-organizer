@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/trade.js is a plain browser script; load it the way the page does.
 type Typed = string | number | null | undefined;
@@ -52,7 +53,7 @@ type SavedItem = { cardId: string | null; look: Look | null; name: string; grade
 type SavedSide = { pct: string; cash: string; items: SavedItem[] };
 const sandbox = { window: {} as { BinderTrade: Trade } };
 // bulkbuy.js and language.js come first, as on the page: trade.js shares amounts out with its allocate and labels cards' languages.
-for (const f of ['bulkbuy.js', 'language.js', 'trade.js']) vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public', f), 'utf8'), sandbox);
+for (const f of ['bulkbuy.js', 'language.js', 'trade.js']) vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public', f), 'utf8'), sandbox);
 const { offered, myCardValue, myCardNote, settle, newCard, recordProblem, recordBody, landings, salesGroups, amount, percent, evaluate, cardTrade, gradeLabel, pctText, pctCell, warnings, missingGradeNote, gradePrice, lookFrom, lookValue, followLook, addCash, restore } = sandbox.window.BinderTrade;
 
 describe('reading what was typed', () => {

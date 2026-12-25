@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/lookup.js is a plain browser script; load it the way the page does.
 interface Card { name: string; set: string; setCode: string | null; number: string; total: number | null; rarity: string | null; artist: string | null }
@@ -11,7 +12,7 @@ const sandbox = {
     BinderLookup: { cardNo: (c: Partial<Card>) => string; printingAfterPrices: (p: (Printing | null)[] | null, pi: number, picked: boolean) => number; draftFields: (c: Partial<Card>, p?: Printing) => Record<string, string>; addTarget: (binders: { id: string }[], openId: string | null, overlayOpen: boolean) => { id: string } | null; addTo: (binders: { id: string }[], openId: string | null, overlayOpen: boolean, chosenId?: string | null) => { id: string } | null; holdKind: (id?: string, find?: string) => string; shouldHold: (activeId?: string, held?: boolean) => boolean; keepAfterBlur: (from: string, to: string) => boolean; keepOnClick: (kind: string) => boolean; binderCard: (c: Partial<Card>, p: Printing | undefined, loc: { binderId: string; page?: number | null; slot?: number | null }, owner: string, at: string) => Record<string, unknown> };
   },
 };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/lookup.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/lookup.js'), 'utf8'), sandbox);
 const { cardNo, printingAfterPrices, draftFields, binderCard, addTarget, addTo, holdKind, shouldHold, keepAfterBlur, keepOnClick } = sandbox.window.BinderLookup;
 
 const charizard: Card = { name: 'Charizard', set: 'Base Set', setCode: 'BS', number: '4', total: 102, rarity: 'Rare', artist: 'Mitsuhiro Arita' };

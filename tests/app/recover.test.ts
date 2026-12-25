@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import request from './support/request.ts';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 import { createAccounts, createApp, createGuests } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
@@ -88,7 +89,7 @@ describe('a save that fails', () => {
 
   it('is answered 503 and logged, so it shows in the problems banner', async () => {
     const store = new Store(dir);
-    const app = createApp({ store, assets: new Assets(dir), log, config: new Config(dir), publicDir: path.join(__dirname, '../../public') });
+    const app = createApp({ store, assets: new Assets(dir), log, config: new Config(dir), publicDir: path.join(import.meta.dirname, '../../public') });
     fs.mkdirSync(path.join(dir, 'db.json'));
     const r = await request(app).put('/api/docs/cards/c1').send(card('Lapras')).expect(503);
     expect(r.body).toMatchObject({ code: 'save_failed', error: expect.stringMatching(/^Couldn't save the ledger/) });

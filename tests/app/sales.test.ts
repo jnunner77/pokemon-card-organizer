@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/sales.js is a plain browser script; load it the way the page does.
 type Split = (total: number, values: (number | null)[], method: 'value' | 'even') => number[];
 const sandbox = { window: {} as { BinderSales: { split: Split; remaining: (total: number, shares: (number | null)[]) => number; record: (o: Record<string, unknown>) => Record<string, unknown>; onSalesTab: (c: { status?: string }, info: unknown) => boolean; withoutSales: <T extends { status?: string }>(cards: T[], infoOf: (c: T) => unknown) => T[] } } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/sales.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/sales.js'), 'utf8'), sandbox);
 const { split, remaining, record, onSalesTab, withoutSales } = sandbox.window.BinderSales;
 const sum = (a: number[]) => Math.round(a.reduce((x, y) => x + y, 0) * 100) / 100;
 

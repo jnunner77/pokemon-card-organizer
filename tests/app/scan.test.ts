@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/scan.js is a plain browser script; load it the way the page does.
 interface Read { number: string | null; code: string | null; lang: 'en' | 'ja' | null; partial: boolean; box: string; queries: string[] }
@@ -37,7 +38,7 @@ const sandbox = {
     };
   },
 };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scan.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/scan.js'), 'utf8'), sandbox);
 const { read, fromReading, fitWithin, claudeState, claudeNotice, claudeWhy, phoneWhy, fromClaude, phoneStatus, inTime, readLead, scanNote, cropRect, toGray, firstAnswer, STRIP, cameraAsk, cameraBasic, cameraTune, cameraNote } = sandbox.window.BinderScan;
 
 describe('reading a card from its text', () => {

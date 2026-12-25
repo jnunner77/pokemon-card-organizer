@@ -3,8 +3,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import request from './support/request.ts';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 import { type Accounts, createAccounts, createApp, createGuests, type Guests } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
@@ -35,7 +36,7 @@ beforeEach(async () => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const makeApp = (extra: Partial<Parameters<typeof createApp>[0]> = {}) =>
-  createApp({ store, assets, accounts, guests, log, config: new Config(dir), publicDir: path.join(__dirname, '../../public'), now: () => new Date(clock), ...extra });
+  createApp({ store, assets, accounts, guests, log, config: new Config(dir), publicDir: path.join(import.meta.dirname, '../../public'), now: () => new Date(clock), ...extra });
 
 const price = (over: Record<string, unknown>) => ({ type: 'market', amount: 10, currency: 'CAD', date: '2026-10-01', at: '2026-10-01T12:00:00Z', ...over });
 

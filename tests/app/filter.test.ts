@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/filter.js is a plain browser script; load it the way the page does.
 type Filters = Partial<{ owners: string[]; set: string; rarity: string; artist: string; status: string; ph: string; yFrom: string; yTo: string; vMin: string; vMax: string }>;
 type Card = Record<string, unknown>;
 const sandbox = { window: {} as { BinderFilter: { count: (f: Filters) => number; match: (c: Card, f: Filters, value: number | null) => boolean } } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/filter.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/filter.js'), 'utf8'), sandbox);
 const { count, match } = sandbox.window.BinderFilter;
 
 const lapras = { name: 'Lapras', set: '30th Celebration', rarity: 'Illustration Rare', status: 'binder', released: '2026-03-14', owner: 'Megan' };

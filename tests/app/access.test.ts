@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/access.js is a plain browser script; load it the way the page does.
 interface BinderAccess {
@@ -12,7 +13,7 @@ interface BinderAccess {
   refusal(me: unknown): string;
 }
 const sandbox = { window: {} as { BinderAccess: BinderAccess } };
-const pub = path.join(__dirname, '../../public');
+const pub = path.join(import.meta.dirname, '../../public');
 vm.runInNewContext(fs.readFileSync(path.join(pub, 'access.js'), 'utf8'), sandbox);
 const A = sandbox.window.BinderAccess;
 

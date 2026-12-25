@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // public/scansets.js is a plain browser script; load it the way the page does.
 interface SetOption { id: string; name: string; code?: string | null }
@@ -19,7 +20,7 @@ const sandbox = {
     };
   },
 };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/scansets.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/scansets.js'), 'utf8'), sandbox);
 const S = sandbox.window.BinderScanSets;
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const sets: SetOption[] = [

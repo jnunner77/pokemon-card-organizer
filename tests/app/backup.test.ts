@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 
 // deploy/backup.sh runs `docker compose exec … tar`; a stand-in `docker` on PATH prints a tiny archive.
 let dir: string;
@@ -25,7 +26,7 @@ afterEach(() => {
 function backup() {
   // A permissive umask, like a typical login shell or cron job.
   return spawnSync('bash', ['-c', 'umask 022; exec deploy/backup.sh "$1"', 'backup', dest], {
-    cwd: path.join(__dirname, '../..'),
+    cwd: path.join(import.meta.dirname, '../..'),
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
     encoding: 'utf8',
   });

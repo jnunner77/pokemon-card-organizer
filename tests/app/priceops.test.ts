@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import request from './support/request.ts';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { expect } from './support/expect.ts';
 import { createApp } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
@@ -13,7 +14,7 @@ type Entry = Record<string, unknown> & { id: string };
 type Ops = { add: Entry[]; update: Entry[]; remove: string[] };
 const sandbox = { window: {} as { BinderPriceOps: { diff: (before: Entry[], after: Entry[]) => Ops } }, JSON, Map, Set };
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../../public/priceops.js'), 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/priceops.js'), 'utf8'), sandbox);
 const { diff } = sandbox.window.BinderPriceOps;
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
@@ -37,7 +38,7 @@ describe('POST /api/cards/:id/prices', () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'binder-priceops-'));
     store = new Store(dir);
-    app = createApp({ store, assets: new Assets(dir), publicDir: path.join(__dirname, '../../public') });
+    app = createApp({ store, assets: new Assets(dir), publicDir: path.join(import.meta.dirname, '../../public') });
     store.set('cards', 'c1', { name: 'Lapras', number: '131', status: 'binder', binderId: null, prices: [entry('a')] });
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
