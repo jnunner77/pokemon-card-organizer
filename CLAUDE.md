@@ -56,7 +56,7 @@ every Agent call; it doesn't plan or write the change itself.
   review the local commits first and push only after a pass. Don't ask GitHub Copilot to review
   pull requests: the owner turned that off.
 - Browser-only logic that's worth testing lives in small plain scripts in `public/` (like
-  `sales.js`, `move.js`, `filter.js`) loaded before `app.js`, with tests in `tests/legacy/` that load them
+  `sales.js`, `move.js`, `filter.js`) loaded before `app.js`, with tests in `tests/app/` that load them
   the same way.
 - Update `README.md` when a feature changes what people see.
 
@@ -109,5 +109,7 @@ every Agent call; it doesn't plan or write the change itself.
 - In `src/`: no non-null assertions (`!`), `any`, or casts except branding ids at trust
   boundaries and typing raw JSON in infrastructure. No runtime dependencies: Node's built-in
   modules only.
-- Tests for `src/` are `node:test` tests in `tests/<layer>/`; the vitest suites in
-  `tests/legacy/` drive the whole app over HTTP and must keep passing.
+- Tests: everything runs on `node:test`. Tests for `src/` are in `tests/<layer>/`; the suites in
+  `tests/app/` drive the whole app over HTTP or load the page's scripts from `public/`, through the
+  helpers in `tests/app/support/` (`expect` matchers and a `request(app)` client), and must keep
+  passing.
