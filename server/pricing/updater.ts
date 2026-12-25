@@ -13,6 +13,8 @@ import { type BlendSettings, type PricePreference, blend } from '../blend.ts';
 import { safely } from '../recover.ts';
 import type { Doc } from '../schema.ts';
 import type { Store } from '#infrastructure/json-store/store.ts';
+import { SiteOut } from '#application/pricing/errors.ts';
+import type { CardOutcome } from '#application/pricing/ports.ts';
 import { pricesDisagree } from '#domain/pricing/disagreement.ts';
 import { catalogProduct, isLinked, keptPair, namesEveryCopyStamp, notOnPriceCharting, pairLinked, type PriceLink, type PricePair, productOf, matchedProducts, relinked, tcgplayerProduct } from '#domain/pricing/links.ts';
 import { otherSite, SITE_NAME as SOURCE_NAME, PRICE_SITES } from '#domain/pricing/products.ts';
@@ -170,7 +172,7 @@ export const NO_TOKEN = "PriceCharting isn't set up: add its API token under Adm
 /** A TCGplayer product the person chose that the card databases don't price (TCGplayer's own pages aren't read). */
 const TCG_NOT_PRICED = "TCGplayer's prices come from the TCGdex card database, which doesn't price this TCGplayer product. Choose the product it names, or the card's PriceCharting product, with Change match.";
 
-export type CardOutcome = 'updated' | 'needsMatch' | 'noPrice' | 'noPicture' | 'failed' | 'skipped' | 'off';
+export type { CardOutcome };
 
 /**
  * What an update does to each card: `all` looks up its blank details, logs today's price and
@@ -230,8 +232,7 @@ export interface RunProblem {
   recoveredAt?: string | null;
 }
 
-/** The site isn't being asked: PriceCharting without its token, or a site refusing or failing during this update. */
-export class SiteOut extends SourceError {}
+export { SiteOut };
 
 /** Where a price can come from: the two sites cards are matched on. */
 type PriceSource = Source;

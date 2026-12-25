@@ -2,6 +2,9 @@ import { norm } from '#domain/catalog/names.ts';
 import { GRADES, isGuideMatch, numberKey, oldAddress, pcUrl, type PcProduct } from '#domain/pricing/pricecharting.ts';
 import fs from 'node:fs';
 import type { ServerLog as Logger } from '#application/logging.ts';
+import { SourceUnavailable } from '#application/catalog/ports.ts';
+import { NoToken, SourcePaused } from '#application/pricing/errors.ts';
+import type { PcUsage } from '#application/pricing/ports.ts';
 import { quietLogger } from '#infrastructure/logging/logger.ts';
 import { type Fetcher, ProductGone, Refused, SourceError, get, releaseDate, retryAfterMs, retryWait } from './sources.ts';
 
@@ -147,14 +150,7 @@ export class PriceGuide {
   }
 }
 
-/** The token is missing: PriceCharting isn't asked. */
-export class NoToken extends SourceError {}
-/**
- * PriceCharting isn't being asked for now: it said too many requests (a cool-down), it kept
- * failing (the circuit breaker), or today's call budget is spent. A Refused, so a running update
- * stops asking it and prices from the other sources meanwhile.
- */
-export class Paused extends Refused {}
+export { NoToken, SourcePaused as Paused };
 
 /** What PriceCharting's API allows (https://www.pricecharting.com/api-documentation#api-limits). */
 export const PC_RULES = {
@@ -194,19 +190,7 @@ export interface PriceChartingOptions {
   cacheMs?: number | undefined;
 }
 
-/** How PriceCharting is being used: shown under Administration → Prices. */
-export interface PcUsage {
-  day: string;
-  calls: number;
-  limit: number;
-  gapMs: number;
-  /** Why it isn't being asked, and until when (a cool-down, the breaker or the budget). */
-  pausedUntil: string | null;
-  pausedWhy: string | null;
-  failuresInARow: number;
-  lastCallAt: string | null;
-  cached: number;
-}
+export type { PcUsage };
 
 const BUSY = [408, 425, 429, 500, 502, 503, 504];
 
@@ -318,7 +302,7 @@ export class PriceCharting {
   /** Wait for PriceCharting's turn: at least gapMs after the last request ended, and only when it isn't paused or out of budget. */
   private async turn() {
     const out = this.out();
-    if (out) throw new Paused(out);
+    if (out) throw new SourcePaused(out);
     const day = this.day();
     if (this.usage.day !== day) this.usage = { day, calls: 0, warned: false };
     const wait = this.last + this.gapMs - this.now();
@@ -370,7 +354,7 @@ export class PriceCharting {
             await new Promise((r) => setTimeout(r, wait));
             continue;
           }
-          throw this.failed(err instanceof SourceError ? err : new SourceError(String(err)));
+          throw this.failed(err instanceof SourceUnavailable ? err : new SourceError(String(err)));
         }
         this.last = this.now();
         const text = await res.text().catch(() => '');
@@ -398,7 +382,7 @@ export class PriceCharting {
           // Too many requests: stop every call for a while, rather than risk the account.
           const asked = retryAfterMs(res.headers.get('retry-after'));
           this.pause(Math.max(this.coolDownMs, asked ?? 0), `PriceCharting said too many requests (429)${why ? `: ${why}` : ''}.`, 'error');
-          throw new Paused(this.paused!.why);
+          throw new SourcePaused(this.paused!.why);
         }
         if (BUSY.includes(res.status)) {
           const wait = retryWait(attempt, res.headers.get('retry-after'));
@@ -420,7 +404,7 @@ export class PriceCharting {
   }
 
   /** A call that failed after its tries: counted toward the breaker. */
-  private failed(err: SourceError): SourceError {
+  private failed(err: SourceUnavailable): SourceUnavailable {
     if (++this.failures >= PC_RULES.breakerAfter) {
       this.pause(this.breakerMs, `PriceCharting failed ${this.failures} times in a row (${err.message}).`, 'error');
       this.failures = 0;

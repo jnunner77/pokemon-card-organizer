@@ -9,6 +9,7 @@ import type { Identity } from '#application/accounts/identity.ts';
 import type { IdentifyGuest } from '#application/guests/identify-guest.ts';
 import type { SignedInGuest } from '#application/guests/state.ts';
 import { atLeast, type Role } from '#domain/accounts/role.ts';
+import { SourceUnavailable } from '#application/catalog/ports.ts';
 import { isSealed } from '#domain/cards/sealed.ts';
 import type { OpenTradeNews } from '#application/open-trades/ports.ts';
 import type { ServerLog } from '#application/logging.ts';
@@ -23,7 +24,6 @@ import type { StreamGate } from '#presentation/http/streams.ts';
 import { z } from 'zod';
 import { quietLogger } from '#infrastructure/logging/logger.ts';
 import type { PriceCharting } from './pricing/pricecharting.ts';
-import { SourceError } from './pricing/sources.ts';
 import type { PriceUpdater, RunProblem, RunSummary } from './pricing/updater.ts';
 import { InvalidDoc, idSchema } from './schema.ts';
 import { HttpError, MUTATING, type Security } from './security.ts';
@@ -447,7 +447,7 @@ export function createExpressApp(o: AppOptions) {
       if (err.retryAfter) res.setHeader('Retry-After', String(err.retryAfter));
     } else if (err instanceof z.ZodError) [status, message] = [400, err.issues[0]?.message ?? 'Invalid request'];
     else if (err instanceof InvalidDoc) [status, message] = [400, err.message];
-    else if (err instanceof SourceError) [status, code, message] = [502, 'upstream_error', err.message];
+    else if (err instanceof SourceUnavailable) [status, code, message] = [502, 'upstream_error', err.message];
     else if (err instanceof NotFound) [status, code, message] = [404, 'not_found', err.message];
     else if (err instanceof SaveFailed) {
       // The disk is full or can't be written: nothing was changed, and it shows in the problems banner.
