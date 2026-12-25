@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { describe, it } from 'node:test';
 import type { Caller } from '#application/access.ts';
 import { err, ok } from '#shared/result.ts';
@@ -54,6 +55,24 @@ describe('backup routes', () => {
     const bad = await fetch(`${base}/restore`, as('admin', json({ hello: 'world' })));
     assert.deepEqual([bad.status, await bad.json()], [400, { error: "format: That file isn't a Pokémon Binder Ledger backup", code: 'invalid_argument' }]);
     assert.deepEqual(asked, [{ actor: 'justin', backup: { hello: 'world' } }]);
+  });
+
+  it('refuses a restore over 200 MB by what it declares, before reading it', async () => {
+    const { base, asked } = await setUp();
+    const { port } = new URL(base);
+    const answer = await new Promise<[number | undefined, unknown]>((resolve, reject) => {
+      const headers = { 'X-Role': 'admin', 'Content-Type': 'application/json', 'Content-Length': String(200 * 1024 * 1024 + 1) };
+      const req = http.request({ host: '127.0.0.1', port, path: '/restore', method: 'POST', headers }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (c: string) => (text += c));
+        res.on('end', () => (req.destroy(), resolve([res.statusCode, JSON.parse(text)])));
+      });
+      req.on('error', reject);
+      req.flushHeaders();
+    });
+    assert.deepEqual(answer, [413, { error: 'That upload is too large', code: 'too_large' }]);
+    assert.deepEqual(asked, []);
   });
 
   it('list, snapshot, download, restore and delete kept copies, for administrators', async () => {

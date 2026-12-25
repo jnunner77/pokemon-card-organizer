@@ -45,3 +45,6 @@ export function sendText(res: ServerResponse, type: string, text: string, filena
   if (filename) res.setHeader('Content-Disposition', attachment(filename));
   res.end(text);
 }
+
+/** A stream cut off because the client went away. */
+export const isPrematureClose = (error: unknown): boolean => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ERR_STREAM_PREMATURE_CLOSE';

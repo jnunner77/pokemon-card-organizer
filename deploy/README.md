@@ -30,6 +30,9 @@ Google's free tier includes 1 GB of outbound traffic a month. Card pictures are 
 
 ### Steps
 
+The server has no runtime dependencies: the Docker image copies the app and installs nothing
+(only the build stage for Scan a card's reader runs `npm ci`), so it needs no packages at run time.
+
 On the VM (`gcloud compute ssh boards --zone=us-central1-a --tunnel-through-iap`):
 
 1. **Get the code and set the first password.**

@@ -1,9 +1,10 @@
 # Working in this repository
 
 Pokémon Binder Ledger: a TypeScript server on plain Node 22.18+ with a plain-JavaScript page
-(`public/`). The server is moving into an onion architecture in `src/` (shared, domain,
-application, infrastructure, presentation); what hasn't moved yet still runs on Express in
-`server/`. See `README.md` for features and the architecture, and `deploy/README.md` for hosting.
+(`public/`). The server is an onion architecture in `src/` (shared, domain, application,
+infrastructure, presentation) with no runtime dependencies; the request pipeline (rate limits,
+sign-in gate, static files) is `src/presentation/http/pipeline/`. See `README.md` for features and
+the architecture, and `deploy/README.md` for hosting.
 
 ## Tickets first
 
@@ -87,7 +88,7 @@ every Agent call; it doesn't plan or write the change itself.
     places that know the concrete classes.
 - Logging goes through the `ServerLog` port (`src/application/logging.ts`); the logger itself is
   `src/infrastructure/logging/logger.ts`, and administrators' settings are the `AdminSettingsStore`
-  port (admin.json). The Express code uses the same port and adapters.
+  port (admin.json).
 - Every change the layered routes make (the ledger's documents, price entries, sorting a binder,
   moving cards, a card's details filled in, a master set's binder and cards, the price update's
   cards, exchange rate, rebuild and purge) runs as one unit of
@@ -106,8 +107,7 @@ every Agent call; it doesn't plan or write the change itself.
 - Use `.ts` extensions in imports and only erasable syntax (no `enum`, `namespace` or constructor
   parameter properties): Node runs the TypeScript directly.
 - In `src/`: no non-null assertions (`!`), `any`, or casts except branding ids at trust
-  boundaries and typing raw JSON in infrastructure. No new runtime dependencies there: Node's
-  built-in modules only (the `qrcode` package stays in infrastructure until the request pipeline
-  moves).
+  boundaries and typing raw JSON in infrastructure. No runtime dependencies: Node's built-in
+  modules only.
 - Tests for `src/` are `node:test` tests in `tests/<layer>/`; the vitest suites in
   `tests/legacy/` drive the whole app over HTTP and must keep passing.

@@ -25,7 +25,7 @@ import { readJsonBody } from '../http/body.ts';
 import type { CallerResolver, IdentityResolver } from '../http/caller.ts';
 import type { ClientResolver } from '../http/client.ts';
 import { accessFailure, badRequest, bodyFailure } from '../http/errors.ts';
-import { attachment, type Failure, sendFailure, sendJson, sendNoContent } from '../http/respond.ts';
+import { attachment, type Failure, isPrematureClose, sendFailure, sendJson, sendNoContent } from '../http/respond.ts';
 import { Router } from '../http/router.ts';
 import { adminFailure } from './errors.ts';
 import { parseLogQuery } from './parse.ts';
@@ -68,7 +68,6 @@ const queryOf = (req: IncomingMessage): URLSearchParams => {
   const at = url.indexOf('?');
   return new URLSearchParams(at < 0 ? '' : url.slice(at + 1));
 };
-const isPrematureClose = (error: unknown): boolean => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ERR_STREAM_PREMATURE_CLOSE';
 const NO_SUCH_LOG: Failure = { status: 404, code: 'not_found', message: 'No such log file' };
 
 /**

@@ -7,7 +7,8 @@ import { createAccounts, createApp, createGuests } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
 import { Logger } from '../../src/infrastructure/logging/logger.ts';
-import { readJson, safely } from '../../server/recover.ts';
+import { safely } from '../../src/application/safely.ts';
+import { readJson } from '../../src/infrastructure/json-store/damaged.ts';
 import { SaveFailed, Store } from '../../src/infrastructure/json-store/store.ts';
 
 // Recovering instead of stopping: damaged files set aside (the ledger loaded from its newest good

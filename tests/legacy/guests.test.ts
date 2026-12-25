@@ -9,7 +9,7 @@ import { type Accounts, createAccounts, createApp, createGuests, type Guests } f
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
 import { Logger } from '../../src/infrastructure/logging/logger.ts';
-import { Security } from '../../server/security.ts';
+import { Security } from '../../src/presentation/http/pipeline/security.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
 
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('a photo')]);
@@ -68,7 +68,7 @@ async function guest(app: ReturnType<typeof makeApp>, name: string, contact: str
 /** A guest page's live updates (GET /api/guest/events): the lists of cards as they arrive. */
 async function listen(app: ReturnType<typeof makeApp>, loginResponse: request.Response) {
   const cookie = String(loginResponse.headers['set-cookie']?.[0] ?? '').split(';')[0];
-  const server = app.listen(0, '127.0.0.1');
+  const server = http.createServer(app).listen(0, '127.0.0.1');
   await new Promise((ok) => server.once('listening', ok));
   const { port } = server.address() as AddressInfo;
   const res = await new Promise<http.IncomingMessage>((ok, bad) => http.get({ host: '127.0.0.1', port, path: '/api/guest/events', headers: { cookie } }, ok).on('error', bad));
