@@ -6,7 +6,7 @@ import type { Failure } from './respond.ts';
  * the function that releases it), or the answer to refuse it with. `key` counts it against that
  * caller (a guest) rather than their address.
  */
-export type StreamGate = (req: IncomingMessage, res: ServerResponse, key: string) => { readonly release: () => void } | { readonly refused: Failure };
+export type StreamGate = (req: IncomingMessage, res: ServerResponse, key?: string) => { readonly release: () => void } | { readonly refused: Failure };
 
 /** No limit. */
 export const openGate: StreamGate = () => ({ release: () => {} });

@@ -88,3 +88,9 @@ export interface OffsiteRecord {
 export interface ServerRuntime {
   info(): { readonly node: string; readonly uptimeSeconds: number; readonly startedAt: Date };
 }
+
+/** Addresses the request pipeline has blocked, for Administration → Security. */
+export interface AddressBlocks {
+  /** Forget an address's block; false when it wasn't blocked. */
+  unban(ip: string): boolean;
+}
