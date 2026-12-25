@@ -81,6 +81,35 @@ export function namesFeature(text: string, feature: string): boolean {
   return !!norm(f) && norm(t).includes(norm(f));
 }
 
+/** A stamp that marks a whole anniversary release ("30th-anniversary", "25th-celebration"). */
+const RELEASE_STAMP = /^\d+th-(?:anniversary|celebration)$/;
+
+/**
+ * The anniversary stamps every copy of the card has (30th Celebration's cards), which therefore
+ * don't set any copy apart. None for a card without a variant list.
+ */
+export function everyCopyStamps(c: TcgdexCard): string[] {
+  const [first, ...rest] = c.variants_detailed ?? [];
+  return [...new Set(first?.stamp ?? [])].filter((s) => RELEASE_STAMP.test(s) && rest.every((v) => (v.stamp ?? []).includes(s)));
+}
+
+/**
+ * A Variant text without the words of the stamps it names (and "stamp" or "stamped" with them), the
+ * other words as written; unchanged when it names none.
+ */
+export function withoutStamps(text: unknown, stamps: readonly string[]): string {
+  const v = String(text ?? '');
+  const named = stamps.filter((s) => namesFeature(v, s));
+  if (!named.length) return v;
+  // The stamp's words, however they're joined ("30th Anniversary", "30th-anniversary").
+  const rest = named.reduce((out, s) => out.replace(new RegExp(s.split('-').join('[^a-z0-9]*'), 'gi'), ' '), v);
+  return rest
+    .replace(/\bstamp(?:ed)?\b/gi, ' ')
+    .split(/\s+/)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w))
+    .join(' ');
+}
+
 /**
  * Words in a Variant that only say which of the plain printings it is, or describe the card itself
  * ("Full Art", "Holo Rare": its own number, not another printing of it).

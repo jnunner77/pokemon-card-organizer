@@ -7,6 +7,7 @@
 
 import type { AnyCardPrices, AnyCardPricing, AnyCardToPrice, LookupPrinting } from '#application/catalog/ports.ts';
 import { numberWithTotal } from '#domain/catalog/any-card.ts';
+import { everyCopyStamps } from '#domain/catalog/printings.ts';
 import { mapRarity } from '#domain/catalog/rarity.ts';
 import { tcgplayerUrl } from '#domain/catalog/tcgplayer.ts';
 import { blend } from '../blend.ts';
@@ -99,11 +100,12 @@ export class TodaysPrices implements AnyCardPricing {
       if (result.failed) notes.push(`No PriceCharting prices: ${result.reason}`);
     }
 
+    const stamps = everyCopyStamps(td);
     const printings = base.map((p): { printing: LookupPrinting; product: string | null } => {
       const card = { name: td.name, number: td.localId, set: td.set.name, variant: p.variant };
-      let pc = asked ? (chooseMatch(card, products).match as PcProduct | null) : null;
+      let pc = asked ? (chooseMatch(card, products, stamps).match as PcProduct | null) : null;
       // A reprint sub-set's card (30th Classic Collection) is PriceCharting's under the set it belongs to (30th Celebration).
-      if (asked && !pc && parentSet) pc = chooseMatch({ ...card, set: parentSet }, products).match as PcProduct | null;
+      if (asked && !pc && parentSet) pc = chooseMatch({ ...card, set: parentSet }, products, stamps).match as PcProduct | null;
       const quotes: Record<string, number> = {};
       if (pc?.usd != null) quotes.pricecharting = pc.usd;
       if (p.tcgplayer) quotes.tcgplayer = p.tcgplayer.usd;

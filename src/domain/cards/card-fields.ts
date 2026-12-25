@@ -52,6 +52,8 @@ const pair = loose({
   off: nullish(bool),
   checkedAt: optText(40),
   error: optText(500),
+  /** PriceCharting was looked for without the stamp every copy has, so it isn't searched early again. */
+  stampRead: nullish(bool),
 });
 
 export const PRICE_PREFERENCES = ['tcgplayer'] as const;
