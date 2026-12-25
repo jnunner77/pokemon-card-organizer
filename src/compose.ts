@@ -62,6 +62,7 @@ import { CreateMasterSet } from '#application/catalog/create-master-set.ts';
 import type { CatalogDeps } from '#application/catalog/deps.ts';
 import { FillCardDetails } from '#application/catalog/fill-card-details.ts';
 import { FillEveryCard } from '#application/catalog/fill-every-card.ts';
+import { ListCardSets } from '#application/catalog/list-card-sets.ts';
 import { ListMasterSetSets } from '#application/catalog/list-master-set-sets.ts';
 import { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
 import { JapaneseCatalog } from '#application/catalog/japanese-catalog.ts';
@@ -72,6 +73,7 @@ import type { CardDatabase, CardPhotoReader, CardPricing, JapaneseIndexStore, Ph
 import { PreviewMasterSet } from '#application/catalog/preview-master-set.ts';
 import { RefreshJapaneseCatalog } from '#application/catalog/refresh-japanese-catalog.ts';
 import { SearchAnyCard } from '#application/catalog/search-any-card.ts';
+import { SearchCardsInSets } from '#application/catalog/search-cards-in-sets.ts';
 import { RefreshSealedIndex } from '#application/catalog/refresh-sealed-index.ts';
 import { SealedIndex } from '#application/catalog/sealed-index.ts';
 import { SearchAllSealedProducts } from '#application/catalog/search-all-sealed-products.ts';
@@ -492,6 +494,8 @@ export function createCardLookups(o: CreateCardLookupsOptions) {
     /** Build and refresh the sealed product indexes; started by main.ts. */
     refreshSealedIndexes,
     searchAnyCard: new SearchAnyCard(deps),
+    searchCardsInSets: new SearchCardsInSets(deps),
+    listCardSets: new ListCardSets(deps),
     showAnyCard: new ShowAnyCard(deps),
     showAnyCardDetails: new ShowAnyCardDetails(deps),
     listMasterSetSets: new ListMasterSetSets(deps),

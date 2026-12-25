@@ -66,6 +66,11 @@ export class JapaneseCatalog {
     return this.#flat;
   }
 
+  /** The cards of these sets, each set once; a set that isn't in the index has none. */
+  entriesIn(groupIds: readonly number[]): readonly JapaneseEntry[] {
+    return [...new Set(groupIds)].flatMap((id) => this.#sets.get(id)?.entries ?? []);
+  }
+
   entry(groupId: number, productId: number): JapaneseEntry | null {
     return this.#sets.get(groupId)?.entries.find((e) => e.card.productId === productId) ?? null;
   }

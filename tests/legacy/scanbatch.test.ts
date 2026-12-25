@@ -4,12 +4,13 @@ import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 // public/scanbatch.js is a plain browser script; load it the way the page does.
-interface Hit { id: string }
+interface Hit { id: string; name?: string; set?: string; number?: string; card?: unknown }
 interface Row {
   key: string; state: string; read: string; by: string; why: string; lang: string | null; queries: string[]; box: string;
   hits: Hit[]; pick: Hit | null; copy?: boolean; card?: unknown; error: string; printings: unknown[] | null; pi: number;
+  number: string | null; every: string | null; scoped: boolean;
 }
-interface Reading { read: string; lang: 'en' | 'ja' | null; partial: boolean; box: string; queries: string[] }
+interface Reading { number?: string | null; read: string; lang: 'en' | 'ja' | null; partial: boolean; box: string; queries: string[] }
 interface Counts { total: number; found: number; busy: number; attention: number }
 interface Pocket { page: number | null; slot: number | null }
 const sandbox = {
@@ -18,7 +19,12 @@ const sandbox = {
       MAX: number;
       row: (key: string) => Row;
       afterRead: (r: Row, reading: Reading, by: string, why: string) => Row;
-      afterSearch: (r: Row, ans: { query: string; hits: Hit[]; error: string }, max?: number) => Row;
+      afterSearch: (r: Row, ans: { query: string; hits: Hit[]; error: string }, max?: number, scoped?: boolean) => Row;
+      plainAt: (hits: Hit[]) => number;
+      reopen: (r: Row) => Row;
+      widen: (r: Row, sets: string) => Row;
+      widened: (r: Row, sets: string) => boolean;
+      chooseText: (r: Row) => string;
       choose: (r: Row, i: number) => Row;
       retype: (r: Row, text: string) => Row;
       counts: (rows: Row[]) => Counts;
@@ -237,5 +243,65 @@ describe('copies of a row', () => {
     const rows = Array.from({ length: B.MAX }, (_, i) => (i ? B.copyRow(found('a', []), 'k' + i) : found('a', [])) as Row);
     expect(B.counts(rows)).toMatchObject({ total: 50, found: 50, attention: 0 });
     expect(B.allReady(rows, true)).toBe(true);
+  });
+});
+
+describe('a row searched in the chosen sets', () => {
+  const hit = (id: string, name = 'Pikachu', number = '025', set = '151'): Hit => ({ id, name, number, set });
+  const searching = (number: string | null = '199/165'): Row => B.afterRead(B.row('a'), reading({ number }), 'claude', '');
+  const ans = (query: string, hits: Hit[]) => ({ query, hits, error: '' });
+
+  it('is offered to tap, never picked, when only the name matches', () => {
+    const r = B.afterSearch(searching(), ans('Charizard ex', [hit('x')]), undefined, true);
+    expect(r).toMatchObject({ state: 'choose', pick: null, scoped: true });
+    expect(B.chooseText(r)).toBe("The number read isn't in these sets, only the name matches. Tap it if it's yours.");
+    // The number matched, nothing read, or every set searched: one match is picked.
+    expect(B.afterSearch(searching(), ans('MEW 199/165', [hit('x')]), undefined, true).state).toBe('found');
+    expect(B.afterSearch(searching(null), ans('Charizard ex', [hit('x')]), undefined, true).state).toBe('found');
+    expect(B.afterSearch(searching(), ans('Charizard ex', [hit('x')])).state).toBe('found');
+    expect(B.chooseText(B.afterSearch(searching(), ans('199/165', [hit('x'), hit('y', 'Mew')]), undefined, true))).toBe('2 cards match. Tap yours.');
+  });
+
+  it('remembers it was scoped when nothing matches or the search fails', () => {
+    expect(B.afterSearch(searching(), ans('x', []), undefined, true)).toMatchObject({ state: 'none', scoped: true });
+    expect(B.afterSearch(searching(), { query: 'x', hits: [], error: 'down' }, undefined, true)).toMatchObject({ state: 'failed', scoped: true });
+  });
+
+  it('picks the plain card among its pattern versions, first', () => {
+    const balls = [hit('b', 'Pikachu (Poke Ball Pattern)'), hit('a'), hit('c', 'Pikachu (Master Ball Pattern)')];
+    expect(B.plainAt(balls)).toBe(1);
+    const r = B.afterSearch(searching(null), ans('pikachu', balls), 2);
+    expect(r).toMatchObject({ state: 'found', pick: { id: 'a' } });
+    expect(r.hits.map(h => h.id)).toEqual(['a', 'b']);
+    expect(B.plainAt([hit('a'), hit('b', 'Pikachu ex')])).toBe(-1);
+    expect(B.plainAt([hit('a'), hit('b', 'Pikachu (Promo)', '026')])).toBe(-1);
+    expect(B.plainAt([hit('a'), hit('b', 'Pikachu (Promo)', '025', 'Other')])).toBe(-1);
+    expect(B.plainAt([hit('a'), hit('b')])).toBe(-1);
+    expect(B.plainAt([hit('a')])).toBe(-1);
+    expect(B.plainAt([{ ...hit('a'), card: {} }, { ...hit('b', 'Pikachu (Promo)'), card: {} }])).toBe(-1);
+  });
+
+  it('can go back to choosing when there were other matches', () => {
+    const r = B.choose(B.afterSearch(searching(null), ans('x', [hit('a'), hit('b', 'Mew')])), 1);
+    expect(B.reopen({ ...r, printings: [1], pi: 1, card: {} })).toMatchObject({ state: 'choose', pick: null, card: null, printings: null, pi: 0 });
+    const one = B.afterSearch(searching(null), ans('x', [hit('a')]));
+    expect(B.reopen(one)).toBe(one);
+  });
+
+  it('is searched again in every set, for what was read or what its box says now', () => {
+    const none = B.afterSearch(searching(), ans('199/165', []), undefined, true);
+    const w = B.widen(none, '&sets=sv07');
+    expect(w).toMatchObject({ state: 'searching', every: '&sets=sv07', hits: [], pick: null, queries: ['MEW 199/165', '199/165'] });
+    expect(B.widen({ ...none, box: '  ' }, '').queries).toEqual(none.queries);
+    expect(B.widen({ ...none, box: ' Charizard ' }, '').queries).toEqual(['Charizard']);
+    expect(B.retype(w, 'Mew')).toMatchObject({ every: '&sets=sv07', number: null });
+  });
+
+  it('keeps searching every set only while the chosen sets stay the same', () => {
+    expect(B.widened(B.row('a'), '')).toBe(false);
+    const w = B.retype(B.widen(B.afterSearch(searching(), ans('199/165', []), undefined, true), '&sets=sv07'), 'Mew');
+    expect(B.widened(w, '&sets=sv07')).toBe(true);
+    expect(B.widened(w, '&sets=sv07%2Csv03')).toBe(false);
+    expect(B.widened(w, '')).toBe(false);
   });
 });

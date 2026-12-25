@@ -173,8 +173,8 @@
    * A card looked up in the card database, as the trade keeps it: from the search hit ({id, name,
    * set, number, total, thumb}) and the card's prices ({printings:[{label, variant, price:{cad},
    * pricecharting:{grades:[{label, cad}]}}]}). Each printing keeps its variant (for the card a
-   * recorded trade adds), price and graded prices in CAD; the one shown first is the first with a
-   * price (the regular card comes first).
+   * recorded trade adds), price and graded prices in CAD; the one shown first is the first, the base
+   * printing (the card database's answer lists it first), priced or not.
    */
   function lookFrom(hit, card) {
     const h = hit || {}, num = h.total && /^\d+$/.test(String(h.number)) ? `${h.number}/${h.total}` : String(h.number ?? "");
@@ -183,8 +183,7 @@
       cad: typeof p?.price?.cad === "number" ? p.price.cad : null,
       grades: (Array.isArray(p?.pricecharting?.grades) ? p.pricecharting.grades : []).filter(g => g && typeof g.cad === "number").map(g => ({ label: String(g.label ?? ""), cad: g.cad })),
     }));
-    const first = printings.findIndex(p => p.cad != null);
-    return { id: String(h.id ?? ""), name: String(h.name ?? ""), set: String(h.set ?? ""), number: num, thumb: String(h.thumb ?? ""), printings, pi: first < 0 ? 0 : first };
+    return { id: String(h.id ?? ""), name: String(h.name ?? ""), set: String(h.set ?? ""), number: num, thumb: String(h.thumb ?? ""), printings, pi: 0 };
   }
 
   /**

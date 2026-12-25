@@ -8,11 +8,11 @@ interface Card { name: string; set: string; setCode: string | null; number: stri
 interface Printing { variant: string; price: { cad: number } | null }
 const sandbox = {
   window: {} as {
-    BinderLookup: { cardNo: (c: Partial<Card>) => string; firstPrinting: (p: (Printing | null)[] | null) => number; printingAfterPrices: (p: (Printing | null)[] | null, pi: number, picked: boolean) => number; draftFields: (c: Partial<Card>, p?: Printing) => Record<string, string>; addTarget: (binders: { id: string }[], openId: string | null, overlayOpen: boolean) => { id: string } | null; addTo: (binders: { id: string }[], openId: string | null, overlayOpen: boolean, chosenId?: string | null) => { id: string } | null; holdKind: (id?: string, find?: string) => string; shouldHold: (activeId?: string, held?: boolean) => boolean; keepAfterBlur: (from: string, to: string) => boolean; keepOnClick: (kind: string) => boolean; binderCard: (c: Partial<Card>, p: Printing | undefined, loc: { binderId: string; page?: number | null; slot?: number | null }, owner: string, at: string) => Record<string, unknown> };
+    BinderLookup: { cardNo: (c: Partial<Card>) => string; printingAfterPrices: (p: (Printing | null)[] | null, pi: number, picked: boolean) => number; draftFields: (c: Partial<Card>, p?: Printing) => Record<string, string>; addTarget: (binders: { id: string }[], openId: string | null, overlayOpen: boolean) => { id: string } | null; addTo: (binders: { id: string }[], openId: string | null, overlayOpen: boolean, chosenId?: string | null) => { id: string } | null; holdKind: (id?: string, find?: string) => string; shouldHold: (activeId?: string, held?: boolean) => boolean; keepAfterBlur: (from: string, to: string) => boolean; keepOnClick: (kind: string) => boolean; binderCard: (c: Partial<Card>, p: Printing | undefined, loc: { binderId: string; page?: number | null; slot?: number | null }, owner: string, at: string) => Record<string, unknown> };
   },
 };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/lookup.js'), 'utf8'), sandbox);
-const { cardNo, firstPrinting, printingAfterPrices, draftFields, binderCard, addTarget, addTo, holdKind, shouldHold, keepAfterBlur, keepOnClick } = sandbox.window.BinderLookup;
+const { cardNo, printingAfterPrices, draftFields, binderCard, addTarget, addTo, holdKind, shouldHold, keepAfterBlur, keepOnClick } = sandbox.window.BinderLookup;
 
 const charizard: Card = { name: 'Charizard', set: 'Base Set', setCode: 'BS', number: '4', total: 102, rarity: 'Rare', artist: 'Mitsuhiro Arita' };
 
@@ -24,22 +24,13 @@ describe('a card from the card database, on the page', () => {
     expect(cardNo({ number: '12', total: null })).toBe('12');
   });
 
-  it('shows the first priced printing first', () => {
-    const p = (cad: number | null): Printing => ({ variant: '', price: cad == null ? null : { cad } });
-    expect(firstPrinting([p(5), p(9)])).toBe(0);
-    expect(firstPrinting([p(null), p(9)])).toBe(1);
-    expect(firstPrinting([p(null), p(null)])).toBe(0);
-    expect(firstPrinting([])).toBe(0);
-    expect(firstPrinting(null)).toBe(0);
-  });
-
-  it('keeps a printing picked before prices arrived, and otherwise shows the first priced one', () => {
+  it('keeps a printing picked before prices arrived, and otherwise shows the first, priced or not', () => {
     const p = (cad: number | null): Printing => ({ variant: '', price: cad == null ? null : { cad } });
     const list = [p(null), p(null), p(9)];
     expect(printingAfterPrices(list, 1, true)).toBe(1);
-    expect(printingAfterPrices(list, 1, false)).toBe(2);
-    expect(printingAfterPrices(list, 5, true)).toBe(2);
-    expect(printingAfterPrices(list, -1, true)).toBe(2);
+    expect(printingAfterPrices(list, 1, false)).toBe(0);
+    expect(printingAfterPrices(list, 5, true)).toBe(0);
+    expect(printingAfterPrices(list, -1, true)).toBe(0);
     expect(printingAfterPrices([p(null), p(null)], 0, false)).toBe(0);
     expect(printingAfterPrices(null, 0, false)).toBe(0);
   });

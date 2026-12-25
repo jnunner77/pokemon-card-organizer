@@ -1,5 +1,5 @@
 /* Find a card → Any card: a card from the card database (src/application/catalog/show-any-card.ts)
-   as the page shows it and adds it. Its number as printed ("4/102"), which printing to show first (and which once prices arrive),
+   as the page shows it and adds it. Its number as printed ("4/102"), which printing to show once prices arrive (the first is the base printing),
    and the new card's fields for Add to a binder (and the whole card for the next empty pocket of the binder chosen, the open one to start with).
    A plain script: the page uses window.BinderLookup, and the tests load it the same way. */
 (function (root) {
@@ -8,15 +8,10 @@
   /* "4" of 102 → "4/102"; a promo's "SWSH050", or a card with no set size, as it is. */
   const cardNo = c => (c.total && /^\d+$/.test(String(c.number)) ? `${c.number}/${c.total}` : String(c.number ?? ""));
 
-  /* The printing to show first: the first one with a price (the regular card comes first), else the first. */
-  function firstPrinting(printings) {
-    const i = (printings || []).findIndex(p => p && p.price);
-    return i < 0 ? 0 : i;
-  }
-
-  /* The printing to show once prices arrive: the one picked meanwhile, if it's still there; else the first priced. */
+  /* The printing to show once prices arrive: the one picked meanwhile, if it's still there; else the first, the base printing
+     (the card database's answer lists it first, priced or not). */
   function printingAfterPrices(printings, pi, picked) {
-    return picked && Number.isInteger(pi) && pi >= 0 && pi < (printings || []).length ? pi : firstPrinting(printings);
+    return picked && Number.isInteger(pi) && pi >= 0 && pi < (printings || []).length ? pi : 0;
   }
 
   /* The new card's fields for Add to a binder: the card, as the printing chosen. */
@@ -84,5 +79,5 @@
     return kind === "chooser" || kind === "add";
   }
 
-  root.BinderLookup = { cardNo, firstPrinting, printingAfterPrices, draftFields, binderCard, addTarget, addTo, holdKind, shouldHold, keepAfterBlur, keepOnClick };
+  root.BinderLookup = { cardNo, printingAfterPrices, draftFields, binderCard, addTarget, addTo, holdKind, shouldHold, keepAfterBlur, keepOnClick };
 })(typeof window !== "undefined" ? window : globalThis);
