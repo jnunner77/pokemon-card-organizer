@@ -369,6 +369,27 @@ try {
   await g.locator('#lbCap').getByText('Pikachu').waitFor();
   await g.locator('#lbCap').getByText('Show binder · Page 1 · Pocket 5').waitFor();
   await g.getByRole('button', { name: 'Close full screen' }).click();
+  // Filters: narrow by price (nothing matches), clear from the empty state, then filter again and clear from the panel.
+  await g.locator('#gQuery').fill('');
+  await g.locator('#gFiltBtn').click();
+  await g.locator('#gfPMin').fill('10');
+  await g.getByText('No cards match these filters.').waitFor();
+  await g.locator('#gFiltBtn').filter({ hasText: 'Filters · 1' }).waitFor();
+  const gFiltOverflow = await g.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (gFiltOverflow > 1) fail(`phone guest page with filters open scrolls sideways by ${gFiltOverflow}px`);
+  await g.locator('.empty-state [data-gclear]').click();
+  await g.locator('.gcard').filter({ hasText: 'Pikachu' }).waitFor();
+  // One set, one year and no more: nothing to choose, so those fields stay hidden; price shows at 16px.
+  if (await g.locator('[data-gff="set"]').isVisible()) fail('the Set filter shows with a single set');
+  if (await g.locator('[data-gff="year"]').isVisible()) fail('the Released filter shows with fewer than two years');
+  const priceSize = await g.locator('#gfPMin').evaluate(el => getComputedStyle(el).fontSize);
+  if (priceSize !== '16px') fail(`phone price filter is ${priceSize}, not 16px (iOS zooms in below that)`);
+  // The price filter goes by what the guest sees: $5, though the market value is $4.20.
+  await g.locator('#gfPMin').fill('5');
+  await g.locator('#gCount').filter({ hasText: '1 of 1 card match' }).waitFor();
+  await g.locator('#gFilters [data-gclear]').click();
+  await g.locator('#gFiltBtn').filter({ hasText: /^Filters$/ }).waitFor();
+  await g.locator('#gFiltBtn').click();
   // The Binders view: the card in its pocket, and nothing else.
   await g.locator('[data-gview="binders"]').click();
   const pocket = g.locator('#gBinderView .pocket[data-gi]');
