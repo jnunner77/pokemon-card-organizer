@@ -2,13 +2,13 @@ import type { TcgGroupContents } from '#domain/catalog/tcgplayer.ts';
 import type { Fields } from '#domain/ledger/document.ts';
 import type { CatalogQuote } from '#domain/pricing/catalog-quote.ts';
 import type { PcProduct } from '#domain/pricing/pricecharting.ts';
+import type { CardOutcome } from '#domain/pricing/run.ts';
 import type { TcgplayerCard, TcgplayerQuote } from '#domain/pricing/tcgplayer-products.ts';
 
 // What pricing cards needs from outside: PriceCharting, the card database's prices, TCGplayer's
 // catalog, the exchange rate, and the daily price update.
 
-/** What happened when a card was priced. */
-export type CardOutcome = 'updated' | 'needsMatch' | 'noPrice' | 'noPicture' | 'failed' | 'skipped' | 'off';
+export type { CardOutcome };
 
 /** How PriceCharting is being used: shown under Administration → Prices. */
 export interface PcUsage {

@@ -27,6 +27,14 @@ import type { PriceBlend, PricePreference } from '#domain/pricing/price-method.t
 import type { Candidate, PriceSite as Source, Quote } from '#domain/pricing/products.ts';
 import type { TcgplayerCard as TcgCsvCard, TcgplayerQuote as TcgCsvQuote } from '#domain/pricing/tcgplayer-products.ts';
 import { type Fetcher, get, SourceError } from '#infrastructure/http/get.ts';
+import { dayIn, hourIn, keepFrom } from '#domain/pricing/calendar.ts';
+import { thinAutoPrices } from '#domain/pricing/daily-entries.ts';
+import { blank, isGraded, isPricedCard, type PricedCard, preferOf, round2 } from '#domain/pricing/priced-card.ts';
+import { withoutPriceCharting } from '#domain/pricing/purge.ts';
+import { rebuiltPrices, type RebuildSummary } from '#domain/pricing/rebuild.ts';
+import { capital, PriceRuns, type RunProblem, runName, type RunScope, type RunSummary, zeroCounts } from '#domain/pricing/run.ts';
+import { PROGRESS_SAVE_MS } from '#domain/pricing/run-progress.ts';
+import { cardLabel } from '#domain/catalog/details.ts';
 import { BankOfCanada } from '#infrastructure/pricing/bank-of-canada.ts';
 import { PagePriceBlend } from '#infrastructure/pricing/page-price-blend.ts';
 import { NO_PRICE } from '#domain/cards/attention.ts';
@@ -40,38 +48,6 @@ import { NO_PRICE } from '#domain/cards/attention.ts';
 // picture. The card's main product (PriceCharting's when it has one) gives its details; the other
 // site's product, its pair, only gives a price to compare. Entries the person logged themselves are
 // never touched. No site's pages are read.
-
-/** Monday of the week a YYYY-MM-DD date falls in. */
-function weekOf(date: string): string {
-  const t = Date.parse(`${date}T12:00:00Z`);
-  if (Number.isNaN(t)) return '';
-  const day = (new Date(t).getUTCDay() + 6) % 7;
-  return new Date(t - day * 86_400_000).toISOString().slice(0, 10);
-}
-
-/**
- * The price log before today's automatic entry is added: today's earlier automatic entry is
- * dropped (it's replaced), automatic entries from `cutoff` on are all kept, and older ones are
- * thinned to the last one of each week. Entries the person logged are always kept.
- */
-export function thinAutoPrices<P extends { auto?: boolean | null; date?: string | null }>(prices: P[], today: string, cutoff: string): P[] {
-  const lastOfWeek = new Map<string, string>();
-  for (const p of prices) {
-    if (!p.auto || !p.date || p.date >= cutoff) continue;
-    const w = weekOf(p.date);
-    if (p.date > (lastOfWeek.get(w) ?? '')) lastOfWeek.set(w, p.date);
-  }
-  const kept = new Set<string>();
-  return prices.filter((p) => {
-    if (!p.auto) return true;
-    if (!p.date || p.date === today) return false;
-    if (p.date >= cutoff) return true;
-    // one entry per week, even if two share that week's last date
-    if (lastOfWeek.get(weekOf(p.date)) !== p.date || kept.has(p.date)) return false;
-    kept.add(p.date);
-    return true;
-  });
-}
 
 export interface UpdaterOptions {
   store: Store;
@@ -114,67 +90,7 @@ export interface UpdaterOptions {
   afterPrices?: (() => unknown) | undefined;
 }
 
-/** What rebuilding the past daily prices changes (or changed). */
-export interface RebuildSummary {
-  method: string;
-  /** Cards and daily prices that change. */
-  cards: number;
-  prices: number;
-  /** The collection's value (each card held: its latest daily price, CAD) before and after. */
-  valueBefore: number;
-  valueAfter: number;
-  /** The cards whose latest price changes most. */
-  biggest: { card: string; before: number; after: number }[];
-  /** The copy of the ledger taken first (Administration → Backups), when applied. */
-  copy: string | null;
-}
-
-/**
- * An automatic daily price worked out again from `quotes` by `method`, at that day's own rate (its
- * CAD amount over its US$ price), with a note saying so; null when no source is left or the entry
- * has no US$ price to take the rate from.
- */
-export function repriced<E extends { amount: number; usd?: number | null; where?: string; quotes?: Partial<Record<PriceSource, number>> | null; note?: string }>(
-  blend: PriceBlend,
-  e: E,
-  quotes: Partial<Record<PriceSource, number>>,
-  method: BlendSettings,
-  why: string,
-  prefer: PricePreference | null = null,
-): E | null {
-  const rate = Number(e.usd) > 0 ? e.amount / Number(e.usd) : null;
-  const p = blend.price(quotes, method, prefer);
-  if (!p || !rate) return null;
-  return { ...e, quotes, usd: p.usd, where: p.where, amount: round2(p.usd * rate), note: `Daily update · ${p.summary} at ${rate.toFixed(4)} (${why})` };
-}
-
-type Card = Doc & CardForMatch & {
-  status?: string | null;
-  prices?: PriceEntry[] | null;
-  pricing?: PriceLink | null;
-  officialImageId?: string | null;
-  /** The person said the disagreeing prices are right, for these matches (pricing.disagree.sig). */
-  pricesDisagreeIgnored?: string | null;
-  checksIgnored?: string | null;
-};
-interface PriceEntry {
-  id?: string;
-  at?: string;
-  type: string;
-  amount: number;
-  currency: string;
-  date?: string;
-  where?: string;
-  note?: string;
-  auto?: boolean | null;
-  usd?: number | null;
-  /** Each source's US-dollar price that day; `usd` is the highest. */
-  quotes?: Partial<Record<PriceSource, number>> | null;
-  /** A graded card's price: the PriceCharting grade it is ("PSA 10", "Grade 9"). */
-  grade?: string | null;
-}
-/** Whether the card's price is TCGplayer's alone when it has one (pricing.prefer). */
-const preferOf = (c: { pricing?: { prefer?: string | null } | null }): PricePreference | null => (c.pricing?.prefer === 'tcgplayer' ? 'tcgplayer' : null);
+type Card = Doc & PricedCard;
 /** Part of the error a card keeps while its site has no price for it (a person should pick another product). */
 export { NO_PRICE };
 export { pricesDisagree };
@@ -185,80 +101,21 @@ const TCG_NOT_PRICED = "TCGplayer's prices come from the TCGdex card database, w
 
 export type { CardOutcome };
 
-/**
- * What an update does to each card: `all` looks up its blank details, logs today's price and
- * downloads its picture (the daily update, and Update all cards → Everything, which also looks
- * cards up again that were looked up this week); `prices` only logs prices; `pictures` only
- * pictures the cards without an official picture or with a smaller one, and logs no price.
- */
-export type RunScope = 'all' | 'prices' | 'pictures';
-const RUN_NAME: Record<RunScope, string> = { all: 'price update', prices: 'price update', pictures: 'picture update' };
-const runName = (scope: unknown) => RUN_NAME[(scope as RunScope) in RUN_NAME ? (scope as RunScope) : 'all'];
-/** The run's progress (done, current card) is saved at most this often while it runs. */
-const PROGRESS_SAVE_MS = 15_000;
-const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
-const zeroCounts = (): Record<CardOutcome, number> => ({ updated: 0, needsMatch: 0, noPrice: 0, noPicture: 0, failed: 0, skipped: 0, off: 0 });
-
-export interface RunSummary {
-  reason: 'schedule' | 'manual';
-  /** What it updated (missing on runs from before there was a choice: they were `all`). */
-  scope?: RunScope;
-  date: string;
-  startedAt: string;
-  finishedAt: string;
-  rate: number;
-  rateDate: string | null;
-  counts: Record<CardOutcome, number>;
-  errors: { card: string; error: string }[];
-  /** Sites that weren't used for (part of) the run, and why: they refused our requests or kept failing. */
-  sitesOut?: Partial<Record<Source, string>>;
-  /** A run that didn't get through every card, and how far it got. */
-  ended?: 'interrupted' | 'stopped' | 'failed';
-  done?: number;
-  total?: number;
-}
-
-/**
- * Something that went wrong with an update: the server stopped or crashed during it, it stopped
- * making progress, or it failed partway. Kept in the status (so every page shows it, in red) until
- * someone dismisses it, even after a later update goes fine, so it isn't missed.
- */
-export interface RunProblem {
-  kind: 'interrupted' | 'stalled' | 'failed';
-  title: string;
-  message: string;
-  /** When it was noticed. */
-  at: string;
-  /** The run it happened to (its log is the pricing log from then to `at`). */
-  startedAt: string | null;
-  reason: RunSummary['reason'] | null;
-  done: number;
-  total: number;
-  /** The card it was on, and what it was doing. */
-  card: string | null;
-  step: string | null;
-  /** The server was shut down on purpose (a restart or an update), so the daily run may start again. */
-  graceful?: boolean;
-  /** A stalled run that moved on, or a later update that went through every card. */
-  recoveredAt?: string | null;
-}
-
 export { SiteOut };
 
 /** Where a price can come from: the two sites cards are matched on. */
 type PriceSource = Source;
-/** A graded card (its grader and grade set): priced at PriceCharting's price for its grade. */
-const isGraded = (c: Card) => !!c.grader && String(c.grader).trim() !== 'Raw' && !blank(c.grade);
 /** Looking up any card (Find a card → Any card, server/pricing/any-card.ts) asks PriceCharting only while the day's calls are under this share of its budget. */
 export const LOOKUP_SHARE = 0.75;
 /** How long before the other site is searched again for a card it had no certain match for. */
 const PAIR_RETRY_MS = 7 * 86_400_000;
-const label = (c: Card) => [c.name || 'Unnamed card', c.setCode || c.set, c.number].filter(Boolean).join(' ');
+const label = cardLabel;
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-6);
-const round2 = (n: number) => Math.round(n * 100) / 100;
 /** The card's TCGdex id as kept on its link (TCGdex). */
 const catalogOf = (q: CatalogQuote) => ({ tcgdexId: q.tcgdexId });
-const blank = (v: unknown) => v == null || String(v).trim() === '';
+export { thinAutoPrices };
+export type { RunProblem, RunScope, RunSummary };
+
 export class PriceUpdater implements CardPrices {
   private readonly store: Store;
   private readonly assets: PhotoFiles;
@@ -369,11 +226,11 @@ export class PriceUpdater implements CardPrices {
 
   /** Today's date (YYYY-MM-DD) in the ledger's time zone. */
   today(at = this.now()) {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: this.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+    return dayIn(this.timeZone, at);
   }
 
   private localHour(at = this.now()) {
-    return Number(new Intl.DateTimeFormat('en-CA', { timeZone: this.timeZone, hour: '2-digit', hourCycle: 'h23' }).format(at));
+    return hourIn(this.timeZone, at);
   }
 
   private status(): Doc {
@@ -403,19 +260,9 @@ export class PriceUpdater implements CardPrices {
     setTimeout(guarded, firstMs).unref();
   }
 
-  /**
-   * Whether the daily run hasn't happened yet today: no update finished today, and none started
-   * today except one the server's restart cut short (that one starts again). One that crashed the
-   * server or was stopped isn't started again by itself, so a run that crashes doesn't do it all day.
-   */
+  /** Whether the daily run is still to happen today (PriceRuns.isDue). */
   dueToday(): boolean {
-    const st = this.status();
-    if ((st.lastRun as RunSummary | undefined)?.date === this.today()) return false;
-    // A picture update (kept in lastPictureRun) doesn't count: the day's prices are still to be logged.
-    const startedAt = (st.pricesStartedAt ?? (st.scope === 'pictures' ? undefined : st.startedAt)) as string | undefined;
-    if (!startedAt || this.today(new Date(startedAt)) !== this.today()) return true;
-    const p = st.problem as RunProblem | null | undefined;
-    return !!p && p.kind === 'interrupted' && !!p.graceful && p.startedAt === startedAt;
+    return PriceRuns.reconstitute(this.status()).isDue(this.today(), (at) => this.today(at));
   }
 
   stopScheduler() {
@@ -993,7 +840,7 @@ export class PriceUpdater implements CardPrices {
     if (!fresh || fresh.pricing?.source === 'off') return 'skipped';
     if (link ? !isLinked(fresh.pricing) || fresh.pricing.id !== link.id : isLinked(fresh.pricing)) return 'skipped';
     const date = this.today();
-    const cutoff = this.today(new Date(Date.parse(`${date}T12:00:00Z`) - this.keepDays * 86_400_000));
+    const cutoff = keepFrom(date, this.keepDays, this.timeZone);
     let prices = thinAutoPrices(fresh.prices ?? [], date, cutoff);
     if (best) {
       const { usd, where } = best;
@@ -1131,7 +978,7 @@ export class PriceUpdater implements CardPrices {
     const picked = this.blend.price(quotes, this.priceMethod());
     const fx = rate ?? (Number(this.store.get('settings', 'main')?.usdToCad) || 1.37);
     const date = this.today();
-    const cutoff = this.today(new Date(Date.parse(`${date}T12:00:00Z`) - this.keepDays * 86_400_000));
+    const cutoff = keepFrom(date, this.keepDays, this.timeZone);
     let prices = thinAutoPrices(fresh.prices ?? [], date, cutoff);
     if (picked) {
       prices = [
@@ -1532,48 +1379,17 @@ export class PriceUpdater implements CardPrices {
     if (apply && this.running) throw new SourceError('A price update is running. Try again when it has finished.');
     const method = this.priceMethod();
     const name = this.blend.names[method.method];
-    const out: RebuildSummary = { method: method.method, cards: 0, prices: 0, valueBefore: 0, valueAfter: 0, biggest: [], copy: null };
-    const patches: { id: string; patch: Doc }[] = [];
-    const latest = (list: PriceEntry[]) => list.filter((e) => e.auto && e.date).sort((a, b) => (a.date! < b.date! ? 1 : a.date! > b.date! ? -1 : 0))[0];
-    for (const c of this.store.all().cards as (Card & { id: string; placeholder?: boolean | null })[]) {
-      const prices = c.prices ?? [];
-      let changed = 0;
-      // The card databases' prices that aren't this card's (another set or printing than its
-      // PriceCharting product) are left out of every day, as the daily update does now.
-      const l = c.pricing;
-      const pcProduct = l && l.source === 'pricecharting' ? l : l?.pair && l.pair.source === 'pricecharting' && !l.pair.off ? l.pair : null;
-      const d = c.details as DetailsStatus | null | undefined;
-      const mismatch = isSealed(c) ? null : catalogMismatch(c, pcProduct, d?.set, d?.parentSet);
-      const next = prices.map((e) => {
-        let quotes = e.quotes && typeof e.quotes === 'object' ? e.quotes : null;
-        if (!e.auto || e.grade || !quotes || !Object.values(quotes).some((v) => typeof v === 'number' && v > 0)) return e;
-        if (mismatch && quotes.pricecharting != null) quotes = { pricecharting: quotes.pricecharting };
-        const again = repriced(this.blend, e, quotes, method, `rebuilt: ${name}${mismatch && Object.keys(e.quotes!).length > 1 ? `; TCGplayer left out: ${mismatch}` : ''}`, preferOf(c));
-        if (!again || Math.abs(again.amount - e.amount) < 0.005) return e;
-        changed++;
-        return again;
-      });
-      const counts = c.status !== 'sold' && c.status !== 'traded' && !c.placeholder;
-      const [before, after] = [latest(prices), latest(next)];
-      if (counts) {
-        out.valueBefore += before?.amount ?? 0;
-        out.valueAfter += after?.amount ?? 0;
-      }
-      if (!changed) continue;
-      out.cards++;
-      out.prices += changed;
-      if (before && after && before.amount !== after.amount) out.biggest.push({ card: label(c), before: before.amount, after: after.amount });
-      patches.push({ id: c.id, patch: { prices: next } });
-    }
-    out.valueBefore = round2(out.valueBefore);
-    out.valueAfter = round2(out.valueAfter);
-    out.biggest = out.biggest.sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before)).slice(0, 8);
+    const { summary: out, patches } = rebuiltPrices(this.pricedCards(), this.blend, method);
     if (apply && patches.length) {
       out.copy = beforeApply?.() ?? null;
-      this.store.updateMany('cards', patches);
+      this.store.updateMany('cards', patches.map(({ id, patch }) => ({ id, patch: { ...patch } })));
       this.log.info('pricing', `Past daily prices rebuilt (${name}): ${out.prices} prices on ${out.cards} cards; collection value C$${out.valueBefore.toFixed(2)} → C$${out.valueAfter.toFixed(2)}`, { ...out, biggest: undefined });
     }
     return out;
+  }
+
+  private pricedCards(): { id: string; card: PricedCard }[] {
+    return this.store.entries('cards').flatMap(([id, card]) => (isPricedCard(card) ? [{ id, card }] : []));
   }
 
   purgePriceCharting(forget: () => void): { cards: number; prices: number; removed: number; pictures: number } {
@@ -1583,49 +1399,16 @@ export class PriceUpdater implements CardPrices {
     const out = { cards: 0, prices: 0, removed: 0, pictures: 0 };
     const pictures: string[] = [];
     const patches: { id: string; patch: Doc }[] = [];
-    for (const c of this.store.all().cards as (Card & { id: string })[]) {
-      const patch: Doc = {};
-      const l = c.pricing;
-      if (l) {
-        let next: { -readonly [K in keyof PriceLink]: PriceLink[K] } = { ...l };
-        if (next.source === 'pricecharting') {
-          next = pairLinked(l.pair)
-            ? { ...next, ...productOf(l.pair), pair: null }
-            : { ...next, source: 'none', id: null, url: null, title: null, set: null, linkedBy: null, linkedAt: null, pair: l.pair?.source === 'tcgplayer' ? l.pair : null };
-        }
-        if (next.pair?.source === 'pricecharting') next.pair = null;
-        if (next.candidates?.some((x) => x.source === 'pricecharting')) next.candidates = next.candidates.filter((x) => x.source !== 'pricecharting');
-        if (next.error && /pricecharting/i.test(next.error)) next.error = null;
-        if (/pricecharting/i.test(l.imageUrl ?? '') && c.officialImageId) {
-          pictures.push(c.officialImageId);
-          patch.officialImageId = null;
-          next.imageUrl = null;
-          out.pictures++;
-        }
-        if (JSON.stringify(next) !== JSON.stringify(l)) patch.pricing = next;
-      }
-      const prices = c.prices ?? [];
-      let changed = 0;
-      const kept = prices.flatMap((e) => {
-        if (!e.auto || (e.quotes?.pricecharting == null && e.where !== 'PriceCharting')) return [e];
-        changed++;
-        const { pricecharting: _, ...rest } = e.quotes ?? {};
-        // Another source's price alone: it stays, without PriceCharting's in its note.
-        if (e.where !== 'PriceCharting' && e.where !== 'Blend') return [{ ...e, quotes: rest, note: e.usd != null ? `Daily update · ${e.where ?? 'Market'} US$${Number(e.usd).toFixed(2)} (PriceCharting's price removed)` : undefined }];
-        // PriceCharting set this entry, or was part of its blend: worked out again from the day's
-        // other prices, at the same rate (a graded price was PriceCharting's alone, so it goes).
-        if (e.grade) return [];
-        const again = repriced(this.blend, e, rest, method, "PriceCharting's price removed", preferOf(c));
-        return again ? [again] : [];
-      });
-      if (changed) {
-        patch.prices = kept;
-        out.prices += changed;
-        out.removed += prices.length - kept.length;
-      }
-      if (Object.keys(patch).length) {
-        patches.push({ id: c.id, patch });
-        out.cards++;
+    for (const { id, card } of this.pricedCards()) {
+      const purged = withoutPriceCharting(card, this.blend, method);
+      if (!purged) continue;
+      patches.push({ id, patch: { ...purged.patch } });
+      out.cards++;
+      out.prices += purged.prices;
+      out.removed += purged.removed;
+      if (purged.picture) {
+        pictures.push(purged.picture);
+        out.pictures++;
       }
     }
     this.store.updateMany('cards', patches);
