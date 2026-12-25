@@ -324,6 +324,45 @@ try {
   await page.getByRole('tab', { name: /Trade 2/ }).click();
   await page.locator('#tr_clear').click(); // empty, so no question
   await page.getByRole('tab', { name: /Trade 2/ }).waitFor({ state: 'detached' });
+  // Switching trades while a dealer's card is being looked up still looks up the new trade's search, and a change from elsewhere starts no lookup.
+  const lookups = [];
+  const SEARCH = '**/api/lookup/search**';
+  await page.route(SEARCH, async (route) => {
+    const q = new URL(route.request().url()).searchParams.get('q');
+    lookups.push(q);
+    await new Promise((r) => setTimeout(r, q === 'Pikachu' ? 2500 : 300)); // Pikachu's answer comes in late
+    await route.fulfill({ json: { hits: [{ name: q, set: 'Base Set', number: '4/102' }] } });
+  });
+  const dealer = page.locator('[data-trq="dealer"]');
+  const hit = (name) => page.locator('[data-trlook]', { hasText: name });
+  await page.locator('#tr_new').click();
+  await page.getByRole('tab', { name: /Trade 2/ }).waitFor();
+  await dealer.fill('Charizard');
+  await hit('Charizard').waitFor();
+  await page.getByRole('tab', { name: /Ash/ }).click();
+  const late = page.waitForResponse((r) => r.url().includes('api/lookup/search?q=Pikachu'));
+  await dealer.fill('Pikachu');
+  await page.waitForTimeout(600); // past the debounce, so the lookup is running
+  if (!lookups.includes('Pikachu')) fail("Ash's dealer card wasn't being looked up");
+  await page.getByRole('tab', { name: /Trade 2/ }).click();
+  await hit('Charizard').waitFor({ timeout: 2000 });
+  await (await late).finished();
+  await page.waitForTimeout(100);
+  if (!(await hit('Charizard').count()) || (await hit('Pikachu').count())) fail("a late answer for another trade's search replaced this trade's results");
+  const before = lookups.length;
+  const trade2 = await page.getByRole('tab', { name: /Trade 2/ }).getAttribute('data-trtab');
+  const [ash] = (await (await page.request.get(new URL('api/open-trades', BASE).href)).json()).trades;
+  const elsewhere = { baseVersion: 0, customer: 'Brock', dealer: { ...ash.dealer, items: [] }, mine: { ...ash.mine, items: [] } };
+  if (!(await page.request.put(new URL(`api/open-trades/${trade2}`, BASE).href, { data: elsewhere })).ok()) fail('changing the trade from elsewhere');
+  await page.getByRole('tab', { name: /Brock/ }).waitFor();
+  await page.waitForTimeout(600);
+  if (lookups.length !== before) fail('a change from elsewhere looked the card up again');
+  if (!(await hit('Charizard').count())) fail('a change from elsewhere lost the search results');
+  await page.unroute(SEARCH);
+  page.once('dialog', (d) => d.accept()); // it has a customer now, so discarding it asks first
+  await page.locator('#tr_clear').click();
+  await page.getByRole('tab', { name: /Brock/ }).waitFor({ state: 'detached' });
+  await dealer.fill('');
   await page.locator('[data-trpick]').first().click();
   await page.locator('[data-trlist="mine"] .tr-item').waitFor();
   if (!(await page.request.put(new URL('api/docs/cards/e2e-bulb', BASE).href, { data: { ...bulb, status: 'sold' } })).ok()) fail('selling the card');
