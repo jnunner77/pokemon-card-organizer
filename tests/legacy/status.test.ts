@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 // public/status.js is a plain browser script; load it the way the page does.
-type Card = { id: string; status?: string; placeholder?: boolean; sale?: object | null };
+type Card = { id: string; status?: string; placeholder?: boolean; watchlist?: boolean; sale?: object | null };
 type Plan = { change: string[]; same: number; placeholder: number; quickSold: number; traded: number; status: string };
 type Status = {
   plan: (cards: (Card | undefined)[], status: string) => Plan;
@@ -13,10 +13,11 @@ type Status = {
   shared: (cards: Card[]) => string;
   statusOf: (c: Card) => string;
   ask: (p: Plan) => string;
+  cantSell: (c: Card) => string;
 };
 const sandbox = { window: {} as { BinderStatus: Status } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/status.js'), 'utf8'), sandbox);
-const { plan, summary, leftAlone, shared, statusOf, ask } = sandbox.window.BinderStatus;
+const { plan, summary, leftAlone, shared, statusOf, ask, cantSell } = sandbox.window.BinderStatus;
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 const inBinder: Card = { id: 'a' };
@@ -98,5 +99,17 @@ describe('asking before a change', () => {
     const p = plan([b('a'), b('b'), listed], 'listed');
     expect(ask(p)).toBe(`List 2 cards for sale? Left as they are: ${leftAlone(p)}.`);
     expect(ask(p)).toContain('1 was already listed for sale');
+  });
+});
+
+describe('why a card can\'t be sold', () => {
+  it('says nothing for a card that can be sold', () => {
+    expect(cantSell(inBinder)).toBe('');
+    expect(cantSell(listed)).toBe('');
+  });
+  it('refuses placeholders, watchlist cards and traded cards, each with its reason', () => {
+    expect(cantSell(ph)).toBe("A placeholder can't be sold.");
+    expect(cantSell({ ...ph, watchlist: true })).toBe("It's on your watchlist: tap I got it when you have it, then sell it.");
+    expect(cantSell({ id: 'g', status: 'traded' })).toBe("A traded card can't be sold.");
   });
 });

@@ -2547,7 +2547,7 @@ async function changePrices(id, ops, fields={}){ return guard(()=> S.db.doc("car
 async function addPrice(){
   const c = selCard(); const p = readPriceFields("n"); if(!p) return;
   p.id = rid(); p.at = nowISO();
-  if(p.type==="mysale" && c.status==="traded") return void toast("A traded card can't be sold.");
+  const no = p.type==="mysale" && window.BinderStatus.cantSell(c); if(no) return void toast(no);
   if(p.type==="mysale" && owned(c)){
     // Recorded like Quick sell: the sale keeps its price, profit and pocket, and can be undone.
     const soldCAD = Math.round(toCAD(p)*100)/100, cb = costBasis(c);
@@ -4534,14 +4534,13 @@ document.addEventListener("change", e => {
     if(c && held(c)){
       e.target.value = c.status || "binder";
       if(S.sel==="__new") return void toast("Save the card first, then use Quick sell.");
-      if(c.placeholder) return void toast("A placeholder can't be sold.");
-      if(W.onWatchlist(c)) return void toast("It's on your watchlist: tap I got it when you have it, then sell it.");
+      const no = window.BinderStatus.cantSell(c); if(no) return void toast(no);
       if(unsaved()) return void toast("Save or discard your changes first, then choose Sold.");
       return void quickSellModal([c.id]);
     }
     if(c && c.status==="traded"){
       e.target.value = "traded";
-      return void toast("A traded card can't be sold.");
+      return void toast(window.BinderStatus.cantSell(c));
     }
   }
   if(e.target.closest("#cardForm")){ S.dirty=true; syncSaveButton(); }
