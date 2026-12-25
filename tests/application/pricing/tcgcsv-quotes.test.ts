@@ -1,16 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { expect } from './support/expect.ts';
-import { printingOf } from '../../src/domain/catalog/printings.ts';
-import { retryPolicy } from '../../src/infrastructure/http/get.ts';
-import { TcgCsv } from './support/tcgcsv.ts';
-import { candidateGroups, chooseProduct, tcgPrice, variantFits } from '../../src/domain/pricing/tcgplayer-products.ts';
-import { ownNumber, productName, setName, type TcgGroup, type TcgPrice, type TcgProduct } from '../../src/domain/catalog/tcgplayer.ts';
+import { expect } from '../../app/support/expect.ts';
+import { printingOf } from '../../../src/domain/catalog/printings.ts';
+import { retryPolicy } from '../../../src/infrastructure/http/get.ts';
+import { TcgCsv } from '../../app/support/tcgcsv.ts';
+import { candidateGroups, chooseProduct, tcgPrice, variantFits } from '../../../src/domain/pricing/tcgplayer-products.ts';
+import { ownNumber, productName, setName, type TcgGroup, type TcgPrice, type TcgProduct } from '../../../src/domain/catalog/tcgplayer.ts';
 
 retryPolicy.baseMs = 1; // retries happen at once in tests
 
-const fixture = <T>(f: string) => (JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../fixtures', 'tcgcsv', f), 'utf8')) as { results: T }).results;
+const fixture = <T>(f: string) => (JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../fixtures', 'tcgcsv', f), 'utf8')) as { results: T }).results;
 const groups = fixture<TcgGroup[]>('groups.json');
 const tg = fixture<TcgProduct[]>('3172-products.json');
 const tgPrices = fixture<TcgPrice[]>('3172-prices.json');
@@ -25,7 +25,7 @@ function fakeTcgcsv(down = false) {
     if (down) return new Response('', { status: 500 });
     const m = /tcgplayer\/3\/(groups|(\d+)\/(products|prices))$/.exec(url);
     const file = m ? (m[1] === 'groups' ? 'groups.json' : `${m[2]}-${m[3]}.json`) : '';
-    const p = path.join(import.meta.dirname, '../fixtures', 'tcgcsv', file);
+    const p = path.join(import.meta.dirname, '../../fixtures', 'tcgcsv', file);
     return file && fs.existsSync(p) ? new Response(fs.readFileSync(p, 'utf8'), { headers: { 'Content-Type': 'application/json' } }) : new Response('not found', { status: 404 });
   };
   return { fetcher, calls };
