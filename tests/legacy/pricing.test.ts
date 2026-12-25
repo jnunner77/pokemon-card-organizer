@@ -228,6 +228,15 @@ describe('matching a card to a product', () => {
     expect(match('30th Anniversary', ['Victini', 'Victini'])).toBeNull();
   });
 
+  it('matches a card to the plain product when every copy of it has the 25th Celebration stamp', () => {
+    const card = (variant: string) => ({ name: 'Pikachu', set: '25th Celebration', number: '005/025', variant });
+    const plain = [cand('Pikachu', 'Pokemon 25th Celebration', '5')];
+    for (const v of ['25th Celebration', '25th Celebration Holo']) {
+      expect(chooseMatch(card(v), plain, ['25th-celebration']).match?.title).toBe('Pikachu');
+      expect(chooseMatch(card(v), plain).match).toBeNull();
+    }
+  });
+
   it('leaves the choice to the person when it isn’t certain', () => {
     // Only a holo version listed: not the same as the plain card.
     const r = chooseMatch({ name: 'Pikachu', set: 'Pokemon McDonalds 2022', number: '7/15' }, [cand('Pikachu [Holo]', 'Pokemon McDonalds 2022', '7')]);
