@@ -1120,7 +1120,8 @@ when you've rearranged the binder and want to keep the new layout instead.
   Table). *Find a card* still finds them and opens them on the Sales tab. The binder, page and
   pocket they left are remembered, so *Selling* still counts a sale under the binder it came from
   and *Undo* puts the card back in its pocket. *Add a price → My sale* records a sale like Quick
-  sell (price, profit, where from), with an *Undo* in the message. A sold or traded card with no
+  sell (price, profit, where from), with an *Undo* in the message. *My sale* is refused on
+  placeholders, watchlist cards and traded cards, as they can't be sold. A sold or traded card with no
   sale price stays under *Not in a binder*. Cards sold before this update leave their binders when
   the server starts, and when you restore a copy or a full backup.
   Several cards sold together for one price (3 cards for $18) are a **bundle**: choose *One price

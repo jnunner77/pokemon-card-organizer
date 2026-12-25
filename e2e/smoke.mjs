@@ -65,6 +65,24 @@ try {
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.getByText(/back in Trade binder/).waitFor();
 
+  // My sale on a placeholder is refused: nothing is recorded and the card isn't sold.
+  const ledger = async () => (await page.request.get(new URL('api/data', BASE).href)).json();
+  const tradeBinder = (await ledger()).binders[0].id;
+  const ghost = { binderId: tradeBinder, page: 1, slot: 9, name: 'Mew', set: 'Base Set', number: '8/102', placeholder: true };
+  const ghostUrl = new URL('api/docs/cards/e2e-ghost', BASE).href;
+  if (!(await page.request.put(ghostUrl, { data: ghost })).ok()) fail('adding a placeholder');
+  await page.locator('[data-card="e2e-ghost"]').click();
+  await page.locator('#n_type').selectOption('mysale');
+  await page.locator('#n_amount').fill('25');
+  await page.getByRole('button', { name: 'Add entry' }).click();
+  await page.getByText("A placeholder can't be sold.").waitFor();
+  const kept = (await ledger()).cards.find((c) => c.id === 'e2e-ghost');
+  if (kept.status === 'sold' || kept.sale || kept.prices?.length) fail(`My sale changed a placeholder: ${JSON.stringify(kept)}`);
+  await page.locator('#n_amount').fill('');
+  await page.keyboard.press('Escape');
+  if (!(await page.request.delete(ghostUrl)).ok()) fail('removing the placeholder');
+  await page.locator('[data-card="e2e-ghost"]').waitFor({ state: 'detached' });
+
   // Choosing Sold in the editor opens Quick sell instead of just setting the status.
   await page.locator('[data-card]').filter({ hasText: 'Charizard ex' }).first().click();
   await page.locator('#f_status').selectOption('sold');
