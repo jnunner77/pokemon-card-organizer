@@ -212,7 +212,7 @@ window.BinderProblems.catcher(window, {
 });
 
 /* ---------- a price update that was interrupted, stalled or failed: a red banner with its log ---------- */
-const canEdit = () => !!S.me && S.me.user?.role!=="viewer";
+const canEdit = () => window.BinderAccess.canEdit(S.me);
 const RL = {key:"", log:null, at:0, busy:false};
 function runProblemHTML(){
   const p = pricingStatus().problem;
@@ -259,9 +259,15 @@ function renderTabs(){
   $("#tabs").innerHTML = h;
   const b = curBinder(); $("#sheet").style.setProperty("--bc", b?.color || "#77838F"); $("#btnBinderSettings").hidden = !b;
   $("#btnBinderSettings").textContent = isCase(b) ? "Rename / edit case" : "Rename / edit binder";
+  renderAccess();
+}
+/* the buttons only some people get: drawn with the tabs, and again once the server says who is asking */
+function renderAccess(){
+  const b = curBinder();
   $("#btnSortBinder").hidden = !b || isCase(b) || S.me?.user?.role==="viewer" || cardsIn(b.id).length < 2;
   $("#btnBulkBuy").hidden = S.me?.user?.role==="viewer";
   $("#btnScanCards").hidden = !b || !canEdit();
+  $("#btnAdd").hidden = $("#btnAddSealed").hidden = !canEdit();
 }
 function statsFor(list){
   const heldList = list.filter(owned), ph = list.filter(c => held(c) && c.placeholder).length;
@@ -445,7 +451,7 @@ function renderMainInner(){
   let cells = ""; S.shown = cardsIn(b.id).filter(c=>c.page===S.page).map(c=>c.id);
   for(let s=1;s<=n;s++){
     const list = stackAt(b.id, S.page, s);
-    if(!list.length){ cells += `<button class="pocket empty" type="button" data-empty="${s}" aria-label="Empty pocket ${s}, add a card"><span class="slotno">${s}</span><span class="plus">+</span><span>Add card</span></button>`; continue; }
+    if(!list.length){ cells += canEdit() ? `<button class="pocket empty" type="button" data-empty="${s}" aria-label="Empty pocket ${s}, add a card"><span class="slotno">${s}</span><span class="plus">+</span><span>Add card</span></button>` : `<div class="pocket empty"><span class="slotno">${s}</span></div>`; continue; }
     cells += pocketHTML(list[0], s, list);
   }
   const pageCards = cardsIn(b.id).filter(c=>c.page===S.page);
@@ -462,7 +468,7 @@ function renderMainInner(){
       <div class="pageinfo">
         <span><b>${filled}</b> of ${n} pockets filled${pageCards.length!==filled?` · ${pageCards.length} cards`:""}</span>
         <span>Page value <b>${money(pst.val)}</b></span>
-        <span class="hint">${n}-pocket pages. Tap a card to price it or move it. Tap an empty pocket to add one. Tap Photos to flip through every picture full screen. Swipe left or right on the page to flip pages. Press and hold a card to quick sell it, set its status (list it for sale) or move it to another binder, or to select several (or a whole page or binder at once) to sell, list, price for guests, move, mark as placeholders, duplicate or delete. Press and hold a card's status badge to change just its status.${keyHint(n)}</span>
+        <span class="hint">${n}-pocket pages. Tap a card to price it or move it.${canEdit()?" Tap an empty pocket to add one.":""} Tap Photos to flip through every picture full screen. Swipe left or right on the page to flip pages. Press and hold a card to quick sell it, set its status (list it for sale) or move it to another binder, or to select several (or a whole page or binder at once) to sell, list, price for guests, move, mark as placeholders, duplicate or delete. Press and hold a card's status badge to change just its status.${keyHint(n)}</span>
       </div>
     </aside></div>`;
 }
@@ -493,7 +499,7 @@ function caseCards(b){
 function renderCase(m, b){
   const list = caseCards(b), st = statsFor(list);
   S.shown = list.map(c=>c.id);
-  const add = `<button class="pocket empty" type="button" data-caseadd aria-label="Add a card to ${esc(b.name)}"><span class="plus">+</span><span>Add card</span></button>`;
+  const add = canEdit() ? `<button class="pocket empty" type="button" data-caseadd aria-label="Add a card to ${esc(b.name)}"><span class="plus">+</span><span>Add card</span></button>` : "";
   m.innerHTML = `<div class="pageview caseview">
     <div class="binder-page case-page" style="--bc:${esc(b.color||BINDER_COLORS[0])}"><div class="grid casegrid">${list.map(c=>pocketHTML(c)).join("")}${add}</div></div>
     <aside class="pagenav">
@@ -501,7 +507,7 @@ function renderCase(m, b){
       <div class="pageinfo">
         <span><b>${list.length}</b> card${list.length===1?"":"s"} in the case</span>
         <span>Case value <b>${money(st.val)}</b></span>
-        <span class="hint">A display case has no pages or pockets: its cards are shown together. Tap a card to price it or move it, or + to add one. Press and hold a card to quick sell it, set its status or move it to a binder, or to select several. Press and hold a card's status badge to change just its status. To fill the case, select cards in a binder and Move them here.</span>
+        <span class="hint">A display case has no pages or pockets: its cards are shown together. Tap a card to price it or move it${canEdit()?", or + to add one":""}. Press and hold a card to quick sell it, set its status or move it to a binder, or to select several. Press and hold a card's status badge to change just its status. To fill the case, select cards in a binder and Move them here.</span>
       </div>
     </aside></div>`;
 }
@@ -1240,7 +1246,7 @@ let trAsking = false;
 function trRecheckAccount(){
   if(trAsking || !window.ledgerApi) return;
   trAsking = true;
-  window.ledgerApi.call("GET","api/auth/me").then(r => { S.me = r; renderBanner(); }, () => {}).finally(() => { trAsking = false; trTabs(); trStatus(); });
+  window.ledgerApi.call("GET","api/auth/me").then(r => { S.me = r; renderBanner(); renderAccess(); renderMain(); }, () => {}).finally(() => { trAsking = false; trTabs(); trStatus(); });
 }
 /* The server's trades against this device's (trades.js reconcile). `fresh`: the dialog just opened, so empty trades never started are tidied away (unless that's all there is). */
 function trApply(views, fresh, since){
@@ -6962,7 +6968,7 @@ async function boot(){
     window.claude?.use?.("db") ?? null, window.claude?.use?.("assets") ?? null, window.claude?.use?.("downloads") ?? null
   ].map(p => Promise.resolve(p).catch(()=>null)));
   S.db=db; S.assets=assets; S.downloads=downloads;
-  window.ledgerApi?.call("GET","api/auth/me").then(r=>{ S.me=r; renderBanner(); watchProblems(); trStart(); }, ()=>{});
+  window.ledgerApi?.call("GET","api/auth/me").then(r=>{ S.me=r; renderBanner(); renderAccess(); renderMain(); watchProblems(); trStart(); }, ()=>{});
   if(!db){ S.mode="nodb"; pickDefaults(); render(); return; }
   const done = () => { if(got.b && got.c && S.mode==="loading"){ S.mode="ready"; } pickDefaults(); render(); trStart(); };
   const onErr = e => { console.error(e); if(e?.code==="revoked"||e?.code==="not_granted"){ S.mode="nodb"; render(); } };
