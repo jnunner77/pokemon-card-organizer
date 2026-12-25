@@ -5578,7 +5578,8 @@ async function bulkReadRow(row, live){
 async function bulkSearchRow(row, live){
   // The sets to look in, as chosen when the search starts.
   const t = BULK.target;
-  const scope = row.every || (t.kind==="trade" && t.side==="mine") ? [] : SCANSETS.chosen[FL.v];
+  const chosen = SCANSETS.chosen[FL.v];
+  const scope = BS().widened(row, window.BinderScanSets.param(chosen)) || (t.kind==="trade" && t.side==="mine") ? [] : chosen;
   const ans = await bulkSearch(row, scope);
   if(!live()) return;
   const taken = row.state;
@@ -5809,7 +5810,7 @@ $("#scanRoot").addEventListener("click", e => {
   if(k==="camera"){ BULK.hidden = false; return void bulkCamera(BULK.gen); }
   if(k==="change" || k==="every"){
     if(BULK.adding) return;
-    bulkUpd(a.dataset.bscanrow, r => k==="every" ? {...BS().widen(r), note:""} : BS().reopen(r));
+    bulkUpd(a.dataset.bscanrow, r => k==="every" ? {...BS().widen(r, window.BinderScanSets.param(SCANSETS.chosen[FL.v])), note:""} : BS().reopen(r));
     bulkRender(); return void bulkPump();
   }
 });

@@ -601,20 +601,22 @@ Nothing in the ledger changes until you record it (step 4). You can have [severa
      the next copy comes up.
    - **The dealer's cards:** type part of any card's name, set or number under *Dealer gives* (the
      same card database as *Find a card → Any card*, so it doesn't have to be in your ledger) and pick
-     it. The regular printing is chosen first, even when it has no price. Its value is today's price for its printing (pick another printing, like a reverse holo or a
-     1st Edition, and the value follows). Pick the grader and type the grade (PSA, 10) and the value becomes
-     PriceCharting's price for that grade, or the nearest grade it has (it says which); when there's
-     no graded price, it says so and you put in the value. A value you type in yourself stays until
-     you change the grade or printing again. *+ Type in a card* takes a card by hand: name, grader,
-     grade and value.
+     it. The regular printing is chosen first, even when it has no price. Its value is today's price
+     for its printing (pick another printing, like a reverse holo or a 1st Edition, and the value
+     follows). Pick the grader and type the grade (PSA, 10) and the value becomes PriceCharting's
+     price for that grade, or the nearest grade it has (it says which); when there's no graded
+     price, it says so and you put in the value. A value you type in yourself stays until you change
+     the grade or printing again. *+ Type in a card* takes a card by hand: name, grader, grade and
+     value.
    - *+ Type in a card* works on your side too, for a card that isn't in the ledger.
    - **Scan cards** on either side scans a stack of cards (see *Scan several cards* under *Find a card*) onto
-     that side. Under *Dealer gives* they are found in the card database, as when you type them in (the
-     **Sets** picker narrows them the same way);
-     under *I give* they are matched against your cards for sale, one copy each (a copy already in
-     the trade, or in another row, isn't matched again, and a card you own that isn't for sale says
-     so). **+1 copy** on a found row adds the same card again right after it (under *I give*, another of
-     your copies for sale, or it says there is none). **Add N cards to Dealer gives / I give** puts them in the trade, priced as cards typed in.
+     that side. Under *Dealer gives* they are found in the card database, as when you type them in
+     (the **Sets** picker narrows them the same way); under *I give* they are matched against your
+     cards for sale, one copy each (a copy already in the trade, or in another row, isn't matched
+     again, and a card you own that isn't for sale says so). **+1 copy** on a found row adds the
+     same card again right after it (under *I give*, another of your copies for sale, or it says
+     there is none). **Add N cards to Dealer gives / I give** puts them in the trade, priced as
+     cards typed in.
    - Card lookups need the server to reach the card database (and `CARD_LOOKUPS` on); without them,
      type the dealer's cards in.
 2. **Trade %:** when the dealer takes your cards at a percentage ("80%"), put it in *Dealer takes my
@@ -953,17 +955,19 @@ when you've rearranged the binder and want to keep the new layout instead.
   remembered on this device) the picture is taken by itself once the card's four edges sit on the
   outline and it has stayed still for about a second, with the outline lighting up and filling as it
   gets there, then a flash. Each capture uses a Claude reading just as a tap does, and a plain,
-  contrasting surface under the card helps it see the edges. What was read goes in the *Any card* search box: one match opens that card,
-  several show the list (when they are only a card and its pattern versions, the plain card opens,
-  with *All results* to pick another). If a digit was misread, fix it in the box. If no number was read, the box gets
-  what was read and a note asks you to type the number. A photo can't tell holo from reverse holo, so
-  check the printing (the regular one is shown first) before adding. Language marks (EN), regulation marks, rarity letters and
-  copyright years are ignored, Japanese set codes (SV2a) are read, and the search uses the English or
-  Japanese choice beside the box. The camera is asked for its sharpest 4:3 picture, keeps focusing and
-  zooms in to 2× where the browser allows it, so hold the card about 15 cm away; the small line under
-  the camera shows the picture's size and zoom (like "Camera 3024 × 4032 · 2× zoom"). Where the camera can't be opened (it needs https or localhost, and
-  permission), **Take or choose a photo** reads a whole photo of the card instead. The camera turns
-  off on Cancel, after reading, when Find a card closes and when the page is hidden.
+  contrasting surface under the card helps it see the edges. What was read goes in the *Any card*
+  search box: one match opens that card, several show the list (when they are only a card and its
+  pattern versions, the plain card opens, with *All results* to pick another). If a digit was
+  misread, fix it in the box. If no number was read, the box gets what was read and a note asks you
+  to type the number. A photo can't tell holo from reverse holo, so check the printing (the regular
+  one is shown first) before adding. Language marks (EN), regulation marks, rarity letters and
+  copyright years are ignored, Japanese set codes (SV2a) are read, and the search uses the English
+  or Japanese choice beside the box. The camera is asked for its sharpest 4:3 picture, keeps
+  focusing and zooms in to 2× where the browser allows it, so hold the card about 15 cm away; the
+  small line under the camera shows the picture's size and zoom (like "Camera 3024 × 4032 · 2×
+  zoom"). Where the camera can't be opened (it needs https or localhost, and permission), **Take or
+  choose a photo** reads a whole photo of the card instead. The camera turns off on Cancel, after
+  reading, when Find a card closes and when the page is hidden.
   **Claude reads first.** When an administrator has saved an Anthropic API key (*Administration →
   Scan*), the daily limit isn't 0 and readings are left today, an editor's scan sends the photo of the
   whole card (one JPEG, at most 1568 px across and 2 MB) to the binder's server, which asks Claude
@@ -1033,16 +1037,17 @@ when you've rearranged the binder and want to keep the new layout instead.
   and **Look in every set** on its row searches all of them for that card; the search never widens
   by itself. When the number read isn't in the chosen sets and only the name matches, the card is
   offered to tap, never picked for you. You can change the sets part way: cards already found stay
-  as they are. When the only matches are a card and its pattern versions (as with Japanese Poké
-  Ball cards), the plain one is picked, with **Change** to pick another. **+1 copy** on a found row adds the same card again right after it, for
-  several of the same card in a row: in a binder each copy takes the next free pocket and starts with the
-  original's printing; copies count toward the 50 cards. In a display case the cards just go in the case. Nothing is saved until
-  **Add N cards to** the binder, which is available once every row is found; afterwards the binder
-  turns to the first card's page. If one card can't be added, the ones before it stay added and the
-  rest stay in the list to try again. A scan holds at most 50 cards. Cancel, ✕ or Escape ask before
-  throwing away a list, and so does leaving the page; when the page is hidden the camera turns off
-  and the rows stay, with **Turn the camera on**. With Claude on, each card uses one reading, and the
-  scanner says how many are left today.
+  as they are. When the only matches are a card and its pattern versions (as with Japanese Poké Ball
+  cards), the plain one is picked, with **Change** to pick another. **+1 copy** on a found row adds
+  the same card again right after it, for several of the same card in a row: in a binder each copy
+  takes the next free pocket and starts with the original's printing; copies count toward the 50
+  cards. In a display case the cards just go in the case. Nothing is saved until **Add N cards to**
+  the binder, which is available once every row is found; afterwards the binder turns to the first
+  card's page. If one card can't be added, the ones before it stay added and the rest stay in the
+  list to try again. A scan holds at most 50 cards. Cancel, ✕ or Escape ask before throwing away a
+  list, and so does leaving the page; when the page is hidden the camera turns off and the rows
+  stay, with **Turn the camera on**. With Claude on, each card uses one reading, and the scanner
+  says how many are left today.
 - **Look up any card** (*Find a card* → **Any card**, or *Look up … in any card* under your own
   matches): any Pokémon card, yours or not, from the TCGdex card database (or, with **Japanese** chosen beside the search box, TCGplayer's Japanese catalog), by its name with its set
   or number to narrow it ("charizard base set 4", "pikachu 58/102", "SWSH050"), or, in English, by the set code and number printed on it ("SCR 141", or

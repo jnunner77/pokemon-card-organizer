@@ -10,7 +10,7 @@
 
   /* A new row, waiting to be read. */
   function row(key) {
-    return { key, state: "reading", read: "", by: "", why: "", lang: null, queries: [], box: "", hits: [], pick: null, error: "", printings: null, pi: 0, number: null, every: false, scoped: false };
+    return { key, state: "reading", read: "", by: "", why: "", lang: null, queries: [], box: "", hits: [], pick: null, error: "", printings: null, pi: 0, number: null, every: null, scoped: false };
   }
 
   /* The row once its card has been read (r is a BinderScan reading: {read, lang, partial, box, queries}). */
@@ -48,11 +48,17 @@
     return { ...r0, state: "choose", pick: null, card: null, printings: null, pi: 0 };
   }
 
-  /* The row searched again in every set, this row only: for what was read, or for what's in its box if that was changed. */
-  function widen(r0) {
+  /* The row searched again in every set, this row only: for what was read, or for what's in its box if that was changed.
+     `sets` is what was chosen (BinderScanSets.param); searching every set lasts until the chosen sets change. */
+  function widen(r0, sets) {
     const t = String(r0.box == null ? "" : r0.box).trim();
     const queries = !t || r0.queries.includes(t) ? r0.queries : [t];
-    return { ...r0, state: "searching", every: true, queries: queries.slice(), hits: [], pick: null, error: "" };
+    return { ...r0, state: "searching", every: sets, queries: queries.slice(), hits: [], pick: null, error: "" };
+  }
+
+  /* Whether the row still searches every set: it was widened, and the chosen sets are the same as then. */
+  function widened(r, sets) {
+    return r.every !== null && r.every === sets;
   }
 
   /* What a row asking to choose says. */
@@ -182,5 +188,5 @@
     return `You have no other copy of ${name || "this card"} for sale that isn't already in this trade or scan.`;
   }
 
-  root.BinderScanBatch = { canCopy, copyRow, insertAfter, copyPick, noCopyText, tradeSplit, tradeText, partialText, addedText, MAX, row, afterRead, afterSearch, choose, retype, counts, allReady, pockets, startPocket, addLabel, statusText, plainAt, reopen, widen, chooseText };
+  root.BinderScanBatch = { canCopy, copyRow, insertAfter, copyPick, noCopyText, tradeSplit, tradeText, partialText, addedText, MAX, row, afterRead, afterSearch, choose, retype, counts, allReady, pockets, startPocket, addLabel, statusText, plainAt, reopen, widen, widened, chooseText };
 })(typeof window !== "undefined" ? window : globalThis);

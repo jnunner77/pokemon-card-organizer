@@ -8,7 +8,7 @@ interface Hit { id: string; name?: string; set?: string; number?: string; card?:
 interface Row {
   key: string; state: string; read: string; by: string; why: string; lang: string | null; queries: string[]; box: string;
   hits: Hit[]; pick: Hit | null; copy?: boolean; card?: unknown; error: string; printings: unknown[] | null; pi: number;
-  number: string | null; every: boolean; scoped: boolean;
+  number: string | null; every: string | null; scoped: boolean;
 }
 interface Reading { number?: string | null; read: string; lang: 'en' | 'ja' | null; partial: boolean; box: string; queries: string[] }
 interface Counts { total: number; found: number; busy: number; attention: number }
@@ -22,7 +22,8 @@ const sandbox = {
       afterSearch: (r: Row, ans: { query: string; hits: Hit[]; error: string }, max?: number, scoped?: boolean) => Row;
       plainAt: (hits: Hit[]) => number;
       reopen: (r: Row) => Row;
-      widen: (r: Row) => Row;
+      widen: (r: Row, sets: string) => Row;
+      widened: (r: Row, sets: string) => boolean;
       chooseText: (r: Row) => string;
       choose: (r: Row, i: number) => Row;
       retype: (r: Row, text: string) => Row;
@@ -289,10 +290,18 @@ describe('a row searched in the chosen sets', () => {
 
   it('is searched again in every set, for what was read or what its box says now', () => {
     const none = B.afterSearch(searching(), ans('199/165', []), undefined, true);
-    const w = B.widen(none);
-    expect(w).toMatchObject({ state: 'searching', every: true, hits: [], pick: null, queries: ['MEW 199/165', '199/165'] });
-    expect(B.widen({ ...none, box: '  ' }).queries).toEqual(none.queries);
-    expect(B.widen({ ...none, box: ' Charizard ' }).queries).toEqual(['Charizard']);
-    expect(B.retype(w, 'Mew')).toMatchObject({ every: true, number: null });
+    const w = B.widen(none, '&sets=sv07');
+    expect(w).toMatchObject({ state: 'searching', every: '&sets=sv07', hits: [], pick: null, queries: ['MEW 199/165', '199/165'] });
+    expect(B.widen({ ...none, box: '  ' }, '').queries).toEqual(none.queries);
+    expect(B.widen({ ...none, box: ' Charizard ' }, '').queries).toEqual(['Charizard']);
+    expect(B.retype(w, 'Mew')).toMatchObject({ every: '&sets=sv07', number: null });
+  });
+
+  it('keeps searching every set only while the chosen sets stay the same', () => {
+    expect(B.widened(B.row('a'), '')).toBe(false);
+    const w = B.retype(B.widen(B.afterSearch(searching(), ans('199/165', []), undefined, true), '&sets=sv07'), 'Mew');
+    expect(B.widened(w, '&sets=sv07')).toBe(true);
+    expect(B.widened(w, '&sets=sv07%2Csv03')).toBe(false);
+    expect(B.widened(w, '')).toBe(false);
   });
 });
