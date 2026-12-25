@@ -1,4 +1,5 @@
 import { SourceUnavailable } from '#application/catalog/ports.ts';
+import { SourceRefused } from '#application/pricing/errors.ts';
 
 // Asking another site for something (the card databases, the price sites, the exchange rate):
 // fetch with a timeout, an honest user agent, and retries when the site is busy or unreachable.
@@ -10,10 +11,7 @@ const TIMEOUT_MS = 20_000;
 
 /** A site didn't answer, or answered with an error (its status, when it answered). */
 export class SourceError extends SourceUnavailable {}
-/** The product no longer exists on the site (PriceCharting answers "No such product"): the card is matched again. */
-export class ProductGone extends SourceError {}
-/** The site refuses our requests (401 or 403), as PriceCharting does a token it doesn't know: the update stops asking it. */
-export class Refused extends SourceError {}
+export { ProductGone, SourceRefused as Refused } from '#application/pricing/errors.ts';
 
 /**
  * How often a busy or unreachable site is retried: after baseMs, then twice as long each time
@@ -90,7 +88,7 @@ export async function get(fetcher: Fetcher, url: string, init: RequestInit = {},
       }
     }
     if (patience.allow?.includes(res.status)) return res;
-    if (res.status === 401 || res.status === 403) throw new Refused(`${host} refused the request (${res.status})`, res.status);
+    if (res.status === 401 || res.status === 403) throw new SourceRefused(`${host} refused the request (${res.status})`, res.status);
     if (!res.ok) throw new SourceError(`${host} answered ${res.status}`, res.status);
     return res;
   }

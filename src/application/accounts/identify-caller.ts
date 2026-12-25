@@ -1,5 +1,5 @@
 import { isExpired, shouldNoteUse, tokenRole } from '#domain/accounts/api-token.ts';
-import { isSessionLive, predatesPassword } from '#domain/accounts/session.ts';
+import { isSessionLive, matchesCredentials } from '#domain/accounts/session.ts';
 import { ok } from '#shared/result.ts';
 import type { AccountDeps } from './deps.ts';
 import type { Identity } from './identity.ts';
@@ -55,7 +55,7 @@ export class IdentifyCaller {
     }
     const person = book.users.find((u) => u.id === session.userId && u.active);
     if (!person) return { identity: null, badToken: false };
-    if (predatesPassword(session, person.passwordSetAt)) {
+    if (!matchesCredentials(session, person)) {
       await d.sessions.remove((s) => s.hash === hash);
       return { identity: null, badToken: false };
     }

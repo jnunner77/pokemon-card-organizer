@@ -42,14 +42,18 @@ export function addPerson(book: AccountBook, person: Person): Result<Person, Per
   return ok(person);
 }
 
-/** Change a person's name, role or whether they're active; the last usable administrator stays one. */
+/**
+ * Change a person's name, role or whether they're active; the last usable administrator stays one.
+ * Turning their account off or on raises their credential revision, so earlier sessions no longer count.
+ */
 export function changePerson(book: AccountBook, id: string, change: PersonChange): Result<Person, PersonError | LastAdmin> {
   const found = findPerson(book, id);
   if (!found.ok) return found;
   const u = found.value;
   const losesAdmin = u.role === 'admin' && ((change.role !== undefined && change.role !== 'admin') || change.active === false);
   if (losesAdmin && !usableAdmins(book.users, u.id).length) return err({ code: 'LAST_ADMIN' });
-  return ok(replacePerson(book, { ...u, ...(change.name !== undefined ? { name: change.name } : {}), ...(change.role !== undefined ? { role: change.role } : {}), ...(change.active !== undefined ? { active: change.active } : {}) }));
+  const turned = change.active !== undefined && change.active !== u.active;
+  return ok(replacePerson(book, { ...u, ...(turned ? { credentialRevision: u.credentialRevision + 1 } : {}), ...(change.name !== undefined ? { name: change.name } : {}), ...(change.role !== undefined ? { role: change.role } : {}), ...(change.active !== undefined ? { active: change.active } : {}) }));
 }
 
 /** Remove a person and their API tokens; an administrator only while another can sign in. */

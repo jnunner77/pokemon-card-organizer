@@ -33,6 +33,10 @@ export type GuestPlace = {
 };
 
 export type GuestCard = { readonly id: string } & { readonly [K in Detail]: string | null } & {
+  /** From TCGdex: Pokémon, Trainer or Energy; a Pokémon's types; and its HP. */
+  readonly category: string | null;
+  readonly types: readonly string[] | null;
+  readonly hp: number | null;
   /** The price the owner set for guests, to the cent, else the market value in CAD rounded up
    *  to the dollar. */
   readonly value: number | null;
@@ -70,6 +74,12 @@ export function guestValue(card: CardRecord, usdToCad: number, adjust: Condition
 }
 
 const positive = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null);
+
+/** The stored types that are text; null without any. */
+const typeList = (v: unknown): readonly string[] | null => {
+  const list = Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string' && !!t) : [];
+  return list.length ? list : null;
+};
 
 /** Where a card is for guests: its binder, page and pocket; null without a binder or when the binder is hidden from guests. */
 export function guestPlace(card: CardRecord, binder: BinderRecord | undefined): GuestPlace | null {
@@ -109,6 +119,9 @@ export function guestCard(card: CardRecord, usdToCad: number, adjust: ConditionA
     grade: d('grade'),
     artist: d('artist'),
     released: d('released'),
+    category: text(card['category']),
+    types: typeList(card['types']),
+    hp: positive(card['hp']),
     value: guestValue(card, usdToCad, adjust),
     image: img ? `api/guest/cards/${encodeURIComponent(card.id)}/image?v=${version(img)}` : null,
     place: guestPlace(card, typeof card['binderId'] === 'string' ? binderOf(card['binderId']) : undefined),

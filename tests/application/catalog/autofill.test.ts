@@ -190,6 +190,8 @@ describe('looking cards up again after an update', () => {
     const t = setUp();
     const done = { set: 'Base Set', setCode: 'BS', rarity: 'Uncommon', artist: 'Keiji Kinebuchi' };
     t.ledger.seed('cards', 'a', { name: 'Pokedex', number: '87/102', ...done, details: { source: 'tcgdex', result: 'complete', id: 'base1-87', checkedAt: t.clock.at.toISOString() } });
+    // Complete and checked with today's matching, but before category and HP were saved.
+    t.ledger.seed('cards', 'd', { name: 'Pokedex', number: '87/102', ...done, released: '1999-01-09', details: { source: 'tcgdex', result: 'complete', v: 3, id: 'base1-87', checkedAt: t.clock.at.toISOString() } });
     // Typed in full before details were filled in, so never looked up.
     t.ledger.seed('cards', 'b', { name: 'Charizard V', number: '17/172', set: 'Brilliant Stars', setCode: 'BRS', rarity: 'Ultra Rare', artist: 'N-DESIGN Inc.' });
     // Looked up this week without a match: left to the weekly retry.
@@ -201,8 +203,9 @@ describe('looking cards up again after an update', () => {
     await fillEvery.finished();
     matches(cardOf(t.ledger, 'a'), { released: '1999-01-09' });
     matches(cardOf(t.ledger, 'b'), { released: '2022-02-25' });
-    matches(t.ledger.tables.settings.get('details'), { running: false, done: 2, total: 2, lastRun: { cards: 2, filled: 2 } });
-    assert.ok(t.logged.info.includes('2 cards to look up or check again after an update'));
+    matches(t.ledger.tables.settings.get('details'), { running: false, done: 3, total: 3, lastRun: { cards: 3, filled: 2 } });
+    matches(cardOf(t.ledger, 'd'), { category: 'Trainer' });
+    assert.ok(t.logged.info.includes('3 cards to look up or check again after an update'));
     assert.equal(await backfill.execute(), 0);
   });
 });

@@ -3,16 +3,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { exemptFromRateLimits, requireRole } from '#application/access.ts';
-import type { TokenVault } from '#application/admin/ports.ts';
 import type { IdentifyCaller } from '#application/accounts/identify-caller.ts';
 import type { Identity } from '#application/accounts/identity.ts';
 import type { IdentifyGuest } from '#application/guests/identify-guest.ts';
 import type { SignedInGuest } from '#application/guests/state.ts';
 import { atLeast, type Role } from '#domain/accounts/role.ts';
-import { isSealed } from '#domain/cards/sealed.ts';
+import { SourceUnavailable } from '#application/catalog/ports.ts';
 import type { OpenTradeNews } from '#application/open-trades/ports.ts';
 import type { ServerLog } from '#application/logging.ts';
-import type { TakeSnapshot } from '#application/backups/take-snapshot.ts';
 import { SESSION_COOKIE } from '#presentation/accounts/routes.ts';
 import { GUEST_COOKIE, type GuestResolver } from '#presentation/guests/routes.ts';
 import type { CallerResolver, IdentityResolver } from '#presentation/http/caller.ts';
@@ -20,12 +18,8 @@ import type { ClientInfo, ClientResolver } from '#presentation/http/client.ts';
 import { readCookie } from '#presentation/http/cookies.ts';
 import type { Routes } from '#presentation/http/router.ts';
 import type { StreamGate } from '#presentation/http/streams.ts';
-import { z } from 'zod';
 import { quietLogger } from '#infrastructure/logging/logger.ts';
-import type { PriceCharting } from './pricing/pricecharting.ts';
-import { SourceError } from './pricing/sources.ts';
-import type { PriceUpdater, RunProblem, RunSummary } from './pricing/updater.ts';
-import { InvalidDoc, idSchema } from './schema.ts';
+import { InvalidDoc } from './schema.ts';
 import { HttpError, MUTATING, type Security } from './security.ts';
 import { NotFound, SaveFailed, type Store } from '#infrastructure/json-store/store.ts';
 
@@ -35,11 +29,6 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export interface LayeredRoutes {
   readonly api: Routes;
   readonly root: Routes;
-}
-
-/** What the Express code still asks of the backups (the daily price rebuild's copy). */
-export interface ExpressBackups {
-  readonly takeSnapshot: Pick<TakeSnapshot, 'execute'>;
 }
 
 /** What the layered routes learn from Express about a request: who is calling, which guest, where from, and its live-update limit. */
@@ -66,16 +55,9 @@ export interface AppOptions {
   /** The pages, styles and scripts. Defaults to ./public. */
   publicDir?: string | undefined;
   trustProxy?: boolean | number | string | undefined;
-  /** Daily price and image updates; the pricing routes answer 503 without one. */
-  updater?: PriceUpdater | undefined;
   /** Rate limits and blocks; off when not given. */
   security?: Security | undefined;
   log?: ServerLog | undefined;
-  backups: ExpressBackups;
-  /** The clock for the price update's log (tests set it; defaults to the real time). */
-  now?: (() => Date) | undefined;
-  /** PriceCharting's API token (its own secret file, outside the data that's backed up) and its client. */
-  pricecharting?: { token: TokenVault; api: PriceCharting } | undefined;
   /** Open trades saved, discarded or recorded; sent to the open pages of editors and administrators. */
   openTradeNews?: Pick<OpenTradeNews, 'subscribe'> | undefined;
 }
@@ -88,10 +70,8 @@ const PUBLIC = [/^\/login\.(html|js)$/, /^\/styles\.css$/, /^\/icon\.svg$/, /^\/
 const PAGES = new Set(['/', '/index.html', '/admin.html']);
 
 export function createExpressApp(o: AppOptions) {
-  const { store, publicDir = path.join(root, 'public'), trustProxy, updater, security, people } = o;
+  const { store, publicDir = path.join(root, 'public'), trustProxy, security, people } = o;
   const log = o.log ?? quietLogger();
-  const now = o.now ?? (() => new Date());
-  const { backups } = o;
 
   const app = express();
   app.disable('x-powered-by');
@@ -202,8 +182,6 @@ export function createExpressApp(o: AppOptions) {
     }
   };
   const who = (res: Response) => (res.locals.caller as Identity | undefined)?.name ?? 'someone';
-  const heavy = security ? security.heavy : (_req: Request, _res: Response, next: NextFunction) => next();
-  const json = express.json({ limit: '1mb' });
 
   const api = express.Router();
   api.use((_req, res, next) => {
@@ -224,10 +202,11 @@ export function createExpressApp(o: AppOptions) {
   // sessions, API tokens and guests under Administration, the ledger itself, sorting binders and
   // moving cards, photos, full backups and the kept copies, Administration's overview, price
   // settings, PriceCharting token, problems and logs, the pages' error reports, card details from
-  // the card database, Find a card → Any card, and master sets. Express still runs the request
-  // pipeline (it asks the layered code who is calling, and applies the rate limits, heavy ones for
-  // backups, restores, Fill in missing details and master sets); the routes check what the caller
-  // may do.
+  // the card database, Find a card → Any card, master sets, a card's price links and the price
+  // update (running, stopping and its log; rebuilding past prices). Express still
+  // runs the request pipeline (it asks the layered code who is calling, and applies the rate limits,
+  // heavy ones for backups, restores, Fill in missing details and master sets); the routes check what
+  // the caller may do.
   api.use(bridge(layered.api));
 
   // Live updates: every change is pushed to every open page, until the session ends.
@@ -269,146 +248,9 @@ export function createExpressApp(o: AppOptions) {
     });
   });
 
-  // ---- automatic prices and images ------------------------------------------------------
-  const needUpdater = () => {
-    if (!updater) throw new HttpError(503, 'Automatic pricing is turned off on this server', 'unavailable');
-    return updater;
-  };
-  const cardFor = (id: unknown) => {
-    const parsed = idSchema.safeParse(id);
-    const card = parsed.success ? store.get('cards', parsed.data) : undefined;
-    if (!card) throw new HttpError(404, 'No such card', 'not_found');
-    return { id: parsed.data!, card };
-  };
-  // Update every card now: everything (the default), only prices, or only pictures. `force` asks the
-  // card databases again even about cards they were asked about this week (Update all cards).
-  const runBody = z.object({ scope: z.enum(['all', 'prices', 'pictures']).optional(), force: z.boolean().optional() }).strict();
-  api.post('/pricing/run', need('editor'), heavy, json, (req, res) => {
-    const u = needUpdater();
-    const body = runBody.safeParse(req.body ?? {});
-    if (!body.success) throw new HttpError(400, 'Choose what to update: all, prices or pictures.');
-    const scope = body.data.scope ?? 'all';
-    const already = u.running;
-    u.runAll('manual', scope, !!body.data.force).catch((err) => log.error('pricing', `Update failed: ${err instanceof Error ? err.message : err}`));
-    if (!already) log.info('pricing', `${who(res)} started ${scope === 'pictures' ? 'a picture update' : scope === 'prices' ? 'a price update (prices only)' : 'a price update'}${body.data.force ? ', asking the card databases again' : ''}`);
-    res.status(202).json({ started: !already, scope: u.runningScope });
-  });
-  // Stop a running update (one that's stuck, say): another can start straight away.
-  api.post('/pricing/stop', need('editor'), (_req, res) => {
-    res.json({ stopped: needUpdater().stop(who(res)) });
-  });
-  // Hide the banner about an update that was interrupted, stalled or failed.
-  api.post('/pricing/dismiss', need('editor'), (_req, res) => {
-    needUpdater().dismiss();
-    log.info('pricing', `${who(res)} dismissed the price update problem`);
-    res.status(204).end();
-  });
-  // The log of the update with a problem (or the running one, or the last one): the pricing and
-  // server lines from its start until the problem was noticed, read from the daily files so it
-  // survives a restart or crash.
-  api.get('/pricing/log', need('editor'), (_req, res) => {
-    const st = (store.get('settings', 'pricing') ?? {}) as { running?: boolean; startedAt?: string; problem?: RunProblem | null; lastRun?: RunSummary | null };
-    const p = st.problem;
-    const nowIso = now().toISOString();
-    const minute = 60_000;
-    const back = (iso: string, ms: number) => new Date(Date.parse(iso) - ms).toISOString();
-    const ahead = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
-    const [from, to] = p
-      ? // until a later update started, or now
-        [back(p.startedAt ?? back(p.at, 60 * minute), minute), st.startedAt && p.startedAt && st.startedAt > p.startedAt ? st.startedAt : nowIso]
-      : st.running && st.startedAt
-        ? [back(st.startedAt, minute), nowIso]
-        : st.lastRun
-          ? [back(st.lastRun.startedAt, minute), ahead(st.lastRun.finishedAt, minute)]
-          : [back(nowIso, 60 * minute), nowIso];
-    res.json({ from, to, entries: log.between(from, to, { cats: ['pricing', 'app'], limit: 400 }) });
-  });
-  api.get('/pricing/search', need('editor'), heavy, async (req, res) => {
-    const { card } = cardFor(req.query.card);
-    const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 120) : undefined;
-    res.json({ candidates: await needUpdater().search(card, q) });
-  });
-  const linkSchema = z.union([
-    z.object({ source: z.enum(['off', 'auto']) }),
-    // Stop (or start again) using the card's other price site.
-    z.object({ pair: z.enum(['off', 'auto']) }),
-    // Use only TCGplayer's price for the card (or the ledger's method again).
-    z.object({ prefer: z.enum(['tcgplayer', 'method']) }),
-    z.object({ source: z.enum(['pricecharting', 'tcgplayer']), id: z.string().min(1).max(300), url: z.string().max(500).optional(), title: z.string().max(300).optional(), set: z.string().max(200).optional() }),
-  ]);
-  api.post('/pricing/link/:id', need('editor'), json, async (req, res) => {
-    const { id, card } = cardFor(req.params.id);
-    const choice = linkSchema.safeParse(req.body);
-    if (!choice.success) throw new HttpError(400, choice.error.issues[0].message);
-    const c = choice.data;
-    if (isSealed(card)) {
-      if ('prefer' in c) throw new HttpError(400, "A sealed item is priced by the ledger's method; TCGplayer's price alone is only for cards.");
-      // A sealed item keeps its TCGplayer product; only its PriceCharting product can be chosen or dropped.
-      if (card.status === 'sold' || card.status === 'traded') throw new HttpError(400, "A sold or traded item isn't priced, so its PriceCharting product can't be changed.");
-      const sealedLink = card.pricing as { source?: string; id?: string; groupId?: number } | null | undefined;
-      if ('pair' in c && c.pair === 'off') {
-        const done = await needUpdater().linkSealed(id, null);
-        return void res.json({ ...done, card: { id, ...store.get('cards', id) } });
-      }
-      if (!('id' in c) || c.source !== 'pricecharting') throw new HttpError(400, 'A sealed item keeps the TCGplayer product it was added with; only its PriceCharting product can be chosen.');
-      if (!/^\d{1,12}$/.test(c.id)) throw new HttpError(400, 'Not a PriceCharting product id.');
-      if (!(sealedLink?.source === 'tcgplayer' && sealedLink.id && sealedLink.groupId)) throw new HttpError(400, 'Not linked to a TCGplayer product: add it with Add sealed first.');
-      const done = await needUpdater().linkSealed(id, { id: c.id, title: c.title ?? '', set: c.set ?? '' });
-      return void res.json({ ...done, card: { id, ...store.get('cards', id) } });
-    }
-    const linked = card.pricing as { source?: string; id?: string } | null | undefined;
-    if ('pair' in c && !((linked?.source === 'pricecharting' || linked?.source === 'tcgplayer') && linked.id)) throw new HttpError(400, 'Match the card on one price site first.');
-    const outcome = await needUpdater().link(id, 'id' in c ? { source: c.source, id: c.id, url: c.url ?? '', title: c.title ?? '', set: c.set ?? '' } : c);
-    res.json({ outcome, card: { id, ...store.get('cards', id) } });
-  });
-  api.post('/pricing/refresh/:id', need('editor'), async (req, res) => {
-    const { id } = cardFor(req.params.id);
-    const outcome = await needUpdater().updateCard(id);
-    // Update now: the card's new price is checked against its watches straight away.
-    if (outcome === 'updated') needUpdater().pricesChanged();
-    res.json({ outcome, card: { id, ...store.get('cards', id) } });
-  });
-
   // ---- administration ------------------------------------------------------------------
   const admin = express.Router();
   admin.use(need('admin'));
-
-  // Past daily prices worked out again with that method: a preview, or (apply) saved after a copy of the ledger.
-  admin.post('/pricing/rebuild', heavy, json, async (req, res) => {
-    if (!updater) throw new HttpError(400, 'Automatic prices are not available on this server.');
-    const apply = req.body?.apply === true;
-    let summary;
-    try {
-      // The copy is taken first, and only when the rebuild will save something (the preview says
-      // what would change) and no price update is running (then the rebuild is refused).
-      const willSave = apply && !updater.running && updater.rebuildPrices(false).cards > 0;
-      const copy = willSave ? (await backups.takeSnapshot.execute({ actor: who(res), label: 'before rebuilding daily prices' })).name : null;
-      summary = updater.rebuildPrices(apply, () => copy);
-    } catch (err) {
-      throw new HttpError(409, err instanceof Error ? err.message : String(err), 'busy');
-    }
-    if (apply) log.info('admin', `${who(res)} rebuilt the past daily prices`, { cards: summary.cards, prices: summary.prices });
-    res.json(summary);
-  });
-  const needPc = () => {
-    if (!o.pricecharting || !updater) throw new HttpError(400, 'PriceCharting prices are not available on this server.');
-    return o.pricecharting;
-  };
-  // The subscription ended: the token and everything from PriceCharting go, as its terms ask.
-  admin.post('/pricing/purge-pricecharting', heavy, (_req, res) => {
-    const pc = needPc();
-    let summary;
-    try {
-      summary = updater!.purgePriceCharting(() => {
-        pc.token.clear();
-        pc.api.forget();
-      });
-    } catch (err) {
-      throw new HttpError(409, err instanceof Error ? err.message : String(err), 'busy');
-    }
-    log.info('admin', `${who(res)} purged PriceCharting's data and removed its token`, summary);
-    res.json({ ...summary, pricecharting: pc.token.info() });
-  });
 
   // Security
   admin.get('/security', (_req, res) => {
@@ -445,9 +287,8 @@ export function createExpressApp(o: AppOptions) {
     if (err instanceof HttpError) {
       ({ status, code, message } = err);
       if (err.retryAfter) res.setHeader('Retry-After', String(err.retryAfter));
-    } else if (err instanceof z.ZodError) [status, message] = [400, err.issues[0]?.message ?? 'Invalid request'];
-    else if (err instanceof InvalidDoc) [status, message] = [400, err.message];
-    else if (err instanceof SourceError) [status, code, message] = [502, 'upstream_error', err.message];
+    } else if (err instanceof InvalidDoc) [status, message] = [400, err.message];
+    else if (err instanceof SourceUnavailable) [status, code, message] = [502, 'upstream_error', err.message];
     else if (err instanceof NotFound) [status, code, message] = [404, 'not_found', err.message];
     else if (err instanceof SaveFailed) {
       // The disk is full or can't be written: nothing was changed, and it shows in the problems banner.

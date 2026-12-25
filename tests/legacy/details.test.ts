@@ -11,8 +11,8 @@ import { similarity } from '../../src/domain/catalog/names.ts';
 import { mapRarity } from '../../src/domain/catalog/rarity.ts';
 import { LookUpCard } from '../../src/application/catalog/look-up-card.ts';
 import { TcgdexCardDatabase } from '../../src/infrastructure/catalog/tcgdex.ts';
-import type { PriceUpdater } from '../../server/pricing/updater.ts';
-import { type Fetcher, retryPolicy } from '../../server/pricing/sources.ts';
+import type { PriceUpdater } from './support/price-updater.ts';
+import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
 
 retryPolicy.baseMs = 1;
@@ -122,6 +122,7 @@ describe('looking up a card by name and number', () => {
       rarity: 'Common',
       artist: 'kodama',
       released: '2024-03-22',
+      facts: { category: 'Pokémon', types: ['Lightning'], hp: 70 },
       thumb: 'https://assets.tcgdex.net/en/sv/sv05/051/low.webp',
     });
   });
@@ -222,7 +223,7 @@ describe('filling in a stored card', () => {
   it('leaves alone cards that are complete, not English, missing a name or number, or looked up this week', async () => {
     const now = new Date('2026-10-03T12:00:00Z');
     const d = new CardDetails({ fetcher: replay(), now: () => now });
-    store.set('cards', 'full', { name: 'Pikachu', number: '51/162', set: 'x', setCode: 'x', rarity: 'x', artist: 'x', released: '2024-03-22' });
+    store.set('cards', 'full', { name: 'Pikachu', number: '51/162', set: 'x', setCode: 'x', rarity: 'x', artist: 'x', released: '2024-03-22', category: 'Pokémon' });
     store.set('cards', 'ja', { name: 'Pikachu', number: '51/162', language: 'Japanese' });
     store.set('cards', 'noname', { number: '51/162' });
     store.set('cards', 'recent', { name: 'Pikachu', number: '51', details: { source: 'tcgdex', result: 'several', v: DETAILS_VERSION, checkedAt: '2026-10-01T00:00:00Z' } });
@@ -241,8 +242,8 @@ describe('filling in a stored card', () => {
     // Looked up yesterday, before release dates: wanted anyway.
     store.set('cards', 'a', { name: 'Pokedex', number: '87/102', ...done, details: { source: 'tcgdex', result: 'filled', id: 'base1-87', checkedAt: '2026-10-02T00:00:00Z' } });
     // Looked up since: has its date, or TCGdex had none for it; either way not asked again this week.
-    store.set('cards', 'b', { name: 'Pokedex', number: '87/102', ...done, released: '1999-01-09', details: { source: 'tcgdex', result: 'complete', v: DETAILS_VERSION, id: 'base1-87', released: '1999-01-09', checkedAt: '2026-10-02T00:00:00Z' } });
-    store.set('cards', 'c', { name: 'Pokedex', number: '87/102', ...done, details: { source: 'tcgdex', result: 'complete', v: DETAILS_VERSION, id: 'base1-87', released: null, checkedAt: '2026-10-02T00:00:00Z' } });
+    store.set('cards', 'b', { name: 'Pokedex', number: '87/102', ...done, category: 'Trainer', released: '1999-01-09', details: { source: 'tcgdex', result: 'complete', v: DETAILS_VERSION, id: 'base1-87', released: '1999-01-09', checkedAt: '2026-10-02T00:00:00Z' } });
+    store.set('cards', 'c', { name: 'Pokedex', number: '87/102', ...done, category: 'Trainer', details: { source: 'tcgdex', result: 'complete', v: DETAILS_VERSION, id: 'base1-87', released: null, checkedAt: '2026-10-02T00:00:00Z' } });
     // Complete, with its date, but checked before the set it's filed under was checked: redone too.
     store.set('cards', 'd', { name: 'Pokedex', number: '87/102', ...done, released: '1999-01-09', details: { source: 'tcgdex', result: 'complete', id: 'base1-87', released: '1999-01-09', checkedAt: '2026-10-02T00:00:00Z' } });
     expect(d.wants(store.get('cards', 'a'))).toBe(true);

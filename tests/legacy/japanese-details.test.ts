@@ -7,10 +7,11 @@ import { createApp, createCardLookups } from '../../src/compose.ts';
 import { TcgdexCardDatabase } from '../../src/infrastructure/catalog/tcgdex.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
-import { Catalog } from '../../server/pricing/catalog.ts';
-import { type Fetcher, retryPolicy } from '../../server/pricing/sources.ts';
-import { TCGCSV_JAPANESE, TcgCsv } from '../../server/pricing/tcgcsv.ts';
-import { PriceUpdater } from '../../server/pricing/updater.ts';
+import { TcgdexPrices as Catalog } from '../../src/infrastructure/pricing/tcgdex-prices.ts';
+import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
+import { TCGCSV_JAPANESE } from '../../src/infrastructure/catalog/tcgcsv.ts';
+import { TcgCsv } from './support/tcgcsv.ts';
+import { PriceUpdater } from './support/price-updater.ts';
 
 retryPolicy.baseMs = 1;
 const NOW = new Date('2026-10-03T15:00:00Z');

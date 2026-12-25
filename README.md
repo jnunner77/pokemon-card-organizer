@@ -160,8 +160,8 @@ No site's pages are read: every price comes from an API.
   only blank fields are filled, so prices and pictures you entered stay. A Japanese card is only
   ever matched to Japanese products (on TCGplayer and on PriceCharting's *Pokemon Japanese …*
   sets), and an English card (or one with no language) never is, even when the numbers agree.
-  **Japanese cards also get their details** (set, set code, rarity, illustrator and release date)
-  filled in like English ones, and can be looked up by their English name alone ("Pikachu"; a
+  **Japanese cards also get their details** (set, set code, rarity, illustrator and release date,
+  plus category, Pokémon type and HP from TCGdex's Japanese catalog) filled in like English ones, and can be looked up by their English name alone ("Pikachu"; a
   number like 25/165 or a set code like SV2a narrows it): the *Add card* form does it when the
   card's Language is Japanese, and *Find a card* → **Any card** and the Trade dealer's side have an
   **English / Japanese** choice (kept in the browser). A Japanese card is never given an English
@@ -202,8 +202,8 @@ cards** does it now, for every card, all at once or one kind:
 - **Pictures:** downloads a picture for each card without an official one, or with TCGdex's smaller
   one (TCGplayer's product picture replaces it). It logs no price, and doesn't count as the day's
   price update.
-- **Details:** looks every card with a blank set, set code, rarity, illustrator or release date up
-  again in TCGdex. What you typed is never replaced.
+- **Details:** looks every card with a blank set, set code, rarity, illustrator, release date or
+  category up again in TCGdex. What you typed is never replaced.
 
 Each button says how many cards it covers, shows its progress while it runs (with *Stop the
 update*), and Settings says how the last picture update went (*4 pictured · 1 still without a
@@ -225,6 +225,9 @@ Adding a card only needs its **name and number**:
 - *Settings → Update all cards → Details* does the same for cards already in the
   ledger (illustrators, for instance), and the daily price run fills blanks too. Cards looked up
   are asked about again after a week, in case TCGdex has added them.
+- A lookup also saves the card's **category** (Pokémon, Trainer or Energy), a Pokémon's **types**
+  and its **HP** from TCGdex. Nobody types these, so they follow the matched card and change if the
+  match does. After an update that adds them, cards already looked up are looked up once more.
 - What TCGdex leaves blank for a card it found (a rarity or release date) is filled at the next
   price update from TCGplayer's own catalog and the card's PriceCharting product. Older rarity
   names are put in the binder's words ("Rare Ultra" becomes Ultra Rare). Again, nothing you typed
@@ -403,6 +406,11 @@ would change, it asks first (*Set 3* or *Back*). The selection bar shows the sel
 value (CAD, each copy counted) next to the count, updating as you select and deselect, and says
 how many selected cards are unpriced and how many aren't counted (placeholders, sold
 or traded cards and watchlist-only cards, as in *Est. value held*).
+
+*Status*, *Owner*, *Watch*, *Placeholder*/*Owned*, *Delete*, *Duplicate* and undoing a status change save a
+few cards at a time behind a counter ("Saving 120 of 312…"), waiting when the server says to. The counter
+can't be closed while it runs, and closes by itself when every card is saved. If some aren't, it says how
+many and why, those cards stay selected, and *Try the 12 again* sends just those (*Price* works the same way).
 
 In a binder's pages, the selection bar has *Select page* (every card on the page you're looking at, every copy
 of a stacked pocket) and *Select binder* (every card in the binder, on every page); each becomes *Clear page* /
@@ -1121,7 +1129,8 @@ when you've rearranged the binder and want to keep the new layout instead.
   Table). *Find a card* still finds them and opens them on the Sales tab. The binder, page and
   pocket they left are remembered, so *Selling* still counts a sale under the binder it came from
   and *Undo* puts the card back in its pocket. *Add a price → My sale* records a sale like Quick
-  sell (price, profit, where from), with an *Undo* in the message. A sold or traded card with no
+  sell (price, profit, where from), with an *Undo* in the message. *My sale* is refused on
+  placeholders, watchlist cards and traded cards, as they can't be sold. A sold or traded card with no
   sale price stays under *Not in a binder*. Cards sold before this update leave their binders when
   the server starts, and when you restore a copy or a full backup.
   Several cards sold together for one price (3 cards for $18) are a **bundle**: choose *One price
@@ -1136,6 +1145,9 @@ when you've rearranged the binder and want to keep the new layout instead.
   put in a binder: the preview says it goes to the Sales tab when the row has a Sold for price,
   and under Not in a binder otherwise. The *Kind*, *Sealed type*, *TCGplayer product* and
   *PriceCharting product* columns carry sealed product (see [Sealed product](#sealed-product)).
+  A large import slows down when the server asks it to. A row the server refuses shows the
+  server's reason (also in the rows-to-fix file) while the other rows still import. A view-only or
+  signed-out account, a blocked network or a server that can't save stops the import and says so.
 - **Full backups** with photos: *Settings → Download full backup* / *Restore from backup*.
   The server also keeps the ledger as it was at the start of each of the last 14 days.
 - **Live updates** between every open tab and device.
@@ -1153,8 +1165,15 @@ own phone, without an account:
    marked **Listed for sale**: its picture, name, set, number, rarity, variant, language,
    condition or grade, illustrator, release year and **market value rounded up to the dollar**, or
    the price you set for guests (shown to the cent, like $2.50).
-   They can search like *Find a card* (name, set, set code, number or illustrator), sort by price, name or
-   set date, and tap a card to flip through them all full screen (swipe, or the arrow keys).
+   They can search like *Find a card* (name, set, set code, number or illustrator), sort by price,
+   name or set date, and open **Filters** to narrow the cards by set, Pokémon type, category
+   (Pokémon, Trainer or Energy), release year, price, HP, rarity,
+   variant, language, condition or grade and illustrator (a card of two types shows under either; each choice shows how many cards have it; a
+   choice you picked stays listed, with 0, if its last card sells while you look; filters combine
+   with the search and the sort, and **Clear filters** starts over). The price filter goes by the
+   price the guest sees. They tap a card to flip through them all full screen (swipe, or the arrow
+   keys), just the filtered ones when filters are on. The *Binders* view isn't filtered, and nothing
+   about who owns a card is shown.
    Their page updates live: a card you list shows up, and one you delist or sell disappears
    (from full screen too), within a second, as does a new price.
    Tapping a card shows **where it is**: *Trade binder · Page 2 · Pocket 3*, or the display case's
@@ -1397,7 +1416,11 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   number, set size and the set it's filed under (reprint sub-sets, promos, TCG Pocket left out),
   what a lookup fills and records on the card, which cards want one, searching any card, and master
   sets: each card's variants, promo printings, the printings only TCGplayer lists and the
-  placeholder cards), and open trades (`open-trades/`: a trade being put together, its customer
+  placeholder cards), prices (`pricing/`: which product on a price site is a card, what TCGdex's,
+  TCGplayer's and PriceCharting's answers mean for it, graded prices, prices that disagree, what
+  choosing a product changes on a card, how one card is priced and which picture it gets, a day's
+  automatic entries and thinning old ones, the run's progress and problems, leaving a failing site
+  alone, rebuilding past prices and removing PriceCharting's data), and open trades (`open-trades/`: a trade being put together, its customer
   and both sides, the lowest free number of 1 to 10, at most 10 open, and a version that rises
   with every change). No Node APIs; time is passed in.
 - `src/application/`: one use case per action (`ledger/`: save, merge or delete a document, change
@@ -1414,7 +1437,12 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   emails, and Administration → Alerts (the Gmail account, a test email); `catalog/`: look a card up, choose its match, fill one card or
   every card in (Fill in missing details), a new or changed card filling itself in and the watch
   that queues them one at a time, the look-up-again after an update, search and show any card, and
-  list, preview and make master sets; `open-trades/`: list, save and discard open trades), ports for the clock, the unit of work, events, the server log
+  list, preview and make master sets; `pricing/`: search for a card's product, choose one (or turn
+  pricing or a price site off), price a card now, and the daily price and picture update: run it
+  (and the daily check that starts it), stop it, notice it stalled, write down a restart or crash
+  and recover from one, dismiss its problem, read its log, rebuild past prices, remove
+  PriceCharting's data and price any card today, with ports for the price sources, their failures
+  as data and TCGplayer's catalog asked about cards; `open-trades/`: list, save and discard open trades), ports for the clock, the unit of work, events, the server log
   (`logging.ts`, used by every layer above the domain), the photo store, the kept copies, password
   hashing, random secrets, the account and guest files, the QR code, admin.json, the token file, the
   disk and the daily update, the card database (TCGdex), TCGplayer's catalog, the cards' changes and
@@ -1431,14 +1459,18 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   token file, status.txt, offsite.json and the disk (`admin/`), the server log with its daily files
   (`logging/logger.ts`), email through Gmail's SMTP server with Node's own TLS (`alerts/smtp-mailer.ts`), random secrets (`node-secrets.ts`), TCGdex over its API and tcgcsv.com
   (`catalog/`, each remembering its answers for a while), requests to other sites with retries
-  (`http/get.ts`, which the price update uses too), the cards' changes from the store
-  (`json-store/card-changes.ts`), Node's timers (`node-scheduler.ts`), and in-memory versions for
+  (`http/get.ts`), the cards' changes from the store
+  (`json-store/card-changes.ts`), Node's timers (`node-scheduler.ts`), the price sources (`pricing/`:
+  PriceCharting's API, its guard and price guide download, TCGdex's prices, the Bank of Canada's
+  rate, cards' official pictures, and `public/blend.js` run as the server's price method), and in-memory versions for
   tests (`memory/`; wrong-password counts and the setup code are only ever kept in memory).
 - `src/presentation/`: the ledger's, photos', backups', sign-in and people's, guests',
   Administration's and the card lookups' routes (`ledger/`, `photos/`, `backups/`, `accounts/`,
   `guests/`, `admin/`: the overview, prices and PriceCharting token, problems, logs and the pages'
   error reports; `alerts/`: Administration → Alerts; `catalog/`: card details, Fill in missing details, Any card and master sets, all
-  answering 503 when `CARD_LOOKUPS=off`) on `node:http`, with hand-written checks
+  answering 503 when `CARD_LOOKUPS=off`; `pricing/`: a card's price links, `/api/pricing/search`,
+  `/api/pricing/link/:id` and `/api/pricing/refresh/:id`; and the update's: `/api/pricing/run`,
+  `/stop`, `/dismiss` and `/log`, `/api/admin/pricing/rebuild` and `/purge-pricecharting`) on `node:http`, with hand-written checks
   of each request and an exhaustive switch from error codes to HTTP statuses; the guest page's live
   updates (`guests/feed.ts`). Open trades (`open-trades/`) are for editors and administrators
   only (view-only people get 403, signed-out visitors and guests 401): `GET /api/open-trades` lists
@@ -1450,28 +1482,20 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   administrators on `/api/events` as `{"type":"openTrade","id":…,"trade":{…}|null}`.
 - `src/compose.ts` wires the layers together and `src/main.ts` starts the server, building the
   store and the rest it hands over: within `src/`, they are the only files that know the concrete
-  classes. `scripts/import-backup.ts` restores through the same use case as the page. The Express
-  code in `server/` still uses the store and the photo files directly until its slices move.
+  classes. `scripts/import-backup.ts` restores through the same use case as the page.
 
 Everything else still runs on the Express code in `server/`, which hands those routes to the layered
 code, and moves into the layers one slice at a time. Express still runs the request pipeline: it
 asks `IdentifyCaller` and `IdentifyGuest` who is calling, decides which pages need signing in, and
 applies the rate limits (not to signed-in administrators).
 
-- `server/pricing/`: `pricecharting.ts` (PriceCharting's API, price guide download and graded prices), `tcgcsv.ts` (finding a card in TCGplayer's own catalog), `catalog.ts`
-  (TCGdex: TCGplayer prices, pictures), `sources.ts` (the price sites' answers,
-  Bank of Canada), `match.ts` (which product is this card), `any-card.ts` (any card's prices today,
-  for Find a card → Any card), `updater.ts` (the daily run, per-card updates and the PriceCharting
-  purge). They read cards with the domain's rules (`src/domain/catalog/`) and download with the
-  layers' adapters (`src/infrastructure/http/`, `catalog/`).
-- `server/`: `security.ts` (rate limits and blocks), `app.ts` (the request pipeline and the rest of
-  the HTTP API: prices, rebuilding past prices, the PriceCharting purge and Administration →
-  Security).
+- `server/`: `security.ts` (rate limits and blocks) and `app.ts` (the request pipeline, the live
+  updates, the pages and Administration → Security).
 - `public/`: `admin.html`/`admin.js` (Administration), `login.html`/`login.js` (sign-in),
   `guest.html`/`guest.js` (the guest page).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in
   `tests/legacy/search.test.ts`); `watch.js` is the price watches and the Watchlist; `portfolio.js` and `selling.js` work out the Pricing and Selling views'
-  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/legacy/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/legacy/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/legacy/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `runtime.js` connects it to the server.
+  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/legacy/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/legacy/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/legacy/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `importerrors.js` words why a row didn't save or the import stopped (tested in `tests/legacy/importerrors.test.ts`); `runtime.js` connects it to the server.
 
 Tests: `tests/<layer>/` holds the node:test tests for `src/` (the domain without fakes, use cases
 with the in-memory adapters); `tests/legacy/` holds the vitest suites from before the layers,

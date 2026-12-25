@@ -35,10 +35,11 @@
     });
   }
 
-  /* "5", "$5.00", "4,50" → 5 or 4.5; blank → null; anything else → NaN. */
+  /* "5", "$5.00", "4,50" → 5 or 4.5; blank → null; anything else, a lone "$" too → NaN. */
   function parsePrice(s) {
-    const t = String(s ?? "").trim().replace(/\s/g, "").replace(/^\$/, "").replace(",", ".");
-    if (!t) return null;
+    const raw = String(s ?? "").trim().replace(/\s/g, "");
+    if (!raw) return null;
+    const t = raw.replace(/^\$/, "").replace(",", ".");
     if (!/^\d+(\.\d{1,2})?$/.test(t) && !/^\.\d{1,2}$/.test(t)) return NaN;
     const n = Number(t);
     return n > 0 && n <= 100000000 ? n : NaN;

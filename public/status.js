@@ -13,6 +13,14 @@
 
   const statusOf = c => c.status || "binder";
 
+  /* why a card can't be sold, or "" when it can. A watchlist card is a placeholder too: say the watchlist first. */
+  function cantSell(c) {
+    if (statusOf(c) === "traded") return "A traded card can't be sold.";
+    if (c.watchlist === true) return "It's on your watchlist: tap I got it when you have it, then sell it.";
+    if (c.placeholder) return "A placeholder can't be sold.";
+    return "";
+  }
+
   /* The cards that change (ids), and how many stay as they are: already that status, placeholders,
      and cards sold with Quick sell, which have a sale price (they keep their sale; undoing it puts them back). Sold is
      recorded by Quick sell, so `change` is then the cards to open it for: a traded card can't be sold. */
@@ -68,5 +76,5 @@
     return tail ? `${q} Left as they are: ${tail}.` : q;
   }
 
-  root.BinderStatus = { plan: (cards, status) => ({ ...plan(cards, status), status }), summary, leftAlone, shared, statusOf, ask };
+  root.BinderStatus = { plan: (cards, status) => ({ ...plan(cards, status), status }), summary, leftAlone, shared, statusOf, ask, cantSell };
 })(typeof window !== "undefined" ? window : globalThis);

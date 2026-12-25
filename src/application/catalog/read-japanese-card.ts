@@ -3,7 +3,7 @@ import { mapRarity } from '#domain/catalog/rarity.ts';
 import { tcgImage } from '#domain/catalog/tcgplayer.ts';
 import type { CatalogDeps } from './deps.ts';
 import { JapaneseNotReady } from './errors.ts';
-import { japaneseArtist } from './japanese-finder.ts';
+import { japaneseExtras } from './japanese-finder.ts';
 import { SourceUnavailable } from './ports.ts';
 import type { AnyCardDetails } from './read-any-card.ts';
 
@@ -22,7 +22,7 @@ export async function readJapaneseCard(japanese: Japanese, id: string): Promise<
     throw new SourceUnavailable("That card isn't in TCGplayer's Japanese catalog any more.", 404);
   }
   const e = entry;
-  const artist = await japaneseArtist(japanese.database, e);
+  const artist = (await japaneseExtras(japanese.database, e))?.artist ?? null;
   return {
     entry: e,
     details: {

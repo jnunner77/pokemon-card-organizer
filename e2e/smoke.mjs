@@ -4,7 +4,7 @@
 // It creates a binder and cards, prices, moves and sells one, finds it with Find ("/" opens Any card; it switches to Your cards), checks live
 // updates between two tabs, the Pricing and Selling views, open trades as tabs (kept on the server), a backup download, a display case (the
 // card moved in and back out), editing in the Table, the phone layout, and a guest from the QR
-// code looking through the cards listed for sale on a phone.
+// code looking through the cards listed for sale on a phone, and a large CSV import.
 import { chromium } from 'playwright';
 
 const BASE = process.env.BASE_URL || 'http://localhost:4100/';
@@ -64,6 +64,24 @@ try {
   await page.getByText(/Sold Charizard ex for \$25\.00/).waitFor();
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.getByText(/back in Trade binder/).waitFor();
+
+  // My sale on a placeholder is refused: nothing is recorded and the card isn't sold.
+  const ledger = async () => (await page.request.get(new URL('api/data', BASE).href)).json();
+  const tradeBinder = (await ledger()).binders[0].id;
+  const ghost = { binderId: tradeBinder, page: 1, slot: 9, name: 'Mew', set: 'Base Set', number: '8/102', placeholder: true };
+  const ghostUrl = new URL('api/docs/cards/e2e-ghost', BASE).href;
+  if (!(await page.request.put(ghostUrl, { data: ghost })).ok()) fail('adding a placeholder');
+  await page.locator('[data-card="e2e-ghost"]').click();
+  await page.locator('#n_type').selectOption('mysale');
+  await page.locator('#n_amount').fill('25');
+  await page.getByRole('button', { name: 'Add entry' }).click();
+  await page.getByText("A placeholder can't be sold.").waitFor();
+  const kept = (await ledger()).cards.find((c) => c.id === 'e2e-ghost');
+  if (kept.status === 'sold' || kept.sale || kept.prices?.length) fail(`My sale changed a placeholder: ${JSON.stringify(kept)}`);
+  await page.locator('#n_amount').fill('');
+  await page.keyboard.press('Escape');
+  if (!(await page.request.delete(ghostUrl)).ok()) fail('removing the placeholder');
+  await page.locator('[data-card="e2e-ghost"]').waitFor({ state: 'detached' });
 
   // Choosing Sold in the editor opens Quick sell instead of just setting the status.
   await page.locator('[data-card]').filter({ hasText: 'Charizard ex' }).first().click();
@@ -324,6 +342,45 @@ try {
   await page.getByRole('tab', { name: /Trade 2/ }).click();
   await page.locator('#tr_clear').click(); // empty, so no question
   await page.getByRole('tab', { name: /Trade 2/ }).waitFor({ state: 'detached' });
+  // Switching trades while a dealer's card is being looked up still looks up the new trade's search, and a change from elsewhere starts no lookup.
+  const lookups = [];
+  const SEARCH = '**/api/lookup/search**';
+  await page.route(SEARCH, async (route) => {
+    const q = new URL(route.request().url()).searchParams.get('q');
+    lookups.push(q);
+    await new Promise((r) => setTimeout(r, q === 'Pikachu' ? 2500 : 300)); // Pikachu's answer comes in late
+    await route.fulfill({ json: { hits: [{ name: q, set: 'Base Set', number: '4/102' }] } });
+  });
+  const dealer = page.locator('[data-trq="dealer"]');
+  const hit = (name) => page.locator('[data-trlook]', { hasText: name });
+  await page.locator('#tr_new').click();
+  await page.getByRole('tab', { name: /Trade 2/ }).waitFor();
+  await dealer.fill('Charizard');
+  await hit('Charizard').waitFor();
+  await page.getByRole('tab', { name: /Ash/ }).click();
+  const late = page.waitForResponse((r) => r.url().includes('api/lookup/search?q=Pikachu'));
+  await dealer.fill('Pikachu');
+  await page.waitForTimeout(600); // past the debounce, so the lookup is running
+  if (!lookups.includes('Pikachu')) fail("Ash's dealer card wasn't being looked up");
+  await page.getByRole('tab', { name: /Trade 2/ }).click();
+  await hit('Charizard').waitFor({ timeout: 2000 });
+  await (await late).finished();
+  await page.waitForTimeout(100);
+  if (!(await hit('Charizard').count()) || (await hit('Pikachu').count())) fail("a late answer for another trade's search replaced this trade's results");
+  const before = lookups.length;
+  const trade2 = await page.getByRole('tab', { name: /Trade 2/ }).getAttribute('data-trtab');
+  const [ash] = (await (await page.request.get(new URL('api/open-trades', BASE).href)).json()).trades;
+  const elsewhere = { baseVersion: 0, customer: 'Brock', dealer: { ...ash.dealer, items: [] }, mine: { ...ash.mine, items: [] } };
+  if (!(await page.request.put(new URL(`api/open-trades/${trade2}`, BASE).href, { data: elsewhere })).ok()) fail('changing the trade from elsewhere');
+  await page.getByRole('tab', { name: /Brock/ }).waitFor();
+  await page.waitForTimeout(600);
+  if (lookups.length !== before) fail('a change from elsewhere looked the card up again');
+  if (!(await hit('Charizard').count())) fail('a change from elsewhere lost the search results');
+  await page.unroute(SEARCH);
+  page.once('dialog', (d) => d.accept()); // it has a customer now, so discarding it asks first
+  await page.locator('#tr_clear').click();
+  await page.getByRole('tab', { name: /Brock/ }).waitFor({ state: 'detached' });
+  await dealer.fill('');
   await page.locator('[data-trpick]').first().click();
   await page.locator('[data-trlist="mine"] .tr-item').waitFor();
   if (!(await page.request.put(new URL('api/docs/cards/e2e-bulb', BASE).href, { data: { ...bulb, status: 'sold' } })).ok()) fail('selling the card');
@@ -426,6 +483,49 @@ try {
   await g.locator('#lbCap').getByText('Pikachu').waitFor();
   await g.locator('#lbCap').getByText('Show binder · Page 1 · Pocket 5').waitFor();
   await g.getByRole('button', { name: 'Close full screen' }).click();
+  // Filters: narrow by price (nothing matches), clear from the empty state, then filter again and clear from the panel.
+  await g.locator('#gQuery').fill('');
+  await g.locator('#gFiltBtn').click();
+  await g.locator('#gfPMin').fill('10');
+  await g.getByText('No cards match these filters.').waitFor();
+  await g.locator('#gFiltBtn').filter({ hasText: 'Filters · 1' }).waitFor();
+  const gFiltOverflow = await g.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (gFiltOverflow > 1) fail(`phone guest page with filters open scrolls sideways by ${gFiltOverflow}px`);
+  await g.locator('.empty-state [data-gclear]').click();
+  await g.locator('.gcard').filter({ hasText: 'Pikachu' }).waitFor();
+  // One set, one year and no more: nothing to choose, so those fields stay hidden; price shows at 16px.
+  if (await g.locator('[data-gff="set"]').isVisible()) fail('the Set filter shows with a single set');
+  if (await g.locator('[data-gff="year"]').isVisible()) fail('the Released filter shows with fewer than two years');
+  const priceSize = await g.locator('#gfPMin').evaluate(el => getComputedStyle(el).fontSize);
+  if (priceSize !== '16px') fail(`phone price filter is ${priceSize}, not 16px (iOS zooms in below that)`);
+  // The price filter goes by what the guest sees: $5, though the market value is $4.20.
+  await g.locator('#gfPMin').fill('5');
+  await g.locator('#gCount').filter({ hasText: '1 of 1 card match' }).waitFor();
+  await g.locator('#gFilters [data-gclear]').click();
+  await g.locator('#gFiltBtn').filter({ hasText: /^Filters$/ }).waitFor();
+  // Type, category and HP: two more listed cards give each filter something to choose.
+  const typed = { 'e2e-fire': { slot: 6, name: 'Charmander', types: ['Fire'], hp: 70 }, 'e2e-water': { slot: 7, name: 'Lapras', types: ['Water'], hp: 130 } };
+  for (const [id, card] of Object.entries(typed)) {
+    const put = await page.request.put(new URL(`api/docs/cards/${id}`, BASE).href, { data: { binderId: 'e2e-guest', page: 1, status: 'listed', category: 'Pokémon', prices: [], ...card } });
+    if (!put.ok()) fail(`listing ${card.name}: ${put.status()}`);
+  }
+  await g.locator('#gfType option[value="Water"]').waitFor({ state: 'attached' });
+  await g.locator('#gfType').selectOption('Fire');
+  await g.locator('#gCount').filter({ hasText: '1 of 3 cards match' }).waitFor();
+  await g.locator('#gfType').selectOption('');
+  await g.locator('#gfHMin').fill('100');
+  await g.locator('#gCount').filter({ hasText: '1 of 3 cards match' }).waitFor();
+  const typeOverflow = await g.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (typeOverflow > 1) fail(`phone guest page with type and HP filters scrolls sideways by ${typeOverflow}px`);
+  await g.locator('#gFilters [data-gclear]').click();
+  await g.locator('#gFiltBtn').filter({ hasText: /^Filters$/ }).waitFor();
+  for (const id of Object.keys(typed)) {
+    const gone = await page.request.delete(new URL(`api/docs/cards/${id}`, BASE).href);
+    if (!gone.ok()) fail(`removing ${id}: ${gone.status()}`);
+  }
+  await g.locator('.gcard').filter({ hasText: 'Lapras' }).waitFor({ state: 'detached' });
+  await g.locator('.gcard').filter({ hasText: 'Charmander' }).waitFor({ state: 'detached' });
+  await g.locator('#gFiltBtn').click();
   // The Binders view: the card in its pocket, and nothing else.
   await g.locator('[data-gview="binders"]').click();
   const pocket = g.locator('#gBinderView .pocket[data-gi]');
@@ -454,6 +554,79 @@ try {
   await g.getByRole('button', { name: 'See the cards' }).click();
   await g.locator('.gcard').first().waitFor();
   if ((await g.locator('#gWho').textContent()) !== 'Looking as a guest') fail('a guest with no details is not shown as a guest');
+
+  // A CSV import of more rows than the server takes at once: it slows down and saves every one.
+  await page.goto(BASE);
+  await page.locator('#btnCsvImport').click();
+  const rows = Array.from({ length: 130 }, (_, i) => `Import card ${i + 1},${i + 1}/130`);
+  await page.locator('#ci_file').setInputFiles({ name: 'many.csv', mimeType: 'text/csv', buffer: Buffer.from(['Name,Number', ...rows].join('\n')) });
+  await page.getByRole('button', { name: 'Import 130 cards' }).click();
+  await page.getByText('Imported 130 cards').waitFor({ timeout: 90000 });
+  const saved = Object.values((await (await page.request.get(new URL('api/data', BASE).href)).json()).cards).filter((c) => c.name.startsWith('Import card ')).length;
+  if (saved !== 130) fail(`the import saved ${saved} of 130 rows`);
+
+  // Actions on many selected cards: a counter that can't be closed, a few cards at a time, then it closes itself.
+  const cardsNow = async () => Object.values((await (await page.request.get(new URL('api/data', BASE).href)).json()).cards);
+  const imported = async () => (await cardsNow()).filter((c) => c.name.startsWith('Import card '));
+  await page.reload();
+  await page.locator('#vList').click();
+  await page.locator('[data-scope="all"]').click();
+  await page.locator('#q').fill('Import card');
+  await page.getByText('130 shown').waitFor();
+  const first = page.locator('#main [data-card]').first();
+  await first.waitFor();
+  const box = await first.boundingBox();
+  await page.mouse.move(box.x + 20, box.y + 10);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await page.locator('[data-pickall="all"]').click();
+  await page.getByText('130 selected').waitFor();
+  await page.locator('#pickStatus').click();
+  await page.locator('[data-setstatus="grading"]').click();
+  await page.locator('#stAskYes').click();
+  const counter = page.locator('#bulkProg');
+  await counter.filter({ hasText: /Saving \d+ of 130/ }).waitFor();
+  await page.keyboard.press('Escape');
+  if (!(await counter.isVisible())) fail('Escape closed the counter while cards were saving');
+  const appInert = () => page.evaluate(() => document.querySelector('.app').inert);
+  if (!(await appInert())) fail('the page behind the counter is not inert');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  if (!(await page.locator('#bulkTitle').isVisible())) fail('the keyboard replaced the counter while cards were saving');
+  if (await page.evaluate(() => !!document.activeElement?.closest('.app'))) fail('Tab reached the page behind the counter');
+  await counter.waitFor({ state: 'detached', timeout: 90000 });
+  await page.getByText('130 cards out for grading').waitFor();
+  if (await appInert()) fail('the page stayed inert after the cards were saved');
+  if ((await imported()).filter((c) => c.status === 'grading').length !== 130) fail('not every card went out for grading');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByText('Undone: 130 cards are as they were').waitFor({ timeout: 90000 });
+  if ((await imported()).some((c) => c.status !== 'binder')) fail('Undo left cards out for grading');
+  const again = await page.locator('#main [data-card]').first().boundingBox();
+  await page.mouse.move(again.x + 20, again.y + 10);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await page.locator('[data-pickall="all"]').click();
+  await page.locator('#pickDel').click();
+  await page.locator('#pickDelYes').click();
+  await page.getByText('Deleted 130 cards').waitFor({ timeout: 90000 });
+  if ((await imported()).length) fail('Delete left cards behind');
+
+  // The counter on a phone, with no sideways scrolling.
+  await p.goto(BASE);
+  await p.locator('[data-card]').first().waitFor();
+  await p.locator('#main [data-card]').first().scrollIntoViewIfNeeded();
+  const held = await p.locator('#main [data-card]').first().boundingBox();
+  await p.mouse.move(held.x + 20, held.y + 20);
+  await p.mouse.down();
+  await p.waitForTimeout(700);
+  await p.mouse.up();
+  await p.locator('#pickDup').tap();
+  await p.locator('#dupGo').tap();
+  await p.getByText(/^Made 1 copy of 1 card/).waitFor();
+  const bulkOverflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (bulkOverflow > 1) fail(`phone selection scrolls sideways by ${bulkOverflow}px`);
 
   if (errors.length) fail(`page errors:\n${errors.join('\n')}`);
   console.log('Binder smoke test passed');

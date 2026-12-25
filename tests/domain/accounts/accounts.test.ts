@@ -4,13 +4,13 @@ import { addPerson, changePerson, removePerson, removeToken, type AccountBook } 
 import { isExpired, isStale, shouldNoteUse, tokenExpiry, tokenRole, readTokenName, type ApiToken } from '#domain/accounts/api-token.ts';
 import { afterWrongPassword, lockedUntil, MAX_LOCK_MS, minutesLocked } from '#domain/accounts/lockout.ts';
 import { checkNewPassword } from '#domain/accounts/password.ts';
-import { readName, readPassword, readUsername, type Person } from '#domain/accounts/person.ts';
+import { readName, readPassword, readUsername, withPassword, type Person } from '#domain/accounts/person.ts';
 import { atLeast } from '#domain/accounts/role.ts';
-import { isSessionLive, predatesPassword } from '#domain/accounts/session.ts';
+import { isSessionLive, matchesCredentials } from '#domain/accounts/session.ts';
 import { changeSettings, DEFAULT_SIGN_IN_SETTINGS } from '#domain/accounts/settings.ts';
 
 const NOW = new Date('2026-10-18T12:00:00.000Z');
-const person = (over: Partial<Person> = {}): Person => ({ id: 'u1', username: 'ash', name: 'Ash', role: 'admin', active: true, passwordHash: 'h', passwordSetAt: null, mustChange: false, createdAt: NOW.toISOString(), lastSignInAt: null, ...over });
+const person = (over: Partial<Person> = {}): Person => ({ id: 'u1', username: 'ash', name: 'Ash', role: 'admin', active: true, passwordHash: 'h', passwordSetAt: null, mustChange: false, credentialRevision: 0, createdAt: NOW.toISOString(), lastSignInAt: null, ...over });
 const book = (users: Person[], tokens: ApiToken[] = []): AccountBook => ({ settings: DEFAULT_SIGN_IN_SETTINGS, users, tokens });
 const token = (over: Partial<ApiToken> = {}): ApiToken => ({ id: 't1', name: 'reader', userId: 'u1', scope: 'read', prefix: 'binder_abcde', hash: 'h', createdAt: NOW.toISOString(), createdBy: 'ash', expiresAt: '2026-11-18T12:00:00.000Z', lastUsedAt: null, ...over });
 
@@ -109,7 +109,7 @@ describe('lockouts', () => {
 });
 
 describe('sessions', () => {
-  const session = { id: 's', hash: 'h', userId: 'u1', createdAt: NOW.getTime(), lastSeen: NOW.getTime(), ip: '', agent: '' };
+  const session = { id: 's', hash: 'h', userId: 'u1', credentialRevision: 0, createdAt: NOW.getTime(), lastSeen: NOW.getTime(), ip: '', agent: '' };
 
   it('end after the idle time and after the maximum age', () => {
     const later = (ms: number) => new Date(NOW.getTime() + ms);
@@ -121,12 +121,41 @@ describe('sessions', () => {
 });
 
 describe('a session and the password', () => {
-  it('no longer counts once the password is set again after it started', () => {
-    const session = { id: 's', hash: 'h', userId: 'u1', createdAt: NOW.getTime(), lastSeen: NOW.getTime(), ip: '', agent: '' };
-    assert.equal(predatesPassword(session, '2026-10-18T12:00:00.001Z'), true);
-    assert.equal(predatesPassword(session, NOW.toISOString()), false);
-    assert.equal(predatesPassword(session, '2026-10-18T11:00:00.000Z'), false);
-    assert.equal(predatesPassword(session, null), false);
+  const session = { id: 's', hash: 'h', userId: 'u1', credentialRevision: 0, createdAt: NOW.getTime(), lastSeen: NOW.getTime(), ip: '', agent: '' };
+
+  it('counts only while the person is at the revision it started at', () => {
+    assert.equal(matchesCredentials({ ...session, credentialRevision: 2 }, person({ credentialRevision: 2 })), true);
+    assert.equal(matchesCredentials({ ...session, credentialRevision: 1 }, person({ credentialRevision: 2 })), false);
+    assert.equal(matchesCredentials(session, person({ credentialRevision: 1 })), false);
+  });
+
+  it('at revision 0 also no longer counts when older than the password', () => {
+    assert.equal(matchesCredentials(session, person({ passwordSetAt: '2026-10-18T12:00:00.001Z' })), false);
+    assert.equal(matchesCredentials(session, person({ passwordSetAt: NOW.toISOString() })), true);
+    assert.equal(matchesCredentials(session, person({ passwordSetAt: '2026-10-18T11:00:00.000Z' })), true);
+    assert.equal(matchesCredentials(session, person({ passwordSetAt: null })), true);
+  });
+
+  it('above revision 0 ignores times', () => {
+    assert.equal(matchesCredentials({ ...session, credentialRevision: 1 }, person({ credentialRevision: 1, passwordSetAt: '2026-10-18T12:00:00.001Z' })), true);
+  });
+
+  it('a new password raises the revision', () => {
+    const set = { passwordHash: 'new', passwordSetAt: NOW.toISOString(), mustChange: true };
+    assert.deepEqual(withPassword(person({ credentialRevision: 3 }), set), person({ ...set, credentialRevision: 4 }));
+  });
+
+  it('turning an account off or on raises the revision, other changes do not', () => {
+    const b = book([person(), person({ id: 'u2', username: 'misty', role: 'viewer' })]);
+    const revision = () => b.users[1]?.credentialRevision;
+    changePerson(b, 'u2', { name: 'Misty W', role: 'editor', active: true });
+    assert.equal(revision(), 0);
+    changePerson(b, 'u2', { active: false });
+    assert.equal(revision(), 1);
+    changePerson(b, 'u2', { active: false });
+    assert.equal(revision(), 1);
+    changePerson(b, 'u2', { active: true });
+    assert.equal(revision(), 2);
   });
 });
 

@@ -4,10 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
-import { chooseMatch, languageOf, searchQuery } from '../../server/pricing/match.ts';
-import { type Candidate, type Fetcher, retryPolicy } from '../../server/pricing/sources.ts';
-import { TCGCSV_JAPANESE, TcgCsv } from '../../server/pricing/tcgcsv.ts';
-import { PriceUpdater } from '../../server/pricing/updater.ts';
+import { chooseMatch, languageOf, searchQuery } from '../../src/domain/pricing/matching.ts';
+import type { Candidate } from '../../src/domain/pricing/products.ts';
+import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
+import { TCGCSV_JAPANESE } from '../../src/infrastructure/catalog/tcgcsv.ts';
+import { TcgCsv } from './support/tcgcsv.ts';
+import { PriceUpdater } from './support/price-updater.ts';
 
 retryPolicy.baseMs = 1;
 

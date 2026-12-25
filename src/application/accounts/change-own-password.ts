@@ -1,6 +1,6 @@
 import { replacePerson } from '#domain/accounts/account-book.ts';
 import { checkNewPassword } from '#domain/accounts/password.ts';
-import { type Person, readPassword } from '#domain/accounts/person.ts';
+import { type Person, readPassword, withPassword } from '#domain/accounts/person.ts';
 import { err, ok, type Result } from '#shared/result.ts';
 import { checkCredentials } from './credentials.ts';
 import type { AccountDeps } from './deps.ts';
@@ -44,7 +44,7 @@ export class ChangeOwnPassword {
     const changed = await d.accounts.change((draft): Result<Person, AccountError> => {
       const current = draft.users.find((u) => u.id === person.id);
       if (!current || !current.active || current.passwordHash !== person.passwordHash) return err({ code: 'WRONG_PASSWORD' });
-      return ok(replacePerson(draft, { ...current, passwordHash, passwordSetAt: at, mustChange: false, lastSignInAt: at }));
+      return ok(replacePerson(draft, { ...withPassword(current, { passwordHash, passwordSetAt: at, mustChange: false }), lastSignInAt: at }));
     });
     if (!changed.ok) return changed;
     const updated = changed.value;

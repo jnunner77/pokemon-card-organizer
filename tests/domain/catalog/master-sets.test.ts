@@ -104,7 +104,7 @@ describe('a master set from its cards', () => {
   });
 
   it('becomes placeholder cards filling the pages in order, matched to their cards', () => {
-    const entry = { tcgdexId: 'sm115-9', tcgplayerId: null, name: 'Charizard', set: 'Hidden Fates', setId: 'sm115', setCode: 'HIF', number: '9/68', rarity: 'Holo Rare', variant: '', artist: null, released: '2019-08-23', thumb: null, extra: false };
+    const entry = { tcgdexId: 'sm115-9', tcgplayerId: null, name: 'Charizard', set: 'Hidden Fates', setId: 'sm115', setCode: 'HIF', number: '9/68', rarity: 'Holo Rare', variant: '', artist: null, released: '2019-08-23', facts: { category: 'Pokémon', types: ['Fire'], hp: 330 }, thumb: null, extra: false };
     const only = { ...entry, tcgdexId: null, tcgplayerId: '5', variant: 'Reverse Holo' };
     const cards = placeholderCards([entry, entry, only], { binderId: 'b1', pockets: 2, owner: 'Megan', now: '2026-10-11T12:00:00.000Z' });
     assert.deepEqual(cards.map((c) => [c['page'], c['slot']]), [[1, 1], [1, 2], [2, 1]]);
@@ -112,6 +112,9 @@ describe('a master set from its cards', () => {
     assert.equal(cards[0]?.['pricing'], undefined);
     assert.deepEqual(cards[2]?.['pricing'], { source: 'tcgplayer', id: '5', url: 'https://www.tcgplayer.com/product/5', title: 'Charizard [Reverse Holo]', set: 'Hidden Fates', linkedBy: 'auto', linkedAt: '2026-10-11T12:00:00.000Z' });
     assert.equal(cards[2]?.['details'], null);
+    assert.deepEqual([cards[0]?.['category'], cards[0]?.['types'], cards[0]?.['hp']], ['Pokémon', ['Fire'], 330]);
+    const [unknown] = placeholderCards([{ ...only, facts: null }], { binderId: 'b1', pockets: 2, owner: 'Megan', now: '2026-10-11T12:00:00.000Z' });
+    assert.deepEqual([unknown?.['category'], unknown?.['types'], unknown?.['hp']], [null, null, null]);
     assert.deepEqual([cards[0]?.['owner'], cards[0]?.['placeholder'], cards[0]?.['language'], cards[0]?.['rarity'], cards[0]?.['artist']], ['Megan', true, 'English', 'Holo Rare', '']);
   });
 });

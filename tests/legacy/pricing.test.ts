@@ -7,12 +7,19 @@ import { createApp } from '../../src/compose.ts';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { createBackups } from '../../src/compose.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
-import { Catalog, chooseVariant, printingOf, variantPrices, tcgdexTcgplayer, type TcgdexCard } from '../../server/pricing/catalog.ts';
-import { catalogMismatch, chooseMatch, detailsFromProduct, otherBall, searchQuery, variantFromProduct } from '../../server/pricing/match.ts';
-import { PriceCharting, PriceGuide, csvRows, gradedPrice, oldAddress, parseCsv, parseProduct } from '../../server/pricing/pricecharting.ts';
-import { type Candidate, type Fetcher, retryPolicy, releaseDate } from '../../server/pricing/sources.ts';
-import { PriceUpdater, pricesDisagree, thinAutoPrices } from '../../server/pricing/updater.ts';
-import { TcgCsv } from '../../server/pricing/tcgcsv.ts';
+import { TcgdexPrices as Catalog } from '../../src/infrastructure/pricing/tcgdex-prices.ts';
+import { chooseVariant, printingOf, variantPrices, tcgdexTcgplayer } from '../../src/domain/catalog/printings.ts';
+import type { TcgdexCard } from '../../src/domain/catalog/tcgdex.ts';
+import { catalogMismatch, chooseMatch, detailsFromProduct, otherBall, searchQuery, variantFromProduct } from '../../src/domain/pricing/matching.ts';
+import { PriceCharting } from '../../src/infrastructure/pricing/pricecharting.ts';
+import { PriceGuide, csvRows, parseCsv } from '../../src/infrastructure/pricing/price-guide.ts';
+import { gradedPrice, oldAddress } from '../../src/domain/pricing/pricecharting.ts';
+import { parseProduct } from '../../src/infrastructure/pricing/pricecharting-product.ts';
+import { type Candidate, releaseDate } from '../../src/domain/pricing/products.ts';
+import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
+import { PriceUpdater, pricesDisagree, thinAutoPrices } from './support/price-updater.ts';
+import { withPriceLinks } from './support/price-links.ts';
+import { TcgCsv } from './support/tcgcsv.ts';
 import { FileSecret as Secret } from '../../src/infrastructure/admin/file-secret.ts';
 import { Logger } from '../../src/infrastructure/logging/logger.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
@@ -255,7 +262,7 @@ describe('the daily update with PriceCharting', () => {
   let now: Date;
   const card = (over: Record<string, unknown> = {}) => ({ name: 'Lapras', set: '30th Celebration', setCode: '30C', number: '131/128', status: 'binder', prices: [], binderId: 'b1', page: 1, slot: 1, ...over });
   const updater = (net: Net, o: { token?: string | null; config?: Config } = {}) =>
-    new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', pricecharting: pcApi(net, o.token === undefined ? 'test-token' : o.token), config: o.config });
+    withPriceLinks(new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', pricecharting: pcApi(net, o.token === undefined ? 'test-token' : o.token), config: o.config }), store);
   const linked = (over: Record<string, unknown> = {}) => card({ pricing: { source: 'pricecharting', id: LAPRAS_30TH, linkedBy: 'auto' }, ...over });
 
   beforeEach(() => {
@@ -674,7 +681,7 @@ describe('prices and pictures from the card databases', () => {
     });
   /** With PriceCharting's token unless `token` is null (a binder without a subscription). */
   const updater = (net: Net, config?: Config, token: string | null = 'test-token') =>
-    new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', config, catalog: new Catalog({ fetcher: net.fetcher }), pricecharting: pcApi(net, token) });
+    withPriceLinks(new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', config, catalog: new Catalog({ fetcher: net.fetcher }), pricecharting: pcApi(net, token) }), store);
   const noPc = (net: Net, config?: Config) => updater(net, config, null);
 
   beforeEach(() => {
@@ -757,7 +764,7 @@ describe('prices and pictures from the card databases', () => {
     // The rebuild leaves them out of past days the same way.
     const day = { id: 'd', date: '2026-10-09', type: 'market', currency: 'CAD', auto: true, usd: 300, amount: 420, where: 'TCGplayer', quotes: { pricecharting: 13, tcgplayer: 300 } };
     store.update('cards', 'c', { prices: [day], details: { source: 'tcgdex', result: 'complete', id: 'sv03.5-131', set: '151', checkedAt: '2026-10-01T00:00:00Z' } });
-    updater(dbNet()).rebuildPrices(true);
+    await updater(dbNet()).rebuildPrices(true);
     expect(store.get('cards', 'c')!.prices).toEqual([expect.objectContaining({ usd: 13, amount: 18.2, where: 'PriceCharting', note: expect.stringMatching(/TCGplayer left out: the card database's card is from 151/) })]);
   });
 
@@ -864,11 +871,11 @@ describe('prices and pictures from the card databases', () => {
     expect((store.get('cards', 'graded')!.prices as object[])[0]).toMatchObject({ where: 'PriceCharting', usd: 120, grade: 'PSA 10' });
   });
 
-  it("re-prices a preferred card's past days at TCGplayer's price when rebuilt", () => {
+  it("re-prices a preferred card's past days at TCGplayer's price when rebuilt", async () => {
     const day = (quotes: Record<string, number>) => ({ id: 'd1', date: '2026-10-09', type: 'market', currency: 'CAD', auto: true, usd: 13.2, amount: 18.84, where: 'PriceCharting', quotes, note: 'x' });
     store.set('cards', 'p', lapras({ pricing: { source: 'none', prefer: 'tcgplayer' }, prices: [day({ pricecharting: 13.2, tcgplayer: 2.12 })] }));
     store.set('cards', 'q', lapras({ pricing: { source: 'none' }, prices: [day({ pricecharting: 13.2, tcgplayer: 2.12 })] }));
-    updater(dbNet()).rebuildPrices(true);
+    await updater(dbNet()).rebuildPrices(true);
     expect((store.get('cards', 'p')!.prices as object[])[0]).toMatchObject({ usd: 2.12, where: 'TCGplayer' });
     expect((store.get('cards', 'q')!.prices as object[])[0]).toMatchObject({ usd: 13.2, where: 'PriceCharting' });
   });
@@ -1046,7 +1053,7 @@ describe('prices and pictures from the card databases', () => {
         ...over,
       });
     const withTcgcsv = (net: Net) =>
-      new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', catalog: new Catalog({ fetcher: net.fetcher }), tcgcsv: new TcgCsv({ fetcher: net.fetcher, now: () => now, gapMs: 0 }), pricecharting: pcApi(net, null) });
+      withPriceLinks(new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', catalog: new Catalog({ fetcher: net.fetcher }), tcgcsv: new TcgCsv({ fetcher: net.fetcher, now: () => now, gapMs: 0 }), pricecharting: pcApi(net, null) }), store);
     const tgMarket = (JSON.parse(fs.readFileSync(path.join(__dirname, '../fixtures', 'tcgcsv', '3172-prices.json'), 'utf8')).results as { productId: number; marketPrice: number }[]).find((p) => p.productId === 284270)!.marketPrice;
     // TCGdex knows Snorlax TG10 but has no TCGplayer price for it.
     store.set('cards', 'tg', { name: 'Snorlax', set: 'Lost Origin Trainer Gallery', number: 'TG10/TG30', status: 'binder', prices: [], details: { source: 'tcgdex', result: 'complete', id: 'swsh11tg-TG10', checkedAt: '2026-10-01T00:00:00Z' } });
@@ -1272,7 +1279,7 @@ describe('prices and pictures from the card databases', () => {
     store.set('cards', 'tcg', lapras({ pricing: { source: 'tcgplayer', id: '516694', pair: { source: 'pricecharting', id: null, checkedAt: '2026-10-01T00:00:00Z' } }, prices: [day('2026-10-09', 'TCGplayer', 2, { tcgplayer: 2 })] }));
     const before = JSON.stringify(store.get('cards', 'tcg')!.prices);
     let forgotten = false;
-    const out = updater(dbNet()).purgePriceCharting(() => (forgotten = true));
+    const out = await updater(dbNet()).purgePriceCharting(() => (forgotten = true));
     expect(forgotten).toBe(true);
     expect(out).toEqual({ cards: 4, prices: 4, removed: 2, pictures: 1 });
     const pc = store.get('cards', 'pc')!;

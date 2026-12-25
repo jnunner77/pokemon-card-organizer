@@ -2,14 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { type HttpError, Security } from '../../server/security.ts';
 
 // public/bulk.js is a plain browser script; load it the way the page does.
 type Failure = { id: string; error: (Error & { code?: string }) | null };
+type Words = { doing: string; did: string; not: string };
 interface BinderBulk {
-  retryJob(job: { ids: string[]; total: number; savedBefore?: number }, result: { saved: string[]; failed: Failure[]; stopped: Error | null }): { job: { ids: string[]; total: number; savedBefore?: number }; left: string[]; error: Error | null; text: string } | null;
+  retryJob(job: { ids: string[]; total: number; savedBefore?: number; words?: Words }, result: { saved: string[]; failed: Failure[]; stopped: Error | null }): { job: { ids: string[]; total: number; savedBefore?: number }; left: string[]; error: Error | null; text: string } | null;
   run(ids: string[], save: (id: string) => Promise<unknown>, opts?: Record<string, unknown>): Promise<{ saved: string[]; failed: Failure[]; stopped: (Error & { code?: string }) | null }>;
-  progressText(settled: number, total: number): string;
-  partialText(saved: number, total: number, failed: number, error?: { message?: string } | null): string;
+  progressText(settled: number, total: number, words?: Words): string;
+  partialText(saved: number, total: number, failed: number, error?: { message?: string } | null, words?: Words): string;
 }
 const sandbox = { window: {} as { BinderBulk: BinderBulk } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/bulk.js'), 'utf8'), sandbox);
@@ -97,10 +99,68 @@ describe('saving many cards', () => {
     expect(r.failed.every((f) => f.error?.message === 'signin happened')).toBe(true);
   });
 
+  it('stops when the address is blocked or the server has no room to save', async () => {
+    for (const code of ['blocked', 'save_failed']) {
+      const called: string[] = [];
+      const r = await B.run(ids(6), async (id) => { called.push(id); throw problem(code); }, { ...clock(), concurrency: 1 });
+      expect(called).toEqual(['c1']);
+      expect(r.stopped?.code).toBe(code);
+      expect(r.failed.map((f) => f.id)).toEqual(ids(6));
+    }
+  });
+
+  // A clock whose sleeps wake in time order, so cards waiting side by side see the same time pass.
+  const sharedClock = () => {
+    const c = { t: 0 };
+    let waiting: { at: number; wake(): void }[] = [];
+    let ticking = false;
+    const tick = () => {
+      if (ticking || !waiting.length) return;
+      ticking = true;
+      setImmediate(() => {
+        ticking = false;
+        waiting.sort((a, b) => a.at - b.at);
+        const next = waiting.shift();
+        if (next) { c.t = Math.max(c.t, next.at); next.wake(); }
+        tick();
+      });
+    };
+    return { c, now: () => c.t, sleep: (ms: number) => new Promise<void>((wake) => { waiting.push({ at: c.t + ms, wake }); tick(); }) };
+  };
+
+  it('saves 300 cards under the server\'s default limits without getting the address blocked', async () => {
+    const k = sharedClock();
+    const security = new Security({}, undefined, k.now);
+    let refused = 0;
+    const r = await B.run(ids(300), async () => {
+      try {
+        security.check('ip', '203.0.113.5', '203.0.113.5');
+        security.check('user', 'm1', '203.0.113.5');
+        security.check('mutations', 'm1', '203.0.113.5', 'changes');
+      } catch (e) {
+        refused++;
+        const h = e as HttpError;
+        throw problem(h.code, { retryAfter: h.retryAfter });
+      }
+    }, k);
+    expect(r.saved).toHaveLength(300);
+    expect(refused).toBeGreaterThan(0);
+    expect(security.isBanned('203.0.113.5')).toBe(false);
+  });
+
   it('says how far it is and what did not save', () => {
     expect(B.progressText(120, 312)).toBe('Saving 120 of 312…');
     expect(B.partialText(300, 312, 12, { message: 'Couldn\'t reach the server' })).toBe('Saved 300 of 312. 12 didn\'t save: Couldn\'t reach the server');
     expect(B.partialText(300, 312, 12, null)).toBe('Saved 300 of 312. 12 didn\'t save.');
+  });
+
+  it('uses the words of the action that was run', () => {
+    const words = { doing: 'Deleting', did: 'Deleted', not: "couldn't be deleted" };
+    expect(B.progressText(3, 5, words)).toBe('Deleting 3 of 5…');
+    expect(B.partialText(3, 5, 2, null, words)).toBe("Deleted 3 of 5. 2 couldn't be deleted.");
+    const boom = problem('invalid_argument');
+    const again = B.retryJob({ ids: ids(2), total: 2, words }, { saved: ['c1'], failed: [{ id: 'c2', error: boom }], stopped: null });
+    expect(again?.text).toBe("Deleted 1 of 2. 1 couldn't be deleted: invalid_argument happened");
   });
 
   it('keeps starts apart by the spacing even when several cards wait on the same slot', async () => {

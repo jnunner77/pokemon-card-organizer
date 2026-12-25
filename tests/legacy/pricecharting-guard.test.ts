@@ -3,8 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Logger } from '../../src/infrastructure/logging/logger.ts';
-import { Paused, PC_RULES, PriceCharting } from '../../server/pricing/pricecharting.ts';
-import { type Fetcher, ProductGone, Refused, get, retryAfterMs, retryPolicy } from '../../server/pricing/sources.ts';
+import { SourcePaused as Paused } from '../../src/application/pricing/errors.ts';
+import { PC_RULES, PriceCharting } from '../../src/infrastructure/pricing/pricecharting.ts';
+import { type Fetcher, ProductGone, Refused, get, retryAfterMs, retryPolicy } from '../../src/infrastructure/http/get.ts';
 
 // PriceCharting's API rules (https://www.pricecharting.com/api-documentation#api-limits): one call
 // a second, or calls are blocked and the account revoked. The guard keeps every call and retry to
@@ -184,7 +185,7 @@ describe('retrying the other sites', () => {
 
 describe('the price update and a paused PriceCharting', () => {
   it('doesn’t ask PriceCharting while it’s paused, and says why', async () => {
-    const { PriceUpdater } = await import('../../server/pricing/updater.ts');
+    const { PriceUpdater } = await import('./support/price-updater.ts');
     const { Store } = await import('../../src/infrastructure/json-store/store.ts');
     const { PhotoFiles: Assets } = await import('../../src/infrastructure/photos/photo-files.ts');
     const n = net(() => 429);

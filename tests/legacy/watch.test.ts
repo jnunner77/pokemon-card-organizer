@@ -55,11 +55,15 @@ describe('price watches in the page', () => {
     expect(W.parsePrice('4,5')).toBe(4.5);
     expect(W.parsePrice('.99')).toBe(0.99);
     expect(W.parsePrice('')).toBe(null);
-    for (const bad of ['abc', '0', '-3', '1.234', '5$']) expect(W.parsePrice(bad)).toBeNaN();
+    expect(W.parsePrice('   ')).toBe(null);
+    for (const bad of ['abc', '0', '-3', '1.234', '5$', '$', ' $ ']) expect(W.parsePrice(bad)).toBeNaN();
     expect(W.fromInputs('5', '')).toEqual({ watch: { buy: 5, sell: null } });
     expect(W.fromInputs('', '')).toEqual({ watch: null });
     expect(W.fromInputs('x', '').error).toMatch(/buy price/);
     expect(W.fromInputs('', 'x').error).toMatch(/sell price/);
+    expect(W.fromInputs('$', '').error).toMatch(/buy price should be an amount/);
+    expect(W.fromInputs('', '$').error).toMatch(/sell price should be an amount/);
+    expect(W.fromInputs('$', '20').error).toBeTruthy();
     expect(W.priceText(5)).toBe('5.00');
     expect(W.priceText(null)).toBe('');
   });

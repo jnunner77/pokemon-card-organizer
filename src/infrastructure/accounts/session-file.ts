@@ -20,8 +20,8 @@ export class FileSessionStore implements SessionStore {
   constructor(dataDir: string, onDamaged: (message: string) => void) {
     fs.mkdirSync(dataDir, { recursive: true });
     this.#file = path.join(dataDir, 'sessions.json');
-    const saved = readJson<{ sessions?: Session[] }>(this.#file, (d) => onDamaged(damagedMessage(d, 'Everyone needs to sign in again.')));
-    for (const s of saved?.sessions ?? []) this.#sessions.set(s.hash, s);
+    const saved = readJson<{ sessions?: (Omit<Session, 'credentialRevision'> & { credentialRevision?: number })[] }>(this.#file, (d) => onDamaged(damagedMessage(d, 'Everyone needs to sign in again.')));
+    for (const s of saved?.sessions ?? []) this.#sessions.set(s.hash, { ...s, credentialRevision: s.credentialRevision ?? 0 });
   }
 
   /** Write these sessions, then keep them. */

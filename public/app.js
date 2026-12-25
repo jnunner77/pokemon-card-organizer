@@ -93,6 +93,13 @@ const imgURL = id => !id ? "" : isInline(id) ? id : "blob/" + encodeURIComponent
 /* the picture to show: the official high-resolution image when there is one, unless the person picked their own photo */
 const shown = c => (c.officialImageId && (c.imagePref !== "photo" || !c.imageId)) ? c.officialImageId : c.imageId;
 async function delAsset(id){ if(!id || isInline(id) || !S.assets) return; return S.assets.delete(id); }
+/* Deletes many photos at the server's pace (each delete counts towards its limits); one that fails is only logged. */
+async function dropImages(ids){
+  const list = [...new Set(ids)].filter(id => id && !isInline(id));
+  if(!S.assets || !list.length) return;
+  const { failed } = await window.BinderBulk.run(list, delAsset);
+  if(failed.length) console.error(failed[0].error);
+}
 function firstFree(bid){
   const b = binderById(bid); if(!b) return null; if(isCase(b)) return {page:null, slot:null};
   const n = pocketsOf(b);
@@ -347,13 +354,14 @@ const nSellable = () => S.pick ? [...S.pick].filter(id => { const c = S.cards.fi
 /* the selection's placeholder button: mark them all, or all owned when every one is a placeholder */
 const pickedCards = () => S.pick ? [...S.pick].map(id=>S.cards.find(c=>c.id===id)).filter(Boolean) : [];
 const pickAllPh = () => { const l = pickedCards(); return l.length>0 && l.every(c=>c.placeholder); };
-async function placeholderPicked(){
+function placeholderPicked(){
   const l = pickedCards(), on = !pickAllPh(); if(!l.length) return;
   // Owned on a card from the watchlist is "I got it": it's the person's now, no longer watched to buy.
-  const res = await Promise.allSettled(l.map(c => S.db.doc("cards/"+c.id).update({...(!on && W.onWatchlist(c) ? W.gotIt(c) : {placeholder:on}), updatedAt:nowISO()})));
-  const ok = res.filter(r=>r.status==="fulfilled").length;
-  toast(ok===l.length ? (on ? `${ok} card${ok===1?" is a placeholder":"s are placeholders"}: not counted in your totals` : `${ok} card${ok===1?"":"s"} counted in your totals now`) : `${ok} of ${l.length} saved. Try the rest again.`);
-  endPick();
+  // Worked out now: what's picked, and whether it's all placeholders, changes as cards save.
+  const patches = new Map(l.map(c => [c.id, !on && W.onWatchlist(c) ? W.gotIt(c) : {placeholder:on}]));
+  return bulkRun({title:`${on ? "Placeholder" : "Owned"}: ${l.length} card${l.length===1?"":"s"}`, ids:[...patches.keys()],
+    save: id => S.db.doc("cards/"+id).update({...patches.get(id), updatedAt:nowISO()}),
+    finish: done => toast(on ? `${done.length} card${done.length===1?" is a placeholder":"s are placeholders"}: not counted in your totals` : `${done.length} card${done.length===1?"":"s"} counted in your totals now`)});
 }
 /* set the owner of every selected card at once */
 function ownerModal(ids = [...(S.pick||[])]){
@@ -367,14 +375,11 @@ function ownerModal(ids = [...(S.pick||[])]){
     <div class="mfoot"><button class="btn" type="button" data-mclose>Cancel</button></div>
   </div></div>`;
   const OW = window.BinderOwner;
-  async function save(p){
-    const owner = p.owner, todo = p.change.map(id=>l.find(c=>c.id===id)).filter(Boolean);
-    document.querySelectorAll("[data-setowner],#ownAskYes,#ownAskNo").forEach(x=>x.disabled=true);
-    const res = await Promise.allSettled(todo.map(c => S.db.doc("cards/"+c.id).update({owner, updatedAt:nowISO()})));
-    const ok = res.filter(r=>r.status==="fulfilled").length, who = owner || "not set";
-    closeModal();
-    toast(ok===todo.length ? `${l.length} card${l.length===1?"":"s"}: owner ${who}` : `${ok} of ${todo.length} saved. Try the rest again.`);
-    if(S.pick) endPick();
+  function save(p){
+    const owner = p.owner, who = owner || "not set", n = `${l.length} card${l.length===1?"":"s"}`;
+    return bulkRun({title:`Owner of ${n}`, ids:p.change,
+      save: id => S.db.doc("cards/"+id).update({owner, updatedAt:nowISO()}),
+      finish: () => toast(`${n}: owner ${who}`)});
   }
   $(".ownerpick").onclick = e => {
     const b = e.target.closest("[data-setowner]"); if(!b) return;
@@ -421,20 +426,19 @@ function statusModal(ids){
     $("#stAskNo").onclick = () => { zone.innerHTML = ""; hide.forEach(x=>x.hidden = false); };
     $("#stAskYes").focus();
   };
-  async function save(p){
+  function save(p){
     const was = new Map(l.map(c=>[c.id, ST.statusOf(c)]));
-    document.querySelectorAll("[data-setstatus],#stAskYes,#stAskNo").forEach(x=>x.disabled=true);
-    const res = await Promise.allSettled(p.change.map(id => S.db.doc("cards/"+id).update({status:p.status, updatedAt:nowISO()})));
-    const done = p.change.filter((_,i)=>res[i].status==="fulfilled"), failed = p.change.length-done.length;
-    closeModal(); if(S.pick) endPick();
-    if(failed && !done.length){ console.error(res.find(r=>r.status==="rejected")?.reason); return writeErr(res.find(r=>r.status==="rejected")?.reason); }
-    toast(ST.summary(p, done.length) + (failed ? ` ${failed} didn't save. Try them again.` : ""), done.length ? {label:"Undo", run:()=>void undoStatus(done, was)} : null);
+    const say = done => toast(ST.summary(p, done.length), done.length ? {label:"Undo", run:()=>void undoStatus(done, was)} : null);
+    return bulkRun({title:`Status of ${p.change.length} card${p.change.length===1?"":"s"}`, ids:p.change,
+      save: id => S.db.doc("cards/"+id).update({status:p.status, updatedAt:nowISO()}),
+      finish: say, partial: done => { if(done.length) say(done); }});
   }
 }
-async function undoStatus(ids, was){
-  const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).update({status:was.get(id)||"binder", updatedAt:nowISO()})));
-  const ok = res.filter(r=>r.status==="fulfilled").length;
-  toast(ok===ids.length ? `Undone: ${ok} card${ok===1?" is":"s are"} as ${ok===1?"it was":"they were"}` : `${ok} of ${ids.length} undone. Change the rest back by hand.`);
+function undoStatus(ids, was){
+  return bulkRun({title:`Undo the status of ${ids.length} card${ids.length===1?"":"s"}`, ids, keepPick:true,
+    words:{doing:"Putting back", did:"Put back", not:"weren't put back"},
+    save: id => S.db.doc("cards/"+id).update({status:was.get(id)||"binder", updatedAt:nowISO()}),
+    finish: done => toast(`Undone: ${done.length} card${done.length===1?" is":"s are"} as ${done.length===1?"it was":"they were"}`)});
 }
 /* pressing and holding a card's status badge changes its status straight away */
 /* the selected cards as units that move together: a pocket's copies of one card are one */
@@ -753,11 +757,15 @@ async function guestPriceRun(job){
   const GP = window.BinderGuestPrice, B = window.BinderBulk, card = $("#modalRoot .mcard"), prog = $("#gpProg");
   const off = (sel, on) => { const el = $(sel); if(el) el.disabled = on; };
   S.gpBusy = true; if(card) card.setAttribute("aria-busy", "true");
+  lockPage();
   for(const sel of ["#gp_price", "#gp_list", "#gpSave", "#gpClear", "#gpCancel"]) off(sel, true);
+  // the button that had the focus is disabled now; the dialog itself keeps it
+  if(card){ card.tabIndex = -1; card.focus(); }
   if(prog){ prog.hidden = false; prog.textContent = B.progressText(job.savedBefore || 0, job.total); }
   const res = await B.run(job.ids, id => S.db.doc("cards/"+id).update({guestPrice: job.prices ? job.prices[id] : job.r.guestPrice, ...(job.change.includes(id) ? {status:"listed"} : {}), updatedAt: nowISO()}),
     { onProgress: (n, t) => { const p = $("#gpProg"); if(p) p.textContent = B.progressText((job.savedBefore || 0) + n, job.total); } });
   S.gpBusy = false; $("#modalRoot .mcard")?.removeAttribute("aria-busy");
+  lockPage();
   const again = B.retryJob(job, res);
   if(!again){
     S.gp = S.gpJob = null; S.gpEach = null; closeModal(); if(S.pick) endPick();
@@ -768,9 +776,47 @@ async function guestPriceRun(job){
   S.gp = again.left; S.gpJob = again.job;
   if(S.pick){ S.pick = new Set(again.left); renderMain(); }
   const p = $("#gpProg"); if(p){ p.hidden = false; p.textContent = again.text; }
-  const save = $("#gpSave"); if(save){ save.textContent = `Try the ${again.left.length} again`; save.disabled = false; }
+  const save = $("#gpSave"); if(save){ save.textContent = `Try the ${again.left.length} again`; save.disabled = false; save.focus(); }
   $("#gpClear")?.setAttribute("hidden", "");
   const cancel = $("#gpCancel"); if(cancel){ cancel.textContent = "Close"; cancel.disabled = false; }
+}
+/* One request per card for an action on many cards (public/bulk.js): a counter in a dialog that can't be
+   closed until it's done. All saved: it closes and finish gets the ids. Otherwise it stays, with the cards
+   left still selected, to try just those again.
+   job: {title, ids, save(id), finish(savedIds), words?, partial?(savedIds, leftCount), after?(savedIds), keepPick?} */
+async function bulkRun(job){
+  const B = window.BinderBulk;
+  if(!S.db) return toast("Saving isn't available in this view.");
+  if(modalBusy()) return toast("Wait until the cards being saved are done.");
+  const before = job.done || [];
+  const leave = () => { closeModal(); if(S.pick && !job.keepPick) endPick(); };
+  if(!job.ids.length){ leave(); return job.finish(before); }
+  // counts run across the rounds of trying again (retryJob)
+  job = {...job, total: job.total ?? job.ids.length};
+  const savedBefore = job.savedBefore || 0;
+  // an earlier toast's Undo mustn't be tapped mid-run
+  clearTimeout(toastT); $("#toastRoot").innerHTML = "";
+  $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="bulkTitle" aria-busy="true" tabindex="-1">
+    <h2 id="bulkTitle">${esc(job.title)}</h2>
+    <p class="lead" id="bulkProg" role="status" aria-live="polite">${esc(B.progressText(savedBefore, job.total, job.words))}</p>
+    <div class="mfoot"><button class="btn" type="button" id="bulkClose" data-mclose hidden>Close</button><button class="btn primary" type="button" id="bulkAgain" hidden></button></div>
+  </div></div>`;
+  lockPage();
+  $("#modalRoot .mcard").focus();
+  const res = await B.run(job.ids, job.save, {onProgress: n => { const p = $("#bulkProg"); if(p) p.textContent = B.progressText(savedBefore + n, job.total, job.words); }});
+  if(job.after){ try{ await job.after(res.saved); }catch(e){ console.error(e); } }
+  const done = [...before, ...res.saved], again = B.retryJob(job, res);
+  if(!again){ leave(); return job.finish(done); }
+  console.error(again.error);
+  $("#modalRoot .mcard")?.removeAttribute("aria-busy");
+  lockPage();
+  const p = $("#bulkProg"); if(p) p.textContent = again.text;
+  if(S.pick && !job.keepPick) S.pick = new Set(again.left);
+  S.pickConfirm = false; S.kb = null; renderMain();
+  job.partial?.(done, again.left.length);
+  const close = $("#bulkClose"), retry = $("#bulkAgain");
+  if(close) close.hidden = false;
+  if(retry){ retry.hidden = false; retry.textContent = `Try the ${again.left.length} again`; retry.onclick = () => void bulkRun({...again.job, done}); retry.focus(); }
 }
 /* Watch: the same buy and sell prices for every selected card (the touch screen way to watch several) */
 function watchModal(ids){
@@ -793,14 +839,14 @@ function watchModal(ids){
   </div></div>`;
   setTimeout(() => $("#wm_buy")?.focus(), 30);
 }
-async function watchPicked(stop){
+function watchPicked(stop){
   const ids = S.wm || []; if(!ids.length) return closeModal();
   const r = stop ? {watch:null} : W.fromInputs($("#wm_buy")?.value, $("#wm_sell")?.disabled ? "" : $("#wm_sell")?.value);
   if(r.error) return toast(r.error);
-  const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).update({watch:r.watch, updatedAt:nowISO()})));
-  const ok = res.filter(x => x.status==="fulfilled").length;
-  S.wm = null; closeModal(); if(S.pick) endPick();
-  toast(ok===ids.length ? (r.watch ? `Watching ${ok} card${ok===1?"":"s"}: ${watchWords(r.watch)}` : `Stopped watching ${ok} card${ok===1?"":"s"}`) : `${ok} of ${ids.length} saved. Try the rest again.`);
+  const n = k => `${k} card${k===1?"":"s"}`;
+  return bulkRun({title:`${r.watch ? "Watch" : "Stop watching"} ${n(ids.length)}`, ids,
+    save: id => S.db.doc("cards/"+id).update({watch:r.watch, updatedAt:nowISO()}),
+    finish: done => { S.wm = null; toast(r.watch ? `Watching ${n(done.length)}: ${watchWords(r.watch)}` : `Stopped watching ${n(done.length)}`); }});
 }
 /* "an email at $5.00 or less, or $20.00 or more" */
 const watchWords = w => "an email at " + [w.buy!=null && `${money(w.buy)} or less`, w.sell!=null && `${money(w.sell)} or more`].filter(Boolean).join(", or ");
@@ -2437,21 +2483,21 @@ function undoDetails(){
 /* Settings: what new cards get, and Fill in missing details for the cards already here */
 const lookedUpThisWeek = c => c.details?.checkedAt && Date.now()-Date.parse(c.details.checkedAt) < 7*86400000;
 /* cards looked up before the current checks are looked up again straight away (same rule as the server) */
-const DETAILS_VERSION = 3;
+const DETAILS_VERSION = 4;
 const detailsOutdated = c => { const d = c.details; return !!d?.checkedAt && d.v!==DETAILS_VERSION && (!!d.id || d.result==="notFound" || d.result==="several"); };
 /* also a card whose match is from the other language's catalog (same rule as the server) */
-const wantsDetails = c => !!(c.name && c.number && window.BinderLanguage.looksUp(c.language) && (detailsOutdated(c) || [...DETAIL_FIELDS,"released"].some(f=>!String(c[f]??"").trim()) && !lookedUpThisWeek(c))) || window.BinderLanguage.matchedOtherCatalog(c);
+const wantsDetails = c => !!(c.name && c.number && window.BinderLanguage.looksUp(c.language) && (detailsOutdated(c) || [...DETAIL_FIELDS,"released","category"].some(f=>!String(c[f]??"").trim()) && !lookedUpThisWeek(c))) || window.BinderLanguage.matchedOtherCatalog(c);
 function detailsSettingsHTML(){
   const st = S.detailsRun || {}, last = st.lastRun, n = S.cards.filter(wantsDetails).length;
   return `<div class="sec" style="margin-top:18px;border-top:1px solid var(--line-2);padding-top:14px" id="sDetails">
     <h3>Card details</h3>
-    <p class="hint" style="margin:0 0 8px">New cards get their set, set code, rarity, illustrator and release date as soon as they're added: English cards from TCGdex, a free card database, and Japanese cards from TCGplayer's Japanese catalog (the illustrator from TCGdex's Japanese cards). Then they get their price and picture. Only empty fields are filled; what you type always stays.</p>
+    <p class="hint" style="margin:0 0 8px">New cards get their set, set code, rarity, illustrator, release date, Pokémon type, category and HP as soon as they're added: English cards from TCGdex, a free card database, and Japanese cards from TCGplayer's Japanese catalog (the illustrator from TCGdex's Japanese cards). Then they get their price and picture. Only empty fields are filled; what you type always stays.</p>
     ${st.running?`<p><b>Filling in now:</b> ${st.done||0} of ${st.total||0} cards…</p>`:last?`<p style="margin:0 0 6px">Last fill-in: ${last.filled||0} card${last.filled===1?"":"s"} filled${last.several?` · ${last.several} with several matches${canEdit()?" (open them to choose)":""}`:""}${last.notFound?` · ${last.notFound} not in the database`:""}${last.error?` · ${last.error} failed`:""}</p>`:""}
     ${n?`<p class="hint" style="margin:0">${n} card${n===1?"":"s"} need${n===1?"s":""} ${n===1?"its":"their"} details looked up or filled in${canEdit()?`: Update all cards → Details looks ${n===1?"it":"them"} up again`:""}.</p>`:""}
   </div>`;
 }
 /* Settings → Update all cards: everything, or only prices, pictures or details, for every card now */
-const wantsDetailsNow = c => !!(c.name && c.number && window.BinderLanguage.looksUp(c.language) && (detailsOutdated(c) || [...DETAIL_FIELDS,"released"].some(f=>!String(c[f]??"").trim()))) || window.BinderLanguage.matchedOtherCatalog(c);
+const wantsDetailsNow = c => !!(c.name && c.number && window.BinderLanguage.looksUp(c.language) && (detailsOutdated(c) || [...DETAIL_FIELDS,"released","category"].some(f=>!String(c[f]??"").trim()))) || window.BinderLanguage.matchedOtherCatalog(c);
 function updateAllHTML(){
   const U = window.BinderUpdateAll, st = pricingStatus(), dr = S.detailsRun || {};
   const n = {all:S.cards.length, prices:S.cards.filter(held).length, pictures:S.cards.filter(U.needsPicture).length, details:S.cards.filter(wantsDetailsNow).length};
@@ -2593,7 +2639,7 @@ async function changePrices(id, ops, fields={}){ return guard(()=> S.db.doc("car
 async function addPrice(){
   const c = selCard(); const p = readPriceFields("n"); if(!p) return;
   p.id = rid(); p.at = nowISO();
-  if(p.type==="mysale" && c.status==="traded") return void toast("A traded card can't be sold.");
+  const no = p.type==="mysale" && window.BinderStatus.cantSell(c); if(no) return void toast(no);
   if(p.type==="mysale" && owned(c)){
     // Recorded like Quick sell: the sale keeps its price, profit and pocket, and can be undone.
     const soldCAD = Math.round(toCAD(p)*100)/100, cb = costBasis(c);
@@ -2714,18 +2760,13 @@ function dupData(c, loc){
   const keep = (Array.isArray(pr)?pr:[]).filter(p => p.type==="comp" || p.type==="market").map(p => ({...p, id:rid()}));
   return {...rest, binderId:loc.binderId, page:loc.page, slot:loc.slot, status:"binder", prices:keep, createdAt:nowISO(), updatedAt:nowISO()};
 }
-async function duplicateCards(ids, times = 1, o = {}){
-  if(!S.db){ toast("Saving isn't available in this view."); return []; }
+/* the copies to make, each with its id and pocket fixed up front, so trying again makes no extra ones */
+function duplicateJobs(ids, times = 1, o = {}){
   const src = ids.map(id => S.cards.find(c=>c.id===id)).filter(Boolean)
     .sort((a,b)=> SORTS.loc(a) < SORTS.loc(b) ? -1 : SORTS.loc(a) > SORTS.loc(b) ? 1 : 0);
   const binder = id => { const b = binderById(id); return b ? {pockets: isCase(b) ? null : pocketsOf(b)} : null; };
   const spots = window.BinderDuplicate.plan(src, times, binder, cardAt, maxPage, o);
-  const jobs = spots.map(loc => { const c = src.find(x=>x.id===loc.id); return {nid:rid(), data:dupData(c, loc), name:c.name}; });
-  const res = await Promise.allSettled(jobs.map(j => S.db.collection("cards").doc(j.nid).set(j.data)));
-  const ok = jobs.filter((_,i)=>res[i].status==="fulfilled"), failed = jobs.length-ok.length;
-  if(failed){ const err = res.find(r=>r.status==="rejected")?.reason; console.error(err);
-    toast(ok.length ? `Made ${ok.length} cop${ok.length===1?"y":"ies"}. ${failed} couldn't be made.` : (err?.code==="conflict" ? err.message : err?.code==="invalid_argument"||err?.code==="not_granted" ? "Nothing was copied. You may only have view access." : err?.code==="quota_exceeded" ? "The ledger is full. Delete some cards to add more." : "Couldn't duplicate. Check your connection and try again.")); }
-  return ok;
+  return spots.map(loc => { const c = src.find(x=>x.id===loc.id); return {nid:rid(), data:dupData(c, loc), name:c.name}; });
 }
 /* "How many copies?" before duplicating: 1 unless changed (Enter makes them). A card in a binder pocket
    can have its copies go in that pocket or in the next empty ones (here: start on the first). */
@@ -2751,15 +2792,16 @@ function dupModal(ids, done, here){
   const label = () => { const k = window.BinderDuplicate.count(input.value, n); go.disabled = !k; go.textContent = k ? `Make ${k*n} cop${k*n===1?"y":"ies"}` : "Duplicate"; };
   input.oninput = label; label(); input.select();
   for(const r of document.querySelectorAll("#dupWhere input")) r.onchange = () => { where = r.value; $("#dupHint").textContent = hint(); };
-  $("#dupForm").onsubmit = async e => {
+  $("#dupForm").onsubmit = e => {
     e.preventDefault();
     const k = window.BinderDuplicate.count(input.value, n);
     if(!k){ $("#dupHint").innerHTML = `<span class="autoerr">Choose 1 to ${most} copies.</span>`; return input.focus(); }
-    go.disabled = true; go.textContent = "Copying…";
     if(inPocket && !here) store.set("dupWhere", where);
-    const ok = await duplicateCards(ids, k, {here: inPocket && where==="here"});
-    closeModal();
-    done(ok, k);
+    const jobs = duplicateJobs(ids, k, {here: inPocket && where==="here"}), byId = new Map(jobs.map(j => [j.nid, j]));
+    void bulkRun({title:`Make ${jobs.length} cop${jobs.length===1?"y":"ies"}`, ids:[...byId.keys()], keepPick:true,
+      words:{doing:"Copying", did:"Made", not:"couldn't be made"},
+      save: nid => S.db.collection("cards").doc(nid).set(byId.get(nid).data),
+      finish: saved => done(jobs.filter(j => saved.includes(j.nid)), k)});
   };
 }
 function duplicateCard(here){
@@ -2797,22 +2839,18 @@ async function dropPhotos(gone){
   if(!S.assets) return;
   const goneIds = gone.map(c=>c.id);
   const left = S.cards.filter(c=>!goneIds.includes(c.id));
-  const imgs = [...new Set(gone.filter(c=>c.imageId).map(c=>c.imageId))].filter(img=>!left.some(c=>c.imageId===img));
-  for(const img of imgs){ try{ await delAsset(img); }catch(e){} }
-  for(const c of gone) if(c.officialImageId){ try{ await delAsset(c.officialImageId); }catch(e){} }
+  const imgs = gone.map(c=>c.imageId).filter(img=>img && !left.some(c=>c.imageId===img));
+  await dropImages([...imgs, ...gone.map(c=>c.officialImageId)]);
 }
-async function deletePicked(){
+function deletePicked(){
   const ids = [...(S.pick||[])]; if(!ids.length) return;
-  if(!S.db){ toast("Saving isn't available in this view."); return; }
   const gone = S.cards.filter(c=>ids.includes(c.id));
-  const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).delete()));
-  const okIds = ids.filter((_,i)=>res[i].status==="fulfilled"), failed = ids.length-okIds.length;
-  await dropPhotos(gone.filter(c=>okIds.includes(c.id)));
-  if(failed){ const err = res.find(r=>r.status==="rejected")?.reason; console.error(err);
-    S.pick = new Set(ids.filter(id=>!okIds.includes(id))); S.pickConfirm=false; S.kb=null; renderMain();
-    toast(okIds.length ? `Deleted ${okIds.length}. ${failed} couldn't be deleted.` : (err?.code==="invalid_argument"||err?.code==="not_granted" ? "Those cards weren't deleted. You may only have view access." : "Couldn't delete. Check your connection and try again."));
-    return; }
-  toast(`Deleted ${okIds.length} card${okIds.length===1?"":"s"}`); endPick();
+  return bulkRun({title:`Delete ${ids.length} card${ids.length===1?"":"s"}`, ids,
+    words:{doing:"Deleting", did:"Deleted", not:"couldn't be deleted"},
+    // already gone (deleted from another screen) is what was asked for
+    save: id => S.db.doc("cards/"+id).delete().catch(e => { if(e?.code!=="not_found") throw e; }),
+    after: saved => dropPhotos(gone.filter(c=>saved.includes(c.id))),
+    finish: done => toast(`Deleted ${done.length} card${done.length===1?"":"s"}`)});
 }
 async function decodeImage(file){
   if(window.createImageBitmap){
@@ -3795,9 +3833,11 @@ function settingsModal(){
     };
   };
 }
-function closeModal(){ $("#modalRoot").innerHTML=""; }
+function closeModal(){ $("#modalRoot").innerHTML=""; lockPage(); }
 /* a dialog that is saving (a counter running) can't be closed until it's done */
 const modalBusy = () => !!document.querySelector("#modalRoot [aria-busy='true']");
+/* while a dialog is saving, nothing behind it can be reached, by keyboard either */
+function lockPage(){ const on = modalBusy(); document.querySelectorAll(".app,#tableRoot,#drawerRoot,#findRoot,#scanRoot,#lbRoot").forEach(el => { el.inert = on; }); }
 
 /* ---------- page-photo import ---------- */
 function solve(A,b){ const n=b.length; A=A.map((r,i)=>[...r,b[i]]);
@@ -4173,7 +4213,7 @@ function csvImportModal(){
   card.addEventListener("dragleave", e => { if(!card.contains(e.relatedTarget)) drop.classList.remove("over"); });
   card.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer?.files?.[0]; if(f) ciLoad(f); });
   ["ci_create","ci_taken","ci_pockets"].forEach(id => $("#"+id).onchange = () => { CI.o = {create:$("#ci_create").value==="1", taken:$("#ci_taken").value, pockets:+$("#ci_pockets").value}; ciCheck(); });
-  $("#ci_close").onclick = () => { if(!CI.busy) closeModal(); };
+  $("#ci_close").onclick = () => { if(!CI.busy) ciClose(); };
   $("#ci_go").onclick = () => void ciRun();
   $("#ci_res").onclick = e => { const f = e.target.closest("[data-cifilter]"); if(f){ CI.filter = f.dataset.cifilter; ciRenderRes(); return; } if(e.target.closest("#ci_fix")) ciFixFile(); };
 }
@@ -4203,7 +4243,7 @@ function ciRenderRes(){
   const rows = R.rows, nSkip = rows.filter(r=>r.replaced).length, nErr = rows.filter(r=>r.errors.length && !r.replaced).length, nWarn = rows.filter(r=>!r.errors.length && r.warns.length).length, nOk = rows.length - nErr - nSkip, nRep = rows.filter(r=>!r.errors.length && r.replaceId).length;
   const nb = new Set(rows.filter(r=>!r.errors.length && r.isNew).map(r=>r.bkey)).size;
   const list = CI.filter==="issues" ? rows.filter(r=>r.errors.length || r.warns.length) : rows;
-  box.innerHTML = `${R.notices.map(n=>`<div class="ci-notice">${esc(n)}</div>`).join("")}
+  box.innerHTML = `${CI.stop?`<div class="ci-notice bad" role="alert">${esc(CI.stop)}</div>`:""}${R.notices.map(n=>`<div class="ci-notice">${esc(n)}</div>`).join("")}
     <div class="ci-sum">
       ${CI.done ? `<span class="chip ok">${rows.filter(r=>r.saved).length} saved</span>` : `<span class="chip ok">${nOk} ready</span>`}${nWarn?`<span class="chip warn">${nWarn} with warnings</span>`:""}${nErr?`<span class="chip err">${nErr} ${CI.done?"not imported":"with errors"}</span>`:""}${nRep && !CI.done?`<span class="chip warn">${nRep} replace${nRep===1?"s a card":" cards"}</span>`:""}${nSkip?`<span class="chip">${nSkip} skipped (same pocket as a later row)</span>`:""}${nb && !CI.done?`<span class="chip">${nb} new binder${nb===1?"":"s"}</span>`:""}
       <span class="seg" role="group" aria-label="Show rows"><button type="button" data-cifilter="all" aria-pressed="${CI.filter==="all"}">All ${rows.length}</button><button type="button" data-cifilter="issues" aria-pressed="${CI.filter==="issues"}">Problems ${nErr+nWarn+nSkip}</button></span>
@@ -4235,19 +4275,6 @@ async function ciFixFile(){
   const lines = [[...CI.res.header, "Import problems"], ...bad.map(r=>[...Array.from({length:w},(_,i)=>r.raw[i]??""), r.errors.join(" ")])].map(a=>a.map(ciQ).join(","));
   await ciSave(`${(CI.file||"import").replace(/\.[^.]+$/,"")}-to-fix.csv`, "﻿" + lines.join("\r\n") + "\r\n");
 }
-async function ciTry(fn){
-  for(let a=0;;a++){
-    try{ return await fn(); }
-    catch(e){ if(a<4 && (e?.code==="resource_exhausted" || e?.code==="unavailable")){ await new Promise(r=>setTimeout(r, 500*2**a + Math.random()*300)); continue; } throw e; }
-  }
-}
-function ciErrText(e){
-  const c = e?.code;
-  if(c==="quota_exceeded") return "Not saved: the ledger is full. Delete some cards and import this row again.";
-  if(c==="invalid_argument" || c==="not_granted" || c==="revoked") return "Not saved: you may only have view access to this ledger.";
-  if(c==="binder") return "Not saved: its new binder couldn't be created. Import this row again.";
-  return "Not saved: the connection dropped. Import this row again.";
-}
 async function ciRun(){
   if(!CI || CI.busy || CI.done || !CI.res || CI.res.fatal) return;
   if(!S.db) return toast("Saving isn't available in this view.");
@@ -4255,48 +4282,63 @@ async function ciRun(){
   CI.busy = true;
   ["ci_create","ci_taken","ci_pockets","ci_file","ci_go","ci_close"].forEach(id => { const el = $("#"+id); if(el) el.disabled = true; });
   const prog = t => { const p = $("#ci_prog"); if(p) p.textContent = t; };
-  const FATAL = new Set(["quota_exceeded","invalid_argument","not_granted","revoked"]);
-  const ids = {}; let order = Math.max(0, ...S.binders.map(x=>x.order||0)), ci = S.binders.length, stop = null;
-  for(const [k, nb] of CI.res.newBinders){
-    if(!rows.some(r=>r.bkey===k) || stop) continue;
-    prog(`Creating ${nb.name}…`);
-    const nid = rid();
-    try{ await ciTry(()=> S.db.collection("binders").doc(nid).set({name:nb.name, color:BINDER_COLORS[ci++ % BINDER_COLORS.length], pockets:nb.pockets, order:++order, createdAt:nowISO()})); ids[k] = nid; }
-    catch(e){ console.error(e); if(FATAL.has(e?.code)) stop = e; }
+  const B = window.BinderBulk, E = window.BinderImportErrors;
+  let order = Math.max(0, ...S.binders.map(x=>x.order||0)), color = S.binders.length, stop = null, done = 0, replacedN = 0;
+  /* each new binder and row is given its id and document once, so a retry can't save it twice */
+  const binders = [...CI.res.newBinders].filter(([k])=>rows.some(r=>r.bkey===k)).map(([k, nb])=>({k, id:rid(), doc:{name:nb.name, color:BINDER_COLORS[color++ % BINDER_COLORS.length], pockets:nb.pockets, order:++order, createdAt:nowISO()}}));
+  const ids = {}, noBinder = new Map();
+  if(binders.length){
+    prog(`Creating ${binders.length===1 ? binders[0].doc.name : `${binders.length} binders`}…`);
+    const made = await B.run(binders, b => S.db.collection("binders").doc(b.id).set(b.doc), {concurrency:1});
+    for(const b of made.saved) ids[b.k] = b.id;
+    for(const {id:b, error} of made.failed){ console.error(error); noBinder.set(b.k, error); }
+    stop = made.stopped;
   }
-  let done = 0, i = 0, replacedN = 0, list = rows;
-  const fail = (r, e) => { r.failed = true; r.errors.push(ciErrText(e)); };
   const bidOf = r => !r.bkey ? null : r.bkey.startsWith("id:") ? r.bkey.slice(3) : ids[r.bkey];
-  async function worker(){
-    while(i < list.length){
-      const r = list[i++];
-      if(stop){ fail(r, stop); continue; }
-      const bid = bidOf(r);
-      if(r.bkey && !bid){ fail(r, {code:"binder"}); continue; }
-      try{
-        const old = r.replaceId ? (S.cards.find(c=>c.id===r.replaceId) || r.replaceOld) : null;
-        const keepImg = old && old.imageId && dupKey(old)===dupKey(r.data) ? old.imageId : null;
-        await ciTry(()=> S.db.collection("cards").doc(r.replaceId || rid()).set({...r.data, binderId:bid, page:bid?r.page:null, slot:bid?r.slot:null, imageId:keepImg, prices:r.prices, createdAt:old?.createdAt||nowISO(), updatedAt:nowISO()}));
-        if(old && old.imageId && !keepImg && S.assets && !S.cards.some(x=>x.id!==old.id && x.imageId===old.imageId)){ try{ await delAsset(old.imageId); }catch(e){} }
-        if(r.replaceId) replacedN++;
-        r.saved = true; done++; prog(`Saved ${done} of ${rows.length}…`);
-      }catch(e){ console.error(e); if(FATAL.has(e?.code)) stop = e; fail(r, e); }
+  const fail = (r, e) => { r.failed = true; r.errors.push(E.text(e)); };
+  const save = r => {
+    if(!r.put){
+      const old = r.replaceId ? (S.cards.find(c=>c.id===r.replaceId) || r.replaceOld) : null;
+      const keepImg = old && old.imageId && dupKey(old)===dupKey(r.data) ? old.imageId : null, bid = bidOf(r);
+      r.put = {id:r.replaceId || rid(), oldImg:old?.imageId || null, doc:{...r.data, binderId:bid, page:bid?r.page:null, slot:bid?r.slot:null, imageId:keepImg, prices:r.prices, createdAt:old?.createdAt||nowISO(), updatedAt:nowISO()}};
     }
+    return S.db.collection("cards").doc(r.put.id).set(r.put.doc);
+  };
+  async function saveAll(list){
+    if(stop){ list.forEach(r=>fail(r, stop)); return; }
+    const ready = [];
+    for(const r of list){
+      if(r.bkey && !bidOf(r)) fail(r, {code:"binder", cause:noBinder.get(r.bkey)});
+      else ready.push(r);
+    }
+    const before = done;
+    const res = await B.run(ready, save, {onProgress:(_n, _total, ok) => prog(`Saved ${before+ok} of ${rows.length}…`)});
+    for(const r of res.saved){ r.saved = true; done++; if(r.replaceId) replacedN++; }
+    for(const {id:r, error} of res.failed){ console.error(error); fail(r, error); }
+    stop = res.stopped;
   }
   prog(`Saving 1 of ${rows.length}…`);
   // Cards that replace one in a pocket are saved first, so the copies added after them find the pocket as it will be
-  list = rows.filter(r=>r.replaceId); await Promise.all([worker(), worker(), worker()]);
-  list = rows.filter(r=>!r.replaceId); i = 0; await Promise.all([worker(), worker(), worker()]);
+  await saveAll(rows.filter(r=>r.replaceId));
+  await saveAll(rows.filter(r=>!r.replaceId));
+  // The replaced cards' photos go last, and only those no card still shows
+  const oldImgs = rows.filter(r=>r.saved && r.put.oldImg && r.put.doc.imageId!==r.put.oldImg).map(r=>r.put.oldImg).filter(img=>!S.cards.some(c=>c.imageId===img));
+  if(oldImgs.length){ prog("Removing old photos…"); await dropImages(oldImgs); }
   CI.busy = false;
+  if(stop) CI.stop = E.stopText(stop);
   const failed = rows.filter(r=>r.failed).length, first = rows.find(r=>r.saved);
   if(first){ const bid = bidOf(first); if(bid){ S.binderId = bid; S.page = first.page || 1; S.view = "pages"; } else { S.binderId = "__loose"; S.view = "list"; } persistNav(); }
   const repTxt = replacedN ? ` (${replacedN} replaced)` : "";
-  if(!failed && $("#ci_card")){ closeModal(); render(); toast(`Imported ${done} card${done===1?"":"s"}${repTxt}`); return; }
+  if(!failed && !CI.signedOut && $("#ci_card")){ closeModal(); render(); toast(`Imported ${done} card${done===1?"":"s"}${repTxt}`); return; }
   CI.done = true; CI.filter = failed ? "issues" : "all";
   prog(failed ? `Saved ${done} of ${rows.length}. ${failed} didn't save.` : `Saved ${done} card${done===1?"":"s"}.`);
   ciRenderRes(); render();
-  if(!$("#ci_card")) toast(failed ? `Imported ${done}. ${failed} didn't save.` : `Imported ${done} card${done===1?"":"s"}`);
+  if(!$("#ci_card")) toast(CI.stop || (failed ? `Imported ${done}. ${failed} didn't save.` : `Imported ${done} card${done===1?"":"s"}`));
 }
+/* Closes the import dialog, going to the sign-in page if the session ended while it was open. */
+function ciClose(){ if(CI.signedOut) location.assign("login.html"); else closeModal(); }
+/* signed out during an import: stay, so the dialog can say which rows weren't saved */
+window.addEventListener("binder:signedout", e => { if($("#ci_card") && (CI?.busy || CI?.signedOut)){ e.preventDefault(); CI.signedOut = true; } });
 
 /* ---------- events ---------- */
 function persistNav(){ store.set("binder",S.binderId); store.set("page",S.page); store.set("view",S.view); store.set("scope",S.scope); store.set("sort",S.sort); }
@@ -4587,14 +4629,13 @@ document.addEventListener("change", e => {
     if(c && held(c)){
       e.target.value = c.status || "binder";
       if(S.sel==="__new") return void toast("Save the card first, then use Quick sell.");
-      if(c.placeholder) return void toast("A placeholder can't be sold.");
-      if(W.onWatchlist(c)) return void toast("It's on your watchlist: tap I got it when you have it, then sell it.");
+      const no = window.BinderStatus.cantSell(c); if(no) return void toast(no);
       if(unsaved()) return void toast("Save or discard your changes first, then choose Sold.");
       return void quickSellModal([c.id]);
     }
     if(c && c.status==="traded"){
       e.target.value = "traded";
-      return void toast("A traded card can't be sold.");
+      return void toast(window.BinderStatus.cantSell(c));
     }
   }
   if(e.target.closest("#cardForm")){ S.dirty=true; syncSaveButton(); }
@@ -4621,7 +4662,7 @@ document.addEventListener("keydown", e => {
   const k = window.BinderKeys.shortcut(e);
   if(window.BinderKeys.allowed(k, keyCtx(e.target)) && keyShortcut(k, e)) return;
   if(LB.open){ if(e.key==="Escape"){ e.preventDefault(); closeViewer(); } else if(e.key==="ArrowLeft"||e.key==="ArrowRight"){ e.preventDefault(); lbGo(LB.i+(e.key==="ArrowLeft"?-1:1)); } else if(e.key==="Home"||e.key==="End"){ e.preventDefault(); lbGo(e.key==="Home"?0:LB.list.length-1); } return; }
-  if(e.key==="Escape"){ if($("#modalRoot").innerHTML){ if($("#bb_card")){ if(!BB?.busy && bbDiscardOk()) bbClose(); } else if((!CI?.busy || !$("#ci_card")) && !modalBusy()) closeModal(); } else if(S.sel){ if(discardOk()) closeDrawer(); } else if(TB.open){ if(TB.pop) tbPopClose(true); else if(TB.colsOpen || TB.sortOpen){ TB.colsOpen = TB.sortOpen = false; tbPanes(); } else closeTable(); } else if(S.pick) endPick(); else if(S.swap){ S.swap = null; renderMain(); } else if(PV.open) closePricing(); else if(SV.open) closeSelling(); } });
+  if(e.key==="Escape"){ if($("#modalRoot").innerHTML){ if($("#bb_card")){ if(!BB?.busy && bbDiscardOk()) bbClose(); } else if((!CI?.busy || !$("#ci_card")) && !modalBusy()){ if($("#ci_card")) ciClose(); else closeModal(); } } else if(S.sel){ if(discardOk()) closeDrawer(); } else if(TB.open){ if(TB.pop) tbPopClose(true); else if(TB.colsOpen || TB.sortOpen){ TB.colsOpen = TB.sortOpen = false; tbPanes(); } else closeTable(); } else if(S.pick) endPick(); else if(S.swap){ S.swap = null; renderMain(); } else if(PV.open) closePricing(); else if(SV.open) closeSelling(); } });
 /* a number key picks that pocket (two digits within PAUSE ms on 12- and 16-pocket pages); PK is the digit waiting for a second one */
 const PK = {pending:null, timer:0};
 function pocketCancel(){ clearTimeout(PK.timer); PK.timer = 0; PK.pending = null; }

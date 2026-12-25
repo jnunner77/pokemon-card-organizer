@@ -1,6 +1,6 @@
 import { findPerson, replacePerson } from '#domain/accounts/account-book.ts';
 import { checkNewPassword } from '#domain/accounts/password.ts';
-import { readPassword } from '#domain/accounts/person.ts';
+import { readPassword, withPassword } from '#domain/accounts/person.ts';
 import { ok, type Result } from '#shared/result.ts';
 import type { AccountDeps } from './deps.ts';
 import type { AccountError } from './errors.ts';
@@ -35,7 +35,7 @@ export class SetPersonPassword {
     const at = d.clock.now().toISOString();
     const changed = await d.accounts.change((draft) => {
       const current = findPerson(draft, input.id);
-      return current.ok ? ok(replacePerson(draft, { ...current.value, passwordHash, passwordSetAt: at, mustChange: input.mustChange })) : current;
+      return current.ok ? ok(replacePerson(draft, withPassword(current.value, { passwordHash, passwordSetAt: at, mustChange: input.mustChange }))) : current;
     });
     if (!changed.ok) return changed;
     const u = changed.value;

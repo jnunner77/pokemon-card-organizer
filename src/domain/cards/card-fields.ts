@@ -179,6 +179,10 @@ export const CARD_FIELDS: Shape = {
   pricesDisagreeIgnored: optText(700),
   /** When the card's set came out, YYYY-MM-DD, from TCGdex. */
   released: optText(10),
+  /** From TCGdex: Pokémon, Trainer or Energy; a Pokémon's types; and its HP. */
+  category: optText(20),
+  types: nullish(arrayOf(text(20), 4)),
+  hp: nullish(integer(1, 9999)),
   /** The last TCGdex lookup of the card's set, set code, rarity, illustrator and release date. */
   details: nullish(details),
   /** High-resolution card image downloaded from the price site. */
