@@ -10,7 +10,7 @@
 // TCGplayer's own catalog (tcgcsv.ts) fills what TCGdex lacks. The updater (updater.ts) blends
 // these with PriceCharting's price.
 
-import { chooseVariant, everyCopyStamps, featuresOf, printingOf, tcgdexTcgplayer, variantLabel, variantPrices } from '#domain/catalog/printings.ts';
+import { type CatalogQuote, catalogQuoteFrom } from '#domain/pricing/catalog-quote.ts';
 import type { TcgdexCard } from '#domain/catalog/tcgdex.ts';
 import { type Fetcher, SourceError, get } from './sources.ts';
 
@@ -22,30 +22,8 @@ const TCGDEX = 'https://api.tcgdex.net/v2/en';
 
 // ---- one card -----------------------------------------------------------------------
 
-/** What TCGdex says about one card today. */
-export interface CatalogQuote {
-  tcgdexId: string;
-  /** TCGplayer's market price in US$ for the card's printing, and its TCGplayer product. */
-  tcgplayer: { usd: number; productId: string | null } | null;
-  /** The TCGplayer product of the card's printing, even on a day TCGplayer has no price for it (its picture stands in, updater.ts). */
-  tcgplayerProduct: string | null;
-  /** TCGdex's own picture (600×825), the last to try for a card with none. */
-  fallbackImage: string | null;
-  /** The card's Variant names more than a plain printing (a pattern, stamp, edition…). */
-  special: boolean;
-  /** No TCGdex variant fits the card's Variant: TCGdex's prices aren't used for it. */
-  unknownVariant: boolean;
-  /** The TCGdex variant priced, in words (for a special one). */
-  variant: string | null;
-  /** The anniversary stamps every copy of the card has, which don't make it another product on PriceCharting. */
-  everyCopyStamps: string[];
-  /** TCGplayer products of the card's plain printings: an automatic link to one of these is wrong for a special variant. */
-  plainProducts: string[];
-  /** The card's name and set as TCGdex has them, for naming a TCGplayer product found this way. */
-  name: string;
-  set: string;
-  number: string;
-}
+// What TCGdex says about one card today is the domain's (src/domain/pricing/catalog-quote.ts).
+export type { CatalogQuote } from '#domain/pricing/catalog-quote.ts';
 
 export interface CatalogOptions {
   fetcher?: Fetcher;
@@ -84,30 +62,6 @@ export class Catalog {
   /** Today's prices and picture for the TCGdex card `tcgdexId`, priced as the card's own variant. */
   async quote(tcgdexId: string, card: { variant?: unknown; rarity?: unknown }): Promise<CatalogQuote> {
     const td = await this.json<TcgdexCard>(`${TCGDEX}/cards/${encodeURIComponent(tcgdexId)}`);
-    // The card's own variant's prices; TCGdex's card-wide lists only for a card with no variant list.
-    const want = printingOf(card.variant, card.rarity);
-    const chosen = chooseVariant(td, card.variant);
-    const own = chosen.variant ? variantPrices(chosen.variant) : null;
-    const tcgplayer = chosen.unknown ? null : own ? own.tcgplayer : tcgdexTcgplayer(td, want);
-    const plainProducts = [
-      ...(td.variants_detailed ?? []).filter((v) => !featuresOf(v).length).map((v) => v.thirdParty?.tcgplayer),
-      ...Object.values(td.pricing?.tcgplayer ?? {}).map((v) => (typeof v === 'object' && v ? v.productId : undefined)),
-    ]
-      .filter((n): n is number => typeof n === 'number')
-      .map((n) => String(Math.trunc(n)));
-    return {
-      tcgdexId,
-      tcgplayer,
-      tcgplayerProduct: chosen.unknown ? null : (tcgplayer?.productId ?? (chosen.variant?.thirdParty?.tcgplayer ? String(Math.trunc(chosen.variant.thirdParty.tcgplayer)) : null)),
-      fallbackImage: td.image ? `${td.image}/high.png` : null,
-      special: chosen.special,
-      unknownVariant: chosen.unknown,
-      variant: chosen.special && chosen.variant ? variantLabel(chosen.variant) : null,
-      everyCopyStamps: everyCopyStamps(td),
-      plainProducts: [...new Set(plainProducts)],
-      name: td.name,
-      set: td.set.name,
-      number: td.localId,
-    };
+    return catalogQuoteFrom(td, tcgdexId, card);
   }
 }

@@ -8,50 +8,8 @@
 
 import { type Fetcher, get, SourceError } from '#infrastructure/http/get.ts';
 
-export type Source = 'pricecharting' | 'tcgplayer';
-
-export interface Candidate {
-  source: Source;
-  /** The product id: PriceCharting's ("5809512") or TCGplayer's ("517045"). */
-  id: string;
-  url: string;
-  /** Card name as the source shows it, with any variant in brackets: "Pikachu [Holo]". */
-  title: string;
-  set: string;
-  number: string;
-  usd: number | null;
-  /** Small picture for choosing between candidates. */
-  thumb: string | null;
-}
-
-export interface Quote {
-  usd: number | null;
-  /** Largest available image of the card. */
-  image: string | null;
-  /** What the price site says about the card, for filling in its details (updater.ts). */
-  info?: ProductInfo | null;
-  /** PriceCharting's graded prices in US$, by grade ("PSA 10", "Grade 9.5"), when it has them. */
-  grades?: Record<string, number> | null;
-}
-
-/** A product's set, release date (YYYY-MM-DD) and rarity, as the price site lists them. */
-export interface ProductInfo {
-  set: string | null;
-  released: string | null;
-  rarity: string | null;
-}
-
-const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-/** "December 1, 2023" → "2023-12-01"; "2023-11-17T00:00:00Z" → "2023-11-17"; anything else → null. */
-export function releaseDate(s: unknown): string | null {
-  const t = String(s ?? '').trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
-  const m = /^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})$/.exec(t);
-  const month = m ? MONTHS.indexOf(m[1].toLowerCase()) : -1;
-  if (!m || month < 0) return null;
-  return `${m[3]}-${String(month + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
-}
+// The price sites' products are the domain's (src/domain/pricing/products.ts).
+export { type Candidate, type PriceSite as Source, type ProductInfo, type Quote, releaseDate } from '#domain/pricing/products.ts';
 
 // Asking a site (with retries, a timeout and an honest user agent) is the layers' own
 // (src/infrastructure/http/get.ts), shared with the card databases' adapters.

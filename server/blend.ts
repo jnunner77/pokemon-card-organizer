@@ -7,30 +7,12 @@ import vm from 'node:vm';
 // the page and here, so the daily update, the history rebuild and the page's "Fix past daily
 // prices" always agree.
 
-export type PriceMethod = 'blend' | 'highest' | 'pricecharting';
-export type PricePreference = 'tcgplayer';
-export interface BlendSettings {
-  method: PriceMethod;
-  /** Shares (any scale) for pricecharting and tcgplayer. */
-  weights: Record<'pricecharting' | 'tcgplayer', number>;
-  /** How far (%) from the anchor (PriceCharting, else TCGplayer) a source may be and still count. */
-  tolerance: number;
-}
-export interface BlendResult {
-  usd: number;
-  /** The source's name, or "Blend" when more than one counted. */
-  where: string;
-  used: Partial<Record<string, number>>;
-  out: string[];
-  anchor: string;
-  /** The working, for the price's note. */
-  summary: string;
-}
-interface BlendApi {
-  price(quotes: Partial<Record<string, number | null>>, opts?: Partial<BlendSettings> | null, prefer?: PricePreference | null): BlendResult | null;
-  settings(opts?: Partial<BlendSettings> | null): BlendSettings;
-  METHODS: Record<PriceMethod, string>;
-}
+import type { PriceBlend } from '#domain/pricing/price-method.ts';
+
+export type { BlendResult, PricePreference } from '#domain/pricing/price-method.ts';
+export type { PriceMethod as BlendSettings } from '#domain/admin/settings.ts';
+
+type BlendApi = Omit<PriceBlend, 'names'> & { METHODS: PriceBlend['names'] };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let api: BlendApi | null = null;
