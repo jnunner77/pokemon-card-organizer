@@ -239,6 +239,9 @@ describe('request', () => {
     await failsLater(() => request(answer).get('/x').expect('content-type', /png/), /expected header content-type/);
     await failsLater(() => request(answer).get('/x').expect('content-type', 'text/plain'), /expected header content-type/);
     await failsLater(() => request(answer).get('/x').expect('x-missing', /./), /expected header x-missing/);
+    await failsLater(() => request(answer).get('/x').expect('x-missing', ''), /expected header x-missing to be , got undefined/);
+    await failsLater(() => request(answer).get('/x').expect('x-missing', /^$/), /expected header x-missing/);
+    await failsLater(() => request(answer).get('/x').expect(201, { ok: true, error: undefined }), /expected body/);
   });
 
   it('takes an answer sent before a large body was read', async () => {

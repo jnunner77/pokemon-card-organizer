@@ -2,8 +2,7 @@
 // `await request(app).post('/api/x').set('X-User', 'Ann').send({ … }).expect(200)`.
 
 import http from 'node:http';
-import { inspect } from 'node:util';
-import { equals } from './expect.ts';
+import { inspect, isDeepStrictEqual } from 'node:util';
 
 interface TestResponse {
   readonly status: number;
@@ -130,12 +129,15 @@ class TestRequest implements PromiseLike<TestResponse> {
         if (res.status !== first) fail(`expected status ${first}`);
         if (second === undefined) return;
         const got: unknown = typeof second === 'string' ? res.text : res.body;
-        if (!equals(got, second)) fail(`expected body ${inspect(second)}`);
+        // Strict: a property expected to be undefined must not be taken for a missing one.
+        if (!isDeepStrictEqual(got, second)) fail(`expected body ${inspect(second)}`);
       });
     } else {
       this.#checks.push((res, fail) => {
-        const got = String(res.headers[first.toLowerCase()] ?? '');
-        const fits = second instanceof RegExp ? got.search(second) !== -1 : got === second;
+        const value = res.headers[first.toLowerCase()];
+        const got = value === undefined ? undefined : String(value);
+        // A missing header never fits, not even an expected empty one.
+        const fits = got !== undefined && (second instanceof RegExp ? got.search(second) !== -1 : got === second);
         if (!fits) fail(`expected header ${first} to be ${String(second)}, got ${inspect(got)}`);
       });
     }
