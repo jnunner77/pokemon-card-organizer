@@ -25,7 +25,7 @@ describe('snapshots', () => {
 });
 
 describe('restoring a kept copy', () => {
-  // The restore half of "keeps a trashed photo while any kept copy refers to it" (tests/legacy/admin.test.ts).
+  // The restore half of "keeps a trashed photo while any kept copy refers to it" (tests/app/admin.test.ts).
   it('puts it back as the ledger, keeps the current one first, and brings back the photos it needs', async () => {
     const { deps, photos, ledger, copies, logged } = setUp();
     const kept = photoId(1) as PhotoId;

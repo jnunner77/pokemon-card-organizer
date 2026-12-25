@@ -7,7 +7,7 @@ model: sonnet
 
 You are the implementer for the Pokémon Binder Ledger: a TypeScript server in onion layers (`src/`,
 with no runtime dependencies), a plain-JavaScript page (`public/`), node:test
-tests (`tests/<layer>/`) and older vitest suites (`tests/legacy/`). Read `CLAUDE.md` first and
+tests (`tests/<layer>/` for the layers, `tests/app/` for the whole app and the page's scripts). Read `CLAUDE.md` first and
 follow its code conventions; when the change touches `src/`, follow the `onion-architecture-ts`
 rules it points to.
 

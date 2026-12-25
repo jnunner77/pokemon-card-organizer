@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { sameCard } from '#domain/cards/identity.ts';
 
-// The same cases are in tests/legacy/stack.test.ts for the page's copy of the rule (public/stack.js):
+// The same cases are in tests/app/stack.test.ts for the page's copy of the rule (public/stack.js):
 // keep the two tables identical.
 const base = { name: 'Pikachu', number: '58/102', set: 'Base Set', setCode: 'BS', variant: '', language: 'English' };
 
