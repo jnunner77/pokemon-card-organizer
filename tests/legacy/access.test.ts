@@ -25,9 +25,10 @@ describe('who may change the ledger in the page', () => {
     expect(A.canEdit({ authEnabled: false, user: null })).toBe(true);
   });
 
-  it('keeps the add buttons hidden until the page knows who is looking', () => {
+  it('keeps the editing buttons hidden until the page knows who is looking', () => {
     const html = fs.readFileSync(path.join(pub, 'index.html'), 'utf8');
-    for (const id of ['btnAdd', 'btnAddSealed']) {
+    const ids = ['btnAdd', 'btnAddSealed', 'btnImport', 'btnCsvImport', 'btnBulkBuy', 'btnScanCards', 'btnSortBinder', 'btnBinderSettings', 'vArrange'];
+    for (const id of ids) {
       expect(html).toMatch(new RegExp(`<button[^>]*id="${id}"[^>]* hidden[ >]`));
     }
     expect(html.indexOf('src="access.js"')).toBeGreaterThan(-1);
