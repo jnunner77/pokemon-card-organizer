@@ -26,6 +26,7 @@ const S = {
   filt: {...window.BinderFilter.EMPTY, ...store.get("filt",{})}, filtOpen: store.get("filtOpen",false),
   sel:null, draft:null, dirty:false, editPrice:null, confirm:null,
   pick:null, pickConfirm:false, kb:null, shown:[], found:null,
+  me:null, meFailed:false,
   caseSort: store.get("caseSort","value")
 };
 
@@ -133,6 +134,7 @@ function renderBanner(){
   if(S.mode==="loading") h = `<div class="banner">Opening your binders…</div>`;
   else if(S.mode==="nodb") h = `<div class="banner" data-kind="warn">Can't reach the ledger's server, so nothing you enter here will be kept. Check your connection and reload the page.</div>`;
   else if(S.me?.user?.role==="viewer") h = `<div class="banner">You have view-only access. Ask an administrator if you need to make changes.</div>`;
+  else if(S.meFailed) h = `<div class="banner" data-kind="warn">Couldn't check what your account may change, so the editing buttons are hidden for now. Trying again…</div>`;
   h += pageErrorsHTML() + runProblemHTML() + problemsHTML();
   // Only when it changed, so the log keeps its scroll position while the page re-renders.
   if(el.dataset.html === h) return;
@@ -214,15 +216,23 @@ window.BinderProblems.catcher(window, {
 /* ---------- a price update that was interrupted, stalled or failed: a red banner with its log ---------- */
 const canEdit = () => window.BinderAccess.canEdit(S.me);
 /* A backstop for anything that would open an editing dialog: view-only people are told why instead. */
-const mayEdit = () => canEdit() || (toast("You have view-only access."), false);
+const mayEdit = () => canEdit() || (toast(window.BinderAccess.refusal(S.me)), false);
 /* The server said who is asking: drawn again for what they may do (and an open card redrawn, unless
    that would throw away what was typed). */
 function setAccount(me){
-  const could = canEdit(); S.me = me;
+  const could = canEdit(); S.me = me; S.meFailed = false;
   if(!canEdit()){ S.swap = null; S.pickConfirm = false; if(S.view==="arrange"){ S.view = "pages"; ARR = null; } }
   const redraw = could!==canEdit() && S.sel && S.sel!=="__new" && !unsaved();
   render();
   if(redraw) renderDrawer(true);
+}
+/* Who is asking, asked again until the server answers: until then nobody is offered changes. */
+function askAccount(tries = 0){
+  window.ledgerApi?.call("GET","api/auth/me").then(r => { S.meFailed = false; setAccount(r); watchProblems(); trStart(); }, e => {
+    if(e?.code==="not_granted") return;
+    if(!S.me){ S.meFailed = true; renderBanner(); }
+    setTimeout(() => askAccount(tries+1), window.BinderAccess.retryIn(tries, e?.retryAfter));
+  });
 }
 const RL = {key:"", log:null, at:0, busy:false};
 function runProblemHTML(){
@@ -466,7 +476,7 @@ function renderMainInner(){
   const n = pocketsOf(b), cols = POCKETS[n].cols, mp = maxPage(b.id);
   const held = S.pageHeld && S.pageHeld.bid===b.id && Date.now() < S.pageHeld.until ? S.pageHeld.page : 0;
   S.page = window.BinderLayout.pageInView(S.page, mp, held);
-  if(S.me && !canEdit()) S.page = Math.min(S.page, mp); // the empty page after the last is for adding to
+  S.page = window.BinderAccess.pageFor(S.me, S.page, mp); // the empty page after the last is for adding to
   let cells = ""; S.shown = cardsIn(b.id).filter(c=>c.page===S.page).map(c=>c.id);
   for(let s=1;s<=n;s++){
     const list = stackAt(b.id, S.page, s);
@@ -481,7 +491,7 @@ function renderMainInner(){
     <div class="binder-page" style="--bc:${esc(b.color||BINDER_COLORS[0])}"><div class="grid" style="--cols:${cols}">${cells}</div></div>
     <aside class="pagenav">
       <div>
-        <div class="row" style="margin-bottom:8px"><button class="btn sm" type="button" data-step="-1" ${S.page<=1?"disabled":""} aria-label="Previous page">‹</button><span class="lbl">Page ${S.page} of ${mp}${S.page>mp?" (new)":""}</span><button class="btn sm" type="button" data-step="1" ${S.page>=lastPage(mp)?"disabled":""} aria-label="Next page">›</button></div>
+        <div class="row" style="margin-bottom:8px"><button class="btn sm" type="button" data-step="-1" ${S.page<=1?"disabled":""} aria-label="Previous page">‹</button><span class="lbl">Page ${S.page} of ${mp}${S.page>mp?" (new)":""}</span><button class="btn sm" type="button" data-step="1" ${S.page>=window.BinderAccess.lastPage(S.me, mp)?"disabled":""} aria-label="Next page">›</button></div>
         <div class="pagechips">${chips}</div>
       </div>
       <div class="pageinfo">
@@ -491,8 +501,6 @@ function renderMainInner(){
       </div>
     </aside></div>`;
 }
-/* the last page that can be turned to: an editor's is the empty one after the last, to add cards to */
-const lastPage = mp => canEdit() ? mp+1 : mp;
 /* the keyboard shortcuts, mentioned only where there is a mouse and keyboard (see public/keys.js) */
 const keyHint = n => { if(!(window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches)) return ""; const m = window.BinderKeys.modLabel(navigator.platform||""); return ` With a keyboard: Shift+arrow keys select cards, a pocket's number (1–${n}) picks it and Shift+number adds it, ${canEdit()?`${m}D duplicates, ${m}O sets the owner, ${m}S the status, `:""}and / or ${m}K finds any card.`; };
 /* a card in a binder's pocket (s: its pocket number) or in a display case (no number). list: every
@@ -961,7 +969,7 @@ function bbClose(){
 const bbDiscardOk = () => !bbTyped() || confirm("Discard this bulk buy? Nothing you entered is saved yet.");
 function bulkBuyModal(){
   if(!S.db) return toast("Saving isn't available in this view.");
-  if(!canEdit()) return toast("You have view-only access.");
+  if(!canEdit()) return toast(window.BinderAccess.refusal(S.me));
   // starts on the binder or case you're in; All binders and cases from anywhere else
   BB = {rows:[bbRow()], tax:"", res:[], done:null, busy:false, scope:curBinder()?.id || ""};
   $("#modalRoot").innerHTML = `<div class="modal"><div class="mcard bb-card" id="bb_card" role="dialog" aria-modal="true" aria-labelledby="bbTitle">
@@ -2155,11 +2163,11 @@ function copiesSection(c){
       <span class="cr-main"><b>${esc(g || x.condition || "No condition")}</b>${x.owner?` <span class="cr-owner">${esc(x.owner)}</span>`:""}</span>
       <span class="cr-chips">${x.status && x.status!=="binder" ? `<span class="chip ${esc(x.status)}">${esc(st)}</span>` : ""}${x.placeholder?`<span class="chip placeholder">Placeholder</span>`:""}${x.id===c.id?`<span class="chip here">This one</span>`:""}</span>
       <span class="cr-val mono">${v!=null?esc(money(v)):"—"}</span>
-      ${odd?`<span class="cr-odd">Different card: move it to another pocket</span>`:""}
+      ${odd && canEdit()?`<span class="cr-odd">Different card: move it to another pocket</span>`:""}
     </button></li>`;
   };
   return `<div class="sec" id="copiesSec"><h3>In this pocket · ${list.length} ${BS.mixed(list)?"cards":"copies"}</h3>
-    ${BS.mixed(list)?`<p class="hint">Different cards share this pocket. Open a card that doesn't belong and move it to another pocket with Move card or Next empty pocket.</p>`:""}
+    ${BS.mixed(list)?`<p class="hint">Different cards share this pocket.${canEdit()?" Open a card that doesn't belong and move it to another pocket with Move card or Next empty pocket.":""}</p>`:""}
     <ul class="copies">${list.map(row).join("")}</ul></div>`;
 }
 function priceRowView(p){
@@ -4324,7 +4332,7 @@ document.addEventListener("pointerup", e => {
   if(Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)*1.5 || Date.now()-sw.t > 800) return;
   const b = curBinder(); if(!b || isCase(b)) return;
   const mp = maxPage(b.id), dir = dx < 0 ? 1 : -1, np = S.page + dir;
-  if(np < 1 || np > lastPage(mp)) return;
+  if(np < 1 || np > window.BinderAccess.lastPage(S.me, mp)) return;
   cancelHold(); swipeEat = Date.now(); S.page = np; persistNav(); renderMain();
   const pg = $("#main .binder-page"); if(pg) pg.classList.add(dir>0?"slide-l":"slide-r");
 });
@@ -5788,7 +5796,7 @@ function bulkRemove(key){
 async function bulkAdd(){
   if(BULK.adding) return;
   const binder = bulkIsBinder();
-  if(binder && !canEdit()) return toast("You have view-only access.");
+  if(binder && !canEdit()) return toast(window.BinderAccess.refusal(S.me));
   if(!BS().allReady(BULK.rows, binder)) return;
   if(binder) return bulkAddBinder();
   return bulkAddTrade();
@@ -7015,7 +7023,7 @@ async function boot(){
     window.claude?.use?.("db") ?? null, window.claude?.use?.("assets") ?? null, window.claude?.use?.("downloads") ?? null
   ].map(p => Promise.resolve(p).catch(()=>null)));
   S.db=db; S.assets=assets; S.downloads=downloads;
-  window.ledgerApi?.call("GET","api/auth/me").then(r=>{ setAccount(r); watchProblems(); trStart(); }, ()=>{});
+  askAccount();
   if(!db){ S.mode="nodb"; pickDefaults(); render(); return; }
   const done = () => { if(got.b && got.c && S.mode==="loading"){ S.mode="ready"; } pickDefaults(); render(); trStart(); };
   const onErr = e => { console.error(e); if(e?.code==="revoked"||e?.code==="not_granted"){ S.mode="nodb"; render(); } };

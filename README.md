@@ -1194,7 +1194,8 @@ Viewers see the cards, prices and totals, the Table, Pricing, Selling, Find a ca
 export, and can work out trades in their own browser; they can open a card's details and select
 cards to see what they're worth together. The page offers them no control that changes the ledger:
 no adding, importing, editing, moving, deleting or binder buttons, no Arrange view, and a card's
-details are read-only.
+details are read-only. If the page can't check what your account may change (the server
+didn't answer), it keeps those controls hidden, says so, and tries again until it gets an answer.
 *Settings → Administration* (administrators only) has:
 
 - **Overview:** checks of whether the server is ready for the public internet and healthy:

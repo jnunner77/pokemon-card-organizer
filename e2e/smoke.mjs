@@ -388,6 +388,21 @@ try {
   await viewerContext.close();
   for (const doc of ['cards/e2e-eevee', 'binders/e2e-view']) if (!(await page.request.delete(new URL(`api/docs/${doc}`, BASE).href)).ok()) fail(`removing ${doc}`);
 
+  // Asking who is looking fails once: the page says so, offers no changes, and asks again.
+  const flakyContext = await browser.newContext({ viewport: { width: 375, height: 740 }, hasTouch: true, isMobile: true });
+  const f = await flakyContext.newPage();
+  watch(f);
+  let asked = 0;
+  await f.route('**/api/auth/me', (route) => (asked++ ? route.continue() : route.fulfill({ status: 503, json: { error: 'Try later' } })));
+  await f.goto(BASE);
+  const unknown = f.getByText("Couldn't check what your account may change");
+  await unknown.waitFor();
+  if (await f.locator('#btnImport').isVisible()) fail('editing was offered before the page knew who is looking');
+  if ((await f.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) > 1) fail('the account banner makes the phone layout scroll sideways');
+  await unknown.waitFor({ state: 'detached', timeout: 5000 });
+  await f.locator('#btnImport').waitFor({ state: 'visible', timeout: 5000 });
+  await flakyContext.close();
+
   // Guests: list a card for sale, turn guest viewing on, and look at it from the QR code's link on a phone.
   const showBinder = { name: 'Show binder', pockets: 9 };
   const made = await page.request.put(new URL('api/docs/binders/e2e-guest', BASE).href, { data: showBinder });
