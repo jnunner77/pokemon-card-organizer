@@ -43,6 +43,28 @@ describe('the page\'s API calls', () => {
   });
 });
 
+describe('when the session has ended', () => {
+  // `cancel`: whether the page cancels "binder:signedout" to stay where it is
+  const signedOut = async (cancel: boolean) => {
+    const went: string[] = [], events: { type: string; cancelable?: boolean }[] = [];
+    const window: Record<string, unknown> = { dispatchEvent: (e: { type: string; cancelable?: boolean }) => { events.push(e); return !cancel; } };
+    const CustomEvent = class { cancelable: boolean; constructor(public type: string, init?: { cancelable?: boolean }) { this.cancelable = !!init?.cancelable; } };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/runtime.js'), 'utf8'), { window, CustomEvent, console, location: { assign: (url: string) => went.push(url) }, fetch: async () => ({ ok: false, status: 401 }) });
+    const error = await rejection(window['ledgerApi'] as Api);
+    expect(error?.code).toBe('not_granted');
+    expect(events.map((e) => [e.type, e.cancelable])).toEqual([['binder:signedout', true]]);
+    return went;
+  };
+
+  it('goes to the sign-in page', async () => {
+    expect(await signedOut(false)).toEqual(['login.html']);
+  });
+
+  it('stays when the page cancels binder:signedout', async () => {
+    expect(await signedOut(true)).toEqual([]);
+  });
+});
+
 // The stream opens first and the ledger loads after it says hello, so nothing saved in between is missed.
 type Doc = { id: string; name: string };
 type Snap = { docs: { id: string; data(): { name: string } }[] };

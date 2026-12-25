@@ -92,6 +92,13 @@ const imgURL = id => !id ? "" : isInline(id) ? id : "blob/" + encodeURIComponent
 /* the picture to show: the official high-resolution image when there is one, unless the person picked their own photo */
 const shown = c => (c.officialImageId && (c.imagePref !== "photo" || !c.imageId)) ? c.officialImageId : c.imageId;
 async function delAsset(id){ if(!id || isInline(id) || !S.assets) return; return S.assets.delete(id); }
+/* Deletes many photos at the server's pace (each delete counts towards its limits); one that fails is only logged. */
+async function dropImages(ids){
+  const list = [...new Set(ids)].filter(id => id && !isInline(id));
+  if(!S.assets || !list.length) return;
+  const { failed } = await window.BinderBulk.run(list, delAsset);
+  if(failed.length) console.error(failed[0].error);
+}
 function firstFree(bid){
   const b = binderById(bid); if(!b) return null; if(isCase(b)) return {page:null, slot:null};
   const n = pocketsOf(b);
@@ -4120,7 +4127,7 @@ function csvImportModal(){
   card.addEventListener("dragleave", e => { if(!card.contains(e.relatedTarget)) drop.classList.remove("over"); });
   card.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer?.files?.[0]; if(f) ciLoad(f); });
   ["ci_create","ci_taken","ci_pockets"].forEach(id => $("#"+id).onchange = () => { CI.o = {create:$("#ci_create").value==="1", taken:$("#ci_taken").value, pockets:+$("#ci_pockets").value}; ciCheck(); });
-  $("#ci_close").onclick = () => { if(!CI.busy) closeModal(); };
+  $("#ci_close").onclick = () => { if(!CI.busy) ciClose(); };
   $("#ci_go").onclick = () => void ciRun();
   $("#ci_res").onclick = e => { const f = e.target.closest("[data-cifilter]"); if(f){ CI.filter = f.dataset.cifilter; ciRenderRes(); return; } if(e.target.closest("#ci_fix")) ciFixFile(); };
 }
@@ -4150,7 +4157,7 @@ function ciRenderRes(){
   const rows = R.rows, nSkip = rows.filter(r=>r.replaced).length, nErr = rows.filter(r=>r.errors.length && !r.replaced).length, nWarn = rows.filter(r=>!r.errors.length && r.warns.length).length, nOk = rows.length - nErr - nSkip, nRep = rows.filter(r=>!r.errors.length && r.replaceId).length;
   const nb = new Set(rows.filter(r=>!r.errors.length && r.isNew).map(r=>r.bkey)).size;
   const list = CI.filter==="issues" ? rows.filter(r=>r.errors.length || r.warns.length) : rows;
-  box.innerHTML = `${R.notices.map(n=>`<div class="ci-notice">${esc(n)}</div>`).join("")}
+  box.innerHTML = `${CI.stop?`<div class="ci-notice bad" role="alert">${esc(CI.stop)}</div>`:""}${R.notices.map(n=>`<div class="ci-notice">${esc(n)}</div>`).join("")}
     <div class="ci-sum">
       ${CI.done ? `<span class="chip ok">${rows.filter(r=>r.saved).length} saved</span>` : `<span class="chip ok">${nOk} ready</span>`}${nWarn?`<span class="chip warn">${nWarn} with warnings</span>`:""}${nErr?`<span class="chip err">${nErr} ${CI.done?"not imported":"with errors"}</span>`:""}${nRep && !CI.done?`<span class="chip warn">${nRep} replace${nRep===1?"s a card":" cards"}</span>`:""}${nSkip?`<span class="chip">${nSkip} skipped (same pocket as a later row)</span>`:""}${nb && !CI.done?`<span class="chip">${nb} new binder${nb===1?"":"s"}</span>`:""}
       <span class="seg" role="group" aria-label="Show rows"><button type="button" data-cifilter="all" aria-pressed="${CI.filter==="all"}">All ${rows.length}</button><button type="button" data-cifilter="issues" aria-pressed="${CI.filter==="issues"}">Problems ${nErr+nWarn+nSkip}</button></span>
@@ -4182,19 +4189,6 @@ async function ciFixFile(){
   const lines = [[...CI.res.header, "Import problems"], ...bad.map(r=>[...Array.from({length:w},(_,i)=>r.raw[i]??""), r.errors.join(" ")])].map(a=>a.map(ciQ).join(","));
   await ciSave(`${(CI.file||"import").replace(/\.[^.]+$/,"")}-to-fix.csv`, "﻿" + lines.join("\r\n") + "\r\n");
 }
-async function ciTry(fn){
-  for(let a=0;;a++){
-    try{ return await fn(); }
-    catch(e){ if(a<4 && (e?.code==="resource_exhausted" || e?.code==="unavailable")){ await new Promise(r=>setTimeout(r, 500*2**a + Math.random()*300)); continue; } throw e; }
-  }
-}
-function ciErrText(e){
-  const c = e?.code;
-  if(c==="quota_exceeded") return "Not saved: the ledger is full. Delete some cards and import this row again.";
-  if(c==="invalid_argument" || c==="not_granted" || c==="revoked") return "Not saved: you may only have view access to this ledger.";
-  if(c==="binder") return "Not saved: its new binder couldn't be created. Import this row again.";
-  return "Not saved: the connection dropped. Import this row again.";
-}
 async function ciRun(){
   if(!CI || CI.busy || CI.done || !CI.res || CI.res.fatal) return;
   if(!S.db) return toast("Saving isn't available in this view.");
@@ -4202,48 +4196,63 @@ async function ciRun(){
   CI.busy = true;
   ["ci_create","ci_taken","ci_pockets","ci_file","ci_go","ci_close"].forEach(id => { const el = $("#"+id); if(el) el.disabled = true; });
   const prog = t => { const p = $("#ci_prog"); if(p) p.textContent = t; };
-  const FATAL = new Set(["quota_exceeded","invalid_argument","not_granted","revoked"]);
-  const ids = {}; let order = Math.max(0, ...S.binders.map(x=>x.order||0)), ci = S.binders.length, stop = null;
-  for(const [k, nb] of CI.res.newBinders){
-    if(!rows.some(r=>r.bkey===k) || stop) continue;
-    prog(`Creating ${nb.name}…`);
-    const nid = rid();
-    try{ await ciTry(()=> S.db.collection("binders").doc(nid).set({name:nb.name, color:BINDER_COLORS[ci++ % BINDER_COLORS.length], pockets:nb.pockets, order:++order, createdAt:nowISO()})); ids[k] = nid; }
-    catch(e){ console.error(e); if(FATAL.has(e?.code)) stop = e; }
+  const B = window.BinderBulk, E = window.BinderImportErrors;
+  let order = Math.max(0, ...S.binders.map(x=>x.order||0)), color = S.binders.length, stop = null, done = 0, replacedN = 0;
+  /* each new binder and row is given its id and document once, so a retry can't save it twice */
+  const binders = [...CI.res.newBinders].filter(([k])=>rows.some(r=>r.bkey===k)).map(([k, nb])=>({k, id:rid(), doc:{name:nb.name, color:BINDER_COLORS[color++ % BINDER_COLORS.length], pockets:nb.pockets, order:++order, createdAt:nowISO()}}));
+  const ids = {}, noBinder = new Map();
+  if(binders.length){
+    prog(`Creating ${binders.length===1 ? binders[0].doc.name : `${binders.length} binders`}…`);
+    const made = await B.run(binders, b => S.db.collection("binders").doc(b.id).set(b.doc), {concurrency:1});
+    for(const b of made.saved) ids[b.k] = b.id;
+    for(const {id:b, error} of made.failed){ console.error(error); noBinder.set(b.k, error); }
+    stop = made.stopped;
   }
-  let done = 0, i = 0, replacedN = 0, list = rows;
-  const fail = (r, e) => { r.failed = true; r.errors.push(ciErrText(e)); };
   const bidOf = r => !r.bkey ? null : r.bkey.startsWith("id:") ? r.bkey.slice(3) : ids[r.bkey];
-  async function worker(){
-    while(i < list.length){
-      const r = list[i++];
-      if(stop){ fail(r, stop); continue; }
-      const bid = bidOf(r);
-      if(r.bkey && !bid){ fail(r, {code:"binder"}); continue; }
-      try{
-        const old = r.replaceId ? (S.cards.find(c=>c.id===r.replaceId) || r.replaceOld) : null;
-        const keepImg = old && old.imageId && dupKey(old)===dupKey(r.data) ? old.imageId : null;
-        await ciTry(()=> S.db.collection("cards").doc(r.replaceId || rid()).set({...r.data, binderId:bid, page:bid?r.page:null, slot:bid?r.slot:null, imageId:keepImg, prices:r.prices, createdAt:old?.createdAt||nowISO(), updatedAt:nowISO()}));
-        if(old && old.imageId && !keepImg && S.assets && !S.cards.some(x=>x.id!==old.id && x.imageId===old.imageId)){ try{ await delAsset(old.imageId); }catch(e){} }
-        if(r.replaceId) replacedN++;
-        r.saved = true; done++; prog(`Saved ${done} of ${rows.length}…`);
-      }catch(e){ console.error(e); if(FATAL.has(e?.code)) stop = e; fail(r, e); }
+  const fail = (r, e) => { r.failed = true; r.errors.push(E.text(e)); };
+  const save = r => {
+    if(!r.put){
+      const old = r.replaceId ? (S.cards.find(c=>c.id===r.replaceId) || r.replaceOld) : null;
+      const keepImg = old && old.imageId && dupKey(old)===dupKey(r.data) ? old.imageId : null, bid = bidOf(r);
+      r.put = {id:r.replaceId || rid(), oldImg:old?.imageId || null, doc:{...r.data, binderId:bid, page:bid?r.page:null, slot:bid?r.slot:null, imageId:keepImg, prices:r.prices, createdAt:old?.createdAt||nowISO(), updatedAt:nowISO()}};
     }
+    return S.db.collection("cards").doc(r.put.id).set(r.put.doc);
+  };
+  async function saveAll(list){
+    if(stop){ list.forEach(r=>fail(r, stop)); return; }
+    const ready = [];
+    for(const r of list){
+      if(r.bkey && !bidOf(r)) fail(r, {code:"binder", cause:noBinder.get(r.bkey)});
+      else ready.push(r);
+    }
+    const before = done;
+    const res = await B.run(ready, save, {onProgress:(_n, _total, ok) => prog(`Saved ${before+ok} of ${rows.length}…`)});
+    for(const r of res.saved){ r.saved = true; done++; if(r.replaceId) replacedN++; }
+    for(const {id:r, error} of res.failed){ console.error(error); fail(r, error); }
+    stop = res.stopped;
   }
   prog(`Saving 1 of ${rows.length}…`);
   // Cards that replace one in a pocket are saved first, so the copies added after them find the pocket as it will be
-  list = rows.filter(r=>r.replaceId); await Promise.all([worker(), worker(), worker()]);
-  list = rows.filter(r=>!r.replaceId); i = 0; await Promise.all([worker(), worker(), worker()]);
+  await saveAll(rows.filter(r=>r.replaceId));
+  await saveAll(rows.filter(r=>!r.replaceId));
+  // The replaced cards' photos go last, and only those no card still shows
+  const oldImgs = rows.filter(r=>r.saved && r.put.oldImg && r.put.doc.imageId!==r.put.oldImg).map(r=>r.put.oldImg).filter(img=>!S.cards.some(c=>c.imageId===img));
+  if(oldImgs.length){ prog("Removing old photos…"); await dropImages(oldImgs); }
   CI.busy = false;
+  if(stop) CI.stop = E.stopText(stop);
   const failed = rows.filter(r=>r.failed).length, first = rows.find(r=>r.saved);
   if(first){ const bid = bidOf(first); if(bid){ S.binderId = bid; S.page = first.page || 1; S.view = "pages"; } else { S.binderId = "__loose"; S.view = "list"; } persistNav(); }
   const repTxt = replacedN ? ` (${replacedN} replaced)` : "";
-  if(!failed && $("#ci_card")){ closeModal(); render(); toast(`Imported ${done} card${done===1?"":"s"}${repTxt}`); return; }
+  if(!failed && !CI.signedOut && $("#ci_card")){ closeModal(); render(); toast(`Imported ${done} card${done===1?"":"s"}${repTxt}`); return; }
   CI.done = true; CI.filter = failed ? "issues" : "all";
   prog(failed ? `Saved ${done} of ${rows.length}. ${failed} didn't save.` : `Saved ${done} card${done===1?"":"s"}.`);
   ciRenderRes(); render();
-  if(!$("#ci_card")) toast(failed ? `Imported ${done}. ${failed} didn't save.` : `Imported ${done} card${done===1?"":"s"}`);
+  if(!$("#ci_card")) toast(CI.stop || (failed ? `Imported ${done}. ${failed} didn't save.` : `Imported ${done} card${done===1?"":"s"}`));
 }
+/* Closes the import dialog, going to the sign-in page if the session ended while it was open. */
+function ciClose(){ if(CI.signedOut) location.assign("login.html"); else closeModal(); }
+/* signed out during an import: stay, so the dialog can say which rows weren't saved */
+window.addEventListener("binder:signedout", e => { if($("#ci_card") && (CI?.busy || CI?.signedOut)){ e.preventDefault(); CI.signedOut = true; } });
 
 /* ---------- events ---------- */
 function persistNav(){ store.set("binder",S.binderId); store.set("page",S.page); store.set("view",S.view); store.set("scope",S.scope); store.set("sort",S.sort); }
@@ -4566,7 +4575,7 @@ document.addEventListener("keydown", e => {
   const k = window.BinderKeys.shortcut(e);
   if(window.BinderKeys.allowed(k, keyCtx(e.target)) && keyShortcut(k, e)) return;
   if(LB.open){ if(e.key==="Escape"){ e.preventDefault(); closeViewer(); } else if(e.key==="ArrowLeft"||e.key==="ArrowRight"){ e.preventDefault(); lbGo(LB.i+(e.key==="ArrowLeft"?-1:1)); } else if(e.key==="Home"||e.key==="End"){ e.preventDefault(); lbGo(e.key==="Home"?0:LB.list.length-1); } return; }
-  if(e.key==="Escape"){ if($("#modalRoot").innerHTML){ if($("#bb_card")){ if(!BB?.busy && bbDiscardOk()) bbClose(); } else if((!CI?.busy || !$("#ci_card")) && !modalBusy()) closeModal(); } else if(S.sel){ if(discardOk()) closeDrawer(); } else if(TB.open){ if(TB.pop) tbPopClose(true); else if(TB.colsOpen || TB.sortOpen){ TB.colsOpen = TB.sortOpen = false; tbPanes(); } else closeTable(); } else if(S.pick) endPick(); else if(S.swap){ S.swap = null; renderMain(); } else if(PV.open) closePricing(); else if(SV.open) closeSelling(); } });
+  if(e.key==="Escape"){ if($("#modalRoot").innerHTML){ if($("#bb_card")){ if(!BB?.busy && bbDiscardOk()) bbClose(); } else if((!CI?.busy || !$("#ci_card")) && !modalBusy()){ if($("#ci_card")) ciClose(); else closeModal(); } } else if(S.sel){ if(discardOk()) closeDrawer(); } else if(TB.open){ if(TB.pop) tbPopClose(true); else if(TB.colsOpen || TB.sortOpen){ TB.colsOpen = TB.sortOpen = false; tbPanes(); } else closeTable(); } else if(S.pick) endPick(); else if(S.swap){ S.swap = null; renderMain(); } else if(PV.open) closePricing(); else if(SV.open) closeSelling(); } });
 /* a number key picks that pocket (two digits within PAUSE ms on 12- and 16-pocket pages); PK is the digit waiting for a second one */
 const PK = {pending:null, timer:0};
 function pocketCancel(){ clearTimeout(PK.timer); PK.timer = 0; PK.pending = null; }

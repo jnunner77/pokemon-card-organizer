@@ -1137,6 +1137,9 @@ when you've rearranged the binder and want to keep the new layout instead.
   put in a binder: the preview says it goes to the Sales tab when the row has a Sold for price,
   and under Not in a binder otherwise. The *Kind*, *Sealed type*, *TCGplayer product* and
   *PriceCharting product* columns carry sealed product (see [Sealed product](#sealed-product)).
+  A large import slows down when the server asks it to. A row the server refuses shows the
+  server's reason (also in the rows-to-fix file) while the other rows still import. A view-only or
+  signed-out account, a blocked network or a server that can't save stops the import and says so.
 - **Full backups** with photos: *Settings → Download full backup* / *Restore from backup*.
   The server also keeps the ledger as it was at the start of each of the last 14 days.
 - **Live updates** between every open tab and device.
@@ -1473,7 +1476,7 @@ applies the rate limits (not to signed-in administrators).
   `guest.html`/`guest.js` (the guest page).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in
   `tests/legacy/search.test.ts`); `watch.js` is the price watches and the Watchlist; `portfolio.js` and `selling.js` work out the Pricing and Selling views'
-  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/legacy/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/legacy/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/legacy/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `runtime.js` connects it to the server.
+  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/legacy/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/legacy/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/legacy/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `importerrors.js` words why a row didn't save or the import stopped (tested in `tests/legacy/importerrors.test.ts`); `runtime.js` connects it to the server.
 
 Tests: `tests/<layer>/` holds the node:test tests for `src/` (the domain without fakes, use cases
 with the in-memory adapters); `tests/legacy/` holds the vitest suites from before the layers,
