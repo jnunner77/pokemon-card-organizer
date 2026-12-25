@@ -1,6 +1,6 @@
 import type { PriceMethod } from '../admin/settings.ts';
 import { isSealed } from '../cards/sealed.ts';
-import { cardLabel, type DetailsStatus } from '../catalog/details.ts';
+import { cardLabel } from '../catalog/details.ts';
 import type { Fields } from '../ledger/document.ts';
 import { repriced } from './daily-entries.ts';
 import { catalogMismatch } from './matching.ts';
@@ -42,7 +42,7 @@ export function rebuiltPrices(cards: readonly { readonly id: string; readonly ca
     // PriceCharting product) are left out of every day, as the daily update does now.
     const l = c.pricing;
     const pcProduct = l && l.source === 'pricecharting' ? l : l?.pair && l.pair.source === 'pricecharting' && !l.pair.off ? l.pair : null;
-    const d = c.details as DetailsStatus | null | undefined;
+    const d = c.details;
     const mismatch = isSealed(c) ? null : catalogMismatch(c, pcProduct, d?.set, d?.parentSet);
     const next = prices.map((e) => {
       const kept = e.quotes && typeof e.quotes === 'object' ? e.quotes : null;

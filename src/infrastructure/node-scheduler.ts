@@ -11,4 +11,10 @@ export class NodeScheduler implements Scheduler {
     timer.unref();
     return () => clearTimeout(timer);
   }
+
+  every(ms: number, job: () => void): () => void {
+    const timer = setInterval(job, ms);
+    timer.unref();
+    return () => clearInterval(timer);
+  }
 }

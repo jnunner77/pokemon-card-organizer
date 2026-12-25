@@ -1,3 +1,4 @@
+import type { DetailsStatus } from '../catalog/details.ts';
 import type { Fields } from '../ledger/document.ts';
 import type { PriceLink } from './links.ts';
 import type { CardForMatch } from './matching.ts';
@@ -36,7 +37,7 @@ export type PricedCard = Fields &
     readonly grade?: unknown;
     readonly rarity?: unknown;
     readonly released?: unknown;
-    readonly details?: unknown;
+    readonly details?: DetailsStatus | null | undefined;
     readonly placeholder?: boolean | null | undefined;
   };
 

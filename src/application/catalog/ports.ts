@@ -144,6 +144,8 @@ export interface Scheduler {
   pause(ms: number): Promise<void>;
   /** Run `job` once after `ms`, without keeping the server running; returns the function that cancels it. */
   after(ms: number, job: () => void): () => void;
+  /** Run `job` every `ms`, without keeping the server running; returns the function that stops it. */
+  every(ms: number, job: () => void): () => void;
 }
 
 /** The log of work done in the background, which can also fail. */

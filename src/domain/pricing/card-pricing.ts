@@ -1,6 +1,6 @@
 import type { PriceMethod } from '../admin/settings.ts';
 import { NO_PRICE } from '../cards/attention.ts';
-import { cardLabel, type DetailsStatus } from '../catalog/details.ts';
+import { cardLabel } from '../catalog/details.ts';
 import type { Fields } from '../ledger/document.ts';
 import type { CatalogQuote } from './catalog-quote.ts';
 import { thinAutoPrices } from './daily-entries.ts';
@@ -83,7 +83,7 @@ export function dayPrice(
   // prices) have subsets of them. Its price counts only when its card is PriceCharting's
   // product's set and printing; otherwise PriceCharting's price stands alone.
   const pcProduct = pcProductOf(link, pair);
-  const mismatch = quotes.pricecharting != null && cat ? catalogMismatch(card, pcProduct, cat.set, (card.details as DetailsStatus | null | undefined)?.parentSet) : null;
+  const mismatch = quotes.pricecharting != null && cat ? catalogMismatch(card, pcProduct, cat.set, card.details?.parentSet) : null;
   const leftOut = mismatch ? (['tcgplayer'] as const).filter((k) => quotes[k] != null) : [];
   for (const k of leftOut) delete quotes[k];
   // A graded card is worth PriceCharting's price for its grade (the others price raw cards). When

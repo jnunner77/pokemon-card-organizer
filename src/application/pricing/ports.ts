@@ -1,4 +1,5 @@
 import type { TcgGroupContents } from '#domain/catalog/tcgplayer.ts';
+import type { PriceMethod } from '#domain/admin/settings.ts';
 import type { Fields } from '#domain/ledger/document.ts';
 import type { CatalogQuote } from '#domain/pricing/catalog-quote.ts';
 import type { PcProduct } from '#domain/pricing/pricecharting.ts';
@@ -75,4 +76,30 @@ export interface CardPrices {
   searchPriceCharting(q: string): Promise<readonly PcProduct[]>;
   /** The card database's quote for the card as it is; null when it has none. */
   databaseQuote(card: Fields): Promise<CatalogQuote | null>;
+}
+
+/** The ledger as it is right now, outside any unit of work (the update reads it between its waits). */
+export interface LedgerNow {
+  card(id: string): Fields | undefined;
+  cards(): readonly { readonly id: string; readonly card: Fields }[];
+  /** The ledger's own settings (settings/main), with the saved exchange rate. */
+  main(): Fields;
+}
+
+/** Cards' official pictures. */
+export interface CardPictures {
+  has(id: string): boolean;
+  /** Download and keep a picture; rejects with SourceUnavailable (or the request's error) when it can't. */
+  download(url: string): Promise<{ readonly id: string }>;
+  /** Move a picture no card uses to the trash. */
+  discard(id: string): void;
+}
+
+/** What pricing any card (Find a card → Any card) asks of the price update. */
+export interface LookupPrices {
+  /** PriceCharting's products for a search, within the share of its daily calls lookups may use. */
+  lookupProducts(q: string): Promise<readonly PcProduct[]>;
+  lookupTcgplayer(card: TcgplayerCard, productId: string | null): Promise<TcgplayerQuote | null>;
+  savedRates(): { readonly usd: number };
+  priceMethod(): PriceMethod;
 }

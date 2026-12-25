@@ -83,6 +83,10 @@ export interface EndedRun {
   readonly main: Fields;
 }
 
+// The saved state was written by this class; an older or partial record still counts as there.
+const isProblem = (v: unknown): v is RunProblem => isRecord(v);
+const isSummary = (v: unknown): v is RunSummary => isRecord(v);
+
 /** The update's saved state. Fields it doesn't know are kept, and each change merges into it. */
 export class PriceRuns {
   #fields: Fields;
@@ -128,17 +132,17 @@ export class PriceRuns {
 
   get problem(): RunProblem | null {
     const p = this.#fields['problem'];
-    return isRecord(p) ? (p as unknown as RunProblem) : null;
+    return isProblem(p) ? p : null;
   }
 
   get lastRun(): RunSummary | null {
     const r = this.#fields['lastRun'];
-    return isRecord(r) ? (r as unknown as RunSummary) : null;
+    return isSummary(r) ? r : null;
   }
 
   get history(): readonly RunSummary[] {
     const h = this.#fields['history'];
-    return Array.isArray(h) ? (h as RunSummary[]) : [];
+    return Array.isArray(h) ? h.filter(isSummary) : [];
   }
 
   start(run: { readonly startedAt: string; readonly reason: RunReason; readonly scope: RunScope; readonly total: number }): void {
@@ -280,8 +284,8 @@ export class PriceRuns {
   isDue(today: string, dayOf: (at: Date) => string): boolean {
     if (this.lastRun?.date === today) return false;
     // A picture update (kept in lastPictureRun) doesn't count: the day's prices are still to be logged.
-    const startedAt = (this.#fields['pricesStartedAt'] ?? (this.scope === 'pictures' ? undefined : this.#fields['startedAt'])) as string | undefined;
-    if (!startedAt || dayOf(new Date(startedAt)) !== today) return true;
+    const startedAt = this.#fields['pricesStartedAt'] ?? (this.scope === 'pictures' ? undefined : this.#fields['startedAt']);
+    if (typeof startedAt !== 'string' || !startedAt || dayOf(new Date(startedAt)) !== today) return true;
     const p = this.problem;
     return !!p && p.kind === 'interrupted' && !!p.graceful && p.startedAt === startedAt;
   }
