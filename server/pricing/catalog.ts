@@ -10,7 +10,7 @@
 // TCGplayer's own catalog (tcgcsv.ts) fills what TCGdex lacks. The updater (updater.ts) blends
 // these with PriceCharting's price.
 
-import { chooseVariant, featuresOf, printingOf, tcgdexTcgplayer, variantLabel, variantPrices } from '#domain/catalog/printings.ts';
+import { chooseVariant, everyCopyStamps, featuresOf, printingOf, tcgdexTcgplayer, variantLabel, variantPrices } from '#domain/catalog/printings.ts';
 import type { TcgdexCard } from '#domain/catalog/tcgdex.ts';
 import { type Fetcher, SourceError, get } from './sources.ts';
 
@@ -37,6 +37,8 @@ export interface CatalogQuote {
   unknownVariant: boolean;
   /** The TCGdex variant priced, in words (for a special one). */
   variant: string | null;
+  /** The anniversary stamps every copy of the card has, which don't make it another product on PriceCharting. */
+  everyCopyStamps: string[];
   /** TCGplayer products of the card's plain printings: an automatic link to one of these is wrong for a special variant. */
   plainProducts: string[];
   /** The card's name and set as TCGdex has them, for naming a TCGplayer product found this way. */
@@ -101,6 +103,7 @@ export class Catalog {
       special: chosen.special,
       unknownVariant: chosen.unknown,
       variant: chosen.special && chosen.variant ? variantLabel(chosen.variant) : null,
+      everyCopyStamps: everyCopyStamps(td),
       plainProducts: [...new Set(plainProducts)],
       name: td.name,
       set: td.set.name,

@@ -1,4 +1,5 @@
 import { cardNumber } from '#domain/catalog/names.ts';
+import { withoutStamps } from '#domain/catalog/printings.ts';
 import { mapRarity } from '#domain/catalog/rarity.ts';
 import { printingOf } from './catalog.ts';
 import type { Candidate, ProductInfo } from './sources.ts';
@@ -188,7 +189,22 @@ export interface MatchResult {
   candidates: Candidate[];
 }
 
-export function chooseMatch(card: CardForMatch, all: Candidate[]): MatchResult {
+/**
+ * The card's product among `all`. `everyCopy`: the stamps every copy of the card has
+ * (everyCopyStamps). Such a stamp doesn't make the card another variant, and PriceCharting lists
+ * these cards without naming it ("Victini" in "Pokemon 30th Celebration"), so when no product fits
+ * the Variant as written, it's matched without the stamp. A product that names the stamp still wins.
+ */
+export function chooseMatch(card: CardForMatch, all: Candidate[], everyCopy: readonly string[] = []): MatchResult {
+  const written = matchAsWritten(card, all);
+  const variant = withoutStamps(card.variant, everyCopy);
+  // Two certain products are the person's choice, not a reason to look for a third.
+  const { certain, ...result } = written.certain || variant === String(card.variant ?? '') ? written : matchAsWritten({ ...card, variant }, all);
+  return result;
+}
+
+/** `certain`: how many products were sure to be the card with its Variant as written. */
+function matchAsWritten(card: CardForMatch, all: Candidate[]): MatchResult & { certain: number } {
   const num = cardNumber(card.number);
   const name = nameKey(card.name);
   const variant = norm(card.variant);
@@ -212,7 +228,7 @@ export function chooseMatch(card: CardForMatch, all: Candidate[]): MatchResult {
     .filter((x) => x.numOk || x.nameScore > 0)
     .sort((a, b) => b.score - a.score);
   const certain = scored.filter((x) => x.numOk && x.nameScore === 2 && x.setScore >= 2 && x.variantOk);
-  return { match: certain.length === 1 ? certain[0].c : null, candidates: scored.slice(0, 8).map((x) => x.c) };
+  return { match: certain.length === 1 ? certain[0].c : null, candidates: scored.slice(0, 8).map((x) => x.c), certain: certain.length };
 }
 
 /** Words that only say what kind of variant it is: "Pokemon Day Stamp" and "[Prerelease Stamp]" aren't the same one. */

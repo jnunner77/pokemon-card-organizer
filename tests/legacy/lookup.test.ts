@@ -306,6 +306,23 @@ describe("one card's prices", () => {
     expect(card.printings[0]).toMatchObject({ pricecharting: { id: '700', usd: 900 }, leftOut: null, price: { where: 'Blend' } });
   });
 
+  it("matches a card whose every copy has the anniversary stamp to PriceCharting's plain product, also through its parent set", async () => {
+    const stamped = (id: string, set: { id: string; name: string }) => ({ ...CHARIZARD, id, set: { ...set, cardCount: { official: 25 } }, variants_detailed: [{ type: 'holo', stamp: ['30th-anniversary'] }] });
+    const routes: Record<string, unknown> = { '/cards/30th-4': stamped('30th-4', { id: '30th', name: '30th Celebration' }), '/cards/30th-c-4': stamped('30th-c-4', { id: '30th-c', name: '30th Classic Collection' }) };
+    const base = tcgdex();
+    const fetcher: Fetcher = async (url, init) => {
+      const p = url.replace(API, '');
+      return p in routes ? Response.json(routes[p]) : base(url, init);
+    };
+    const products = [parseProduct({ id: '700', 'product-name': 'Charizard #4', 'console-name': 'Pokemon 30th Celebration', 'loose-price': 90000 })];
+    for (const id of ['30th-4', '30th-c-4']) {
+      const { updater } = fakeUpdater({ products: async () => products });
+      const card = await new CardLookup({ details: new CardDetails({ fetcher }), updater }).card(id);
+      expect(card.printings[0]).toMatchObject({ variant: '30th Anniversary Holo', pricecharting: { id: '700' } });
+      expect(card.notes).toEqual([]);
+    }
+  });
+
   it('says when PriceCharting has no certain match', async () => {
     const { updater } = fakeUpdater({ products: async () => [] });
     const card = await new CardLookup({ details: new CardDetails({ fetcher: tcgdex() }), updater }).card('base1-4');

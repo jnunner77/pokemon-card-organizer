@@ -13,6 +13,7 @@ import { type BlendSettings, type PricePreference, blend } from '../blend.ts';
 import { safely } from '../recover.ts';
 import type { Doc } from '../schema.ts';
 import type { Store } from '#infrastructure/json-store/store.ts';
+import { withoutStamps } from '#domain/catalog/printings.ts';
 import { Catalog, type CatalogQuote } from './catalog.ts';
 import { catalogMismatch, chooseMatch, detailsFromProduct, norm, otherBall, otherPrinting, languageOf, searchQuery, variantFromProduct, type CardForMatch, type MatchResult } from './match.ts';
 import { type PcProduct, type PriceCharting, type PriceGuide, gradedPrice, oldAddress, pcUrl, quoteOf, sealedCandidates } from './pricecharting.ts';
@@ -208,6 +209,8 @@ interface Pair {
   off?: boolean | null;
   checkedAt?: string | null;
   error?: string | null;
+  /** PriceCharting was looked for without the stamp every copy of the card has (chooseMatch). */
+  stampRead?: boolean | null;
 }
 
 /** Part of the error a card keeps while its site has no price for it (a person should pick another product). */
@@ -322,6 +325,10 @@ function tcgcsvProduct(q: TcgCsvQuote | null): Candidate | null {
 /** The card's TCGdex id as kept on its link (catalog.ts). */
 const catalogOf = (q: CatalogQuote) => ({ tcgdexId: q.tcgdexId });
 const blank = (v: unknown) => v == null || String(v).trim() === '';
+/** The card's Variant names a stamp every copy of the card has, so PriceCharting is matched without it too. */
+const namesEveryCopyStamp = (card: CardForMatch, cat: CatalogQuote | null) => !!cat && withoutStamps(card.variant, cat.everyCopyStamps) !== String(card.variant ?? '');
+/** PriceCharting searched at `at` for the card, with no certain match. */
+const notOnPriceCharting = (card: CardForMatch, cat: CatalogQuote | null, at: string): Pair => ({ source: 'pricecharting', id: null, checkedAt: at, ...(namesEveryCopyStamp(card, cat) ? { stampRead: true } : {}) });
 
 export class PriceUpdater {
   private readonly store: Store;
@@ -1453,9 +1460,20 @@ export class PriceUpdater {
   }
 
   /**
+   * PriceCharting's match for the card: among the price guide's products with its number and name
+   * first, and from PriceCharting's search when they don't give a certain one.
+   */
+  private async matchOnPriceCharting(card: CardForMatch, cat: CatalogQuote | null): Promise<MatchResult> {
+    const stamps = cat?.everyCopyStamps ?? [];
+    const local = this.run?.guide ? chooseMatch(card, this.run.guide.candidates(card), stamps) : null;
+    return local?.match ? local : chooseMatch(card, await this.ask('pricecharting', () => this.pc!.search(searchQuery(card))), stamps);
+  }
+
+  /**
    * Find the card's product on its other site: TCGplayer's is the one the card databases name
    * (catalog.ts); PriceCharting's is searched for when it has never been looked for, or wasn't
-   * found a week ago. A PriceCharting product found for a card matched on TCGplayer becomes its
+   * found a week ago (at once, the first time, when it wasn't matched because of a stamp every
+   * copy has). A PriceCharting product found for a card matched on TCGplayer becomes its
    * main product (details come from PriceCharting); TCGplayer's becomes the pair.
    */
   private async findPair(id: string, cat: CatalogQuote | null = null, tcq: TcgCsvQuote | null = null): Promise<void> {
@@ -1478,23 +1496,23 @@ export class PriceUpdater {
       return;
     }
     if (this.siteOut(site)) return;
-    if (p && p.source === site && (p.off || p.id || Date.parse(p.checkedAt ?? '') > this.now().getTime() - PAIR_RETRY_MS)) return;
-    let list: Candidate[];
+    const unread = !p?.stampRead && namesEveryCopyStamp(card, cat);
+    if (p && p.source === site && (p.off || p.id || (!unread && Date.parse(p.checkedAt ?? '') > this.now().getTime() - PAIR_RETRY_MS))) return;
+    let m: Candidate | null;
     try {
-      list = await this.ask(site, () => this.pc!.search(searchQuery(card)));
+      m = (await this.matchOnPriceCharting(card, cat)).match;
     } catch (err) {
       this.log.warn('pricing', `Couldn't search ${SOURCE_NAME[site]} for ${label(card)}: ${message(err)}`);
       return; // looked for again next time
     }
     const at = this.now().toISOString();
-    const m = chooseMatch(card, list).match;
     const fresh = this.store.get('cards', id) as Card | undefined;
     if (!fresh || !isLinked(fresh.pricing) || fresh.pricing.id !== card.pricing.id) return;
     if (m) {
       this.log.info('pricing', `${label(card)}: found on PriceCharting, which now gives its details; TCGplayer still gives a price`);
       this.store.update('cards', id, { pricing: { ...fresh.pricing, ...productOf(m), linkedBy: 'auto', linkedAt: at, pair: { ...productOf(fresh.pricing), checkedAt: at } } });
     } else {
-      this.store.update('cards', id, { pricing: { ...fresh.pricing, pair: { source: site, id: null, checkedAt: at } } });
+      this.store.update('cards', id, { pricing: { ...fresh.pricing, pair: notOnPriceCharting(card, cat, at) } });
     }
   }
 
@@ -1536,16 +1554,13 @@ export class PriceUpdater {
     let pcError: unknown = null;
     if (!skip.includes('pricecharting')) {
       try {
-        // The price guide's products with the card's number and name first; PriceCharting's search
-        // when they don't give a certain match.
-        const local = this.run?.guide ? chooseMatch(card, this.run.guide.candidates(card)) : null;
-        pc = local?.match ? local : chooseMatch(card, await this.ask('pricecharting', () => this.pc!.search(searchQuery(card))));
+        pc = await this.matchOnPriceCharting(card, cat);
       } catch (err) {
         pcError = err;
       }
     }
     if (pc?.match) return { ...pc, pair: tg ? { ...productOf(tg), linkedBy: 'auto', linkedAt: at, checkedAt: at } : undefined };
-    if (tg) return { match: tg, candidates: [tg], pair: pc ? { source: 'pricecharting', id: null, checkedAt: at } : undefined };
+    if (tg) return { match: tg, candidates: [tg], pair: pc ? notOnPriceCharting(card, cat, at) : undefined };
     // Nothing to match it with. PriceCharting didn't answer: try again next time. It has no token:
     // there's nothing to choose from either, until it has one.
     if (pcError && !(pcError instanceof SiteOut && !this.pc?.ready)) throw pcError;
@@ -1557,7 +1572,7 @@ export class PriceUpdater {
     if (isSealed(card as Card)) return this.searchSealed(card as Card, query);
     const q = query?.trim() || searchQuery(card);
     const [pc, cat] = await Promise.all([this.ask('pricecharting', () => this.pc!.search(q)).catch(() => [] as Candidate[]), this.catalogQuote(card as Card)]);
-    const ranked = chooseMatch(card, pc).candidates.concat(pc).filter((c, i, a) => a.findIndex((x) => x.id === c.id) === i);
+    const ranked = chooseMatch(card, pc, cat?.everyCopyStamps).candidates.concat(pc).filter((c, i, a) => a.findIndex((x) => x.id === c.id) === i);
     const known = catalogProduct(cat);
     return [...ranked.slice(0, 12), ...(known ? [known] : [])];
   }

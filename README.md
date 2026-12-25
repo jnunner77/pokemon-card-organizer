@@ -308,6 +308,9 @@ again with it.
   priced for that variant. Otherwise PriceCharting's price stands alone, and the day's note says
   why (*TCGplayer left out: the card database's card is from Paldea Evolved,
   PriceCharting's product from 30th Celebration*). The rebuild applies this to past days too.
+  A stamp every copy of a card has (*30th Anniversary* on 30th Celebration cards) doesn't make it
+  another variant, so it's matched to PriceCharting's plain product unless PriceCharting lists the
+  stamped one.
 
 The weights and the tolerance can be changed there too. Each daily price's note shows the working
 (*blend of PriceCharting US$100.00 (50%), TCGplayer US$110.00 (50%)*,
