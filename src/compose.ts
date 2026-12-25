@@ -1,6 +1,7 @@
 // Composition root: the only code (with main.ts) that knows the concrete classes and wires them
 // together. main.ts starts the server with it; tests build apps with it.
 
+import { fileURLToPath } from 'node:url';
 import { AccountsHealth } from '#application/accounts/accounts-health.ts';
 import { CheckWatches } from '#application/alerts/check-watches.ts';
 import type { AlertDeps } from '#application/alerts/deps.ts';
@@ -219,8 +220,15 @@ import { combine, type Router } from '#presentation/http/router.ts';
 import { openTradeRoutes } from '#presentation/open-trades/routes.ts';
 import { ledgerRoutes } from '#presentation/ledger/routes.ts';
 import { photoRoutes } from '#presentation/photos/routes.ts';
-import { type AppOptions, createExpressApp, type LayeredContext, type LayeredRoutes } from '../server/app.ts';
-import type { Security } from '../server/security.ts';
+import { UnblockAddress } from '#application/admin/unblock-address.ts';
+import { SourceUnavailable } from '#application/catalog/ports.ts';
+import { InvalidDoc, SaveFailed } from '#infrastructure/json-store/store.ts';
+import { securityRoutes } from '#presentation/admin/security-routes.ts';
+import type { TrustProxy } from '#presentation/http/pipeline/client-address.ts';
+import { type PipelineRoutes, type RequestContext, requestPipeline } from '#presentation/http/pipeline/pipeline.ts';
+import type { Security } from '#presentation/http/pipeline/security.ts';
+import type { Failure } from '#presentation/http/respond.ts';
+import { liveRoutes } from '#presentation/live/routes.ts';
 
 /** One category of the server log, as the activity log port. */
 const activityLog = (log: ServerLog, category: Category): ActivityLog => ({
@@ -839,7 +847,15 @@ export function createAlerts(o: CreateAlertsOptions) {
 
 export type Alerts = ReturnType<typeof createAlerts>;
 
-export interface CreateAppOptions extends Omit<AppOptions, 'layeredRoutes' | 'people'> {
+export interface CreateAppOptions {
+  readonly store: Store;
+  /** The pages, styles and scripts. Defaults to ./public. */
+  readonly publicDir?: string | undefined;
+  /** How many reverse proxies to trust (TRUST_PROXY); none when not given. */
+  readonly trustProxy?: TrustProxy;
+  /** Rate limits and blocks; off when not given. */
+  readonly security?: Security | undefined;
+  readonly log?: ServerLog | undefined;
   /** Daily price and image updates; the update's routes answer that pricing is off without one. */
   readonly updater?: PriceUpdater | undefined;
   /** The clock for the price update's log (tests set it; defaults to the real time). */
@@ -907,9 +923,18 @@ function composePriceRuns(o: {
   };
 }
 
-/** The whole app: the layered slices plugged into the Express server that still hosts the rest. */
+/** Errors the adapters throw that mean something, as answers. */
+function describeError(error: unknown): Failure | null {
+  if (error instanceof InvalidDoc) return { status: 400, code: 'invalid_argument', message: error.message };
+  if (error instanceof SourceUnavailable) return { status: 502, code: 'upstream_error', message: error.message };
+  // The disk is full or can't be written: nothing was changed, and it shows in the problems banner.
+  if (error instanceof SaveFailed) return { status: 503, code: 'save_failed', message: error.message };
+  return null;
+}
+
+/** The whole app, as a `node:http` request listener (main.ts serves it; tests call it). */
 export function createApp(options: CreateAppOptions) {
-  const { events = new LocalEventBus(), accounts, guests, config: given, envPassword, cardLookups: givenLookups, cardDatabase, tcgcsv, tcgcsvJapanese, alerts: givenAlerts, openTrades: givenOpenTrades, cardReader, updater, pricecharting, now: givenNow, backups: givenBackups, ...rest } = options;
+  const { events = new LocalEventBus(), accounts, guests, config: given, envPassword, cardLookups: givenLookups, cardDatabase, tcgcsv, tcgcsvJapanese, alerts: givenAlerts, openTrades: givenOpenTrades, cardReader, updater, pricecharting, now: givenNow, backups: givenBackups, publicDir, trustProxy, security } = options;
   const log = options.log ?? quietLogger();
   const config = given ?? new AdminFile(options.store.dataDir);
   const now = givenNow ?? (() => new Date());
@@ -917,12 +942,14 @@ export function createApp(options: CreateAppOptions) {
   const lookups = givenLookups ?? (cardDatabase ? createCardLookups({ store: options.store, database: cardDatabase, tcgcsv, tcgcsvJapanese, updater: () => updater, log, events, now }) : null);
   const alerts = givenAlerts ?? createAlerts({ store: options.store, config, password: new FileSecret(`${options.store.dataDir}/secrets`, 'gmail-app-password'), log, events, now });
   const openTrades = givenOpenTrades ?? createOpenTrades({ dataDir: options.store.dataDir, log, now });
-  const admin = createAdmin({ store: options.store, assets: options.assets, config, log, now, backups, accounts, envPassword, security: options.security, updater: updater, pricecharting: options.pricecharting, cardReader });
+  const admin = createAdmin({ store: options.store, assets: options.assets, config, log, now, backups, accounts, envPassword, security, updater: updater, pricecharting: options.pricecharting, cardReader });
   // Reading photos goes with the card lookups: without them (CARD_LOOKUPS=off) there's nothing to search afterwards.
   const photoReader = cardReader && lookups ? createCardPhotoReader(cardReader, config, log, now) : null;
   const priceLinks = createPriceLinks({ store: options.store, updater: updater, log, events, now });
   const priceRuns = composePriceRuns({ store: options.store, updater, pricecharting, backups, log, now });
-  const layeredRoutes = (c: LayeredContext): LayeredRoutes => {
+  const identifyCaller = accounts?.identifyCaller ?? new IdentifyLocalOwner();
+  const unblockAddress = new UnblockAddress({ blocks: security ?? null, log });
+  const routes = (c: RequestContext): PipelineRoutes => {
     const photos = photoRoutes({ identify: c.identify, ...backups });
     return {
       api: combine(
@@ -932,17 +959,27 @@ export function createApp(options: CreateAppOptions) {
         openTradeRoutes({ identify: c.identify, ...openTrades }),
         photos.api,
         backupRoutes({ identify: c.identify, ...backups }),
-        adminRoutes({ identify: c.identify, identity: c.identity, client: c.client, guest: guests ? c.guest : null, trustsProxy: !!options.trustProxy, ...admin }),
+        adminRoutes({ identify: c.identify, identity: c.identity, client: c.client, guest: guests ? c.guest : null, trustsProxy: !!trustProxy, ...admin }),
         catalogRoutes({ identify: c.identify, catalog: lookups, photoReader }),
         alertRoutes({ identify: c.identify, ...alerts }),
         priceLinkRoutes({ identify: c.identify, ...priceLinks }),
         priceRunRoutes({ identify: c.identify, ...priceRuns }),
+        liveRoutes({ identify: c.identify, streams: c.streams, ledger: options.store, openTrades: openTrades.news, identifyCaller }),
+        securityRoutes({ identify: c.identify, security: security ?? null, searchLogs: admin.searchLogs, unblockAddress }),
       ),
       root: photos.root,
     };
   };
-  const people = { identifyCaller: accounts?.identifyCaller ?? new IdentifyLocalOwner(), identifyGuest: guests?.identify ?? null };
-  const app = createExpressApp({ ...rest, log, people, layeredRoutes, openTradeNews: openTrades.news });
+  const handler = requestPipeline({
+    routes,
+    identifyCaller,
+    identifyGuest: guests?.identify ?? null,
+    security,
+    trustProxy,
+    publicDir: publicDir ?? fileURLToPath(new URL('../public', import.meta.url)),
+    log,
+    describeError,
+  });
   // status.txt for the server's nightly job (main.ts writes it every five minutes).
-  return Object.assign(app, { writeStatusFile: () => admin.writeStatusFile.execute() });
+  return Object.assign(handler, { writeStatusFile: () => admin.writeStatusFile.execute() });
 }

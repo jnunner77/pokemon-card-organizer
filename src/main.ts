@@ -1,6 +1,8 @@
 // Starts the binder server. Configuration comes from the environment (see deploy/README.md).
 
+import http from 'node:http';
 import path from 'node:path';
+import { safely } from '#application/safely.ts';
 import { AdminFile } from '#infrastructure/admin/admin-file.ts';
 import { JapaneseIndexFile } from '#infrastructure/catalog/japanese-index-file.ts';
 import { SealedIndexFile } from '#infrastructure/catalog/sealed-index-file.ts';
@@ -9,6 +11,7 @@ import { FileSecret } from '#infrastructure/admin/file-secret.ts';
 import { LocalEventBus } from '#infrastructure/local-event-bus.ts';
 import { Logger } from '#infrastructure/logging/logger.ts';
 import { Store } from '#infrastructure/json-store/store.ts';
+import { NodeScheduler } from '#infrastructure/node-scheduler.ts';
 import { PhotoFiles } from '#infrastructure/photos/photo-files.ts';
 import { TcgplayerProducts } from '#application/pricing/tcgplayer-products.ts';
 import { TcgCsvClient, TCGCSV_JAPANESE } from '#infrastructure/catalog/tcgcsv.ts';
@@ -18,8 +21,7 @@ import { CARD_READER_MODEL_IDS, cardReaderModelFrom } from '#domain/catalog/card
 import { dailyLimitFrom } from '#domain/catalog/photo-reads.ts';
 import { AnthropicApi } from '#infrastructure/catalog/anthropic.ts';
 import { JsonReadCounter } from '#infrastructure/catalog/read-counter-file.ts';
-import { Security } from '../server/security.ts';
-import { every } from '../server/recover.ts';
+import { Security } from '#presentation/http/pipeline/security.ts';
 import { createAccounts, createAlerts, createApp, createBackups, createCardLookups, createGuests, createLedgerUpkeep, createPriceUpdater } from './compose.ts';
 
 const env = process.env;
@@ -30,6 +32,9 @@ const secretsDir = path.resolve(env['SECRETS_DIR'] ?? path.join(dataDir, 'secret
 const trust = env['TRUST_PROXY'];
 
 const log = new Logger({ dir: path.join(dataDir, 'logs') });
+const scheduler = new NodeScheduler();
+/** Run a background job every `ms`, its errors logged and never thrown on. */
+const every = (cat: Parameters<typeof safely>[1], what: string, ms: number, job: () => unknown) => scheduler.every(ms, () => safely(log, cat, what, job));
 /** A file the server can't start without is damaged beyond recovery: say so plainly in the log, and stop. */
 const orStop = <T>(what: string, make: () => T): T => {
   try {
@@ -66,7 +71,7 @@ security.start();
 
 // Guests from the QR code (off until an administrator turns guest viewing on).
 const guests = createGuests({ store, assets, log });
-const guestSweep = every(log, 'app', 'Closing idle guest visits', 60_000, () => guests.sweep.execute());
+const guestSweep = every('app', 'Closing idle guest visits', 60_000, () => guests.sweep.execute());
 
 // EVENT_LOG=1 writes every domain event (a binder, card or setting saved or deleted) to the log.
 const events = new LocalEventBus();
@@ -157,19 +162,20 @@ const app = createApp({
 // Housekeeping: today's copy of the ledger, and old trashed photos no copy of it refers to.
 const housekeeping = () => backups.housekeeping.execute().catch((err: unknown) => log.error('backup', `Housekeeping failed: ${err instanceof Error ? err.message : String(err)}`));
 housekeeping();
-every(log, 'backup', 'Housekeeping', 60 * 60_000, housekeeping);
+every('backup', 'Housekeeping', 60 * 60_000, housekeeping);
 // status.txt for the server's nightly job (Boards' deploy/ops), which alerts on it. Every five
 // minutes, so the job sees its own off-site copy reflected soon after making it.
 const writeStatus = () => app.writeStatusFile().catch((err) => log.error('app', `Couldn't write the status file: ${err instanceof Error ? err.message : err}`));
 void writeStatus();
-every(log, 'app', 'Writing the status file', 5 * 60_000, writeStatus);
+every('app', 'Writing the status file', 5 * 60_000, writeStatus);
 // Price watches after each price update (above), and every hour for prices logged by hand or a
 // card's Update now.
-every(log, 'pricing', 'Checking the price watches', 60 * 60_000, checkWatches);
+every('pricing', 'Checking the price watches', 60 * 60_000, checkWatches);
 // Save sessions' last-seen times once a minute rather than on every request.
-every(log, 'auth', 'Saving sessions', 60_000, () => accounts?.flushSessions.execute());
+every('auth', 'Saving sessions', 60_000, () => accounts?.flushSessions.execute());
 
-const server = app.listen(port, () => {
+const server = http.createServer(app);
+server.listen(port, () => {
   const n = store.all();
   log.info('app', `Binder ledger on port ${port}: ${n.binders.length} binders, ${n.cards.length} cards, data in ${dataDir}`);
 });
@@ -185,7 +191,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     updater.runs.interrupt.execute({ cause: 'shutdown', why: `The server was stopped (${sig}: a restart or an update)` });
     cardLookups?.stop();
     security.stop();
-    clearInterval(guestSweep);
+    guestSweep();
     void accounts?.flushSessions.execute();
     server.close(() => process.exit(0));
     server.closeAllConnections();

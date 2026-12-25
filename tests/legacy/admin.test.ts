@@ -15,8 +15,7 @@ import { redact } from '../../src/domain/admin/log.ts';
 import { PriceCharting } from '../../src/infrastructure/pricing/pricecharting.ts';
 import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
 import { PriceUpdater } from './support/price-updater.ts';
-import type { Request, Response } from 'express';
-import { HttpError, Security } from '../../server/security.ts';
+import { Security } from '../../src/presentation/http/pipeline/security.ts';
 import { DETAILS_VERSION } from '../../src/domain/cards/attention.ts';
 import { cardsNeedingAttention } from '../../src/domain/cards/attention.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
@@ -61,7 +60,7 @@ const makeApp = (extra: Partial<Parameters<typeof createApp>[0]> = {}) =>
 
 /** An /api/events stream's data lines as they arrive. */
 async function openEvents(app: ReturnType<typeof createApp>, cookie: string) {
-  const server = app.listen(0, '127.0.0.1');
+  const server = http.createServer(app).listen(0, '127.0.0.1');
   await new Promise((ok) => server.once('listening', ok));
   const { port } = server.address() as AddressInfo;
   const res = await new Promise<http.IncomingMessage>((ok, bad) => http.get({ host: '127.0.0.1', port, path: '/api/events', headers: { cookie } }, ok).on('error', bad));
@@ -425,26 +424,29 @@ describe('rate limits and blocks', () => {
     await request(app2).get('/api/data').set(forged).expect(429);
   });
 
+  const person = (id: string, unlimited: boolean) => ({ ip: '1.2.3.4', userId: id, unlimited });
+  const reserve = (sec: Security, asker: ReturnType<typeof person>) => {
+    const r = sec.openStream(asker);
+    if ('refused' in r) throw new Error(r.refused.message);
+    return r.release;
+  };
+
   it("doesn't cap an administrator's live-update connections", () => {
     const sec = strict({ streamsPerUser: 1, streamsPerIp: 1, streamsTotal: 1 });
-    const req = { ip: '1.2.3.4' } as unknown as Request;
-    const res = (unlimited: boolean) => ({ locals: { user: { id: 'a' }, unlimited } }) as unknown as Response;
-    const releases = [1, 2, 3].map(() => sec.openStream(req, res(true)));
+    const releases = [1, 2, 3].map(() => reserve(sec, person('a', true)));
     releases.forEach((r) => r());
     expect(sec.summary().streamsOpen).toBe(0);
-    const first = sec.openStream(req, res(false));
-    expect(() => sec.openStream(req, res(false))).toThrow(HttpError);
+    const first = reserve(sec, person('a', false));
+    expect(sec.openStream(person('a', false))).toMatchObject({ refused: { status: 429 } });
     first();
     expect(sec.summary().streamsOpen).toBe(0);
   });
 
   it("doesn't let an administrator's open streams use up others' allowance", () => {
     const sec = strict({ streamsPerUser: 1, streamsPerIp: 1, streamsTotal: 1 });
-    const req = { ip: '1.2.3.4' } as unknown as Request;
-    const as = (id: string, unlimited: boolean) => ({ locals: { user: { id }, unlimited } }) as unknown as Response;
-    const admin = [1, 2, 3].map(() => sec.openStream(req, as('a', true)));
+    const admin = [1, 2, 3].map(() => reserve(sec, person('a', true)));
     expect(sec.summary().streamsOpen).toBe(0);
-    const other = sec.openStream(req, as('b', false));
+    const other = reserve(sec, person('b', false));
     expect(sec.summary().streamsOpen).toBe(1);
     other();
     admin.forEach((r) => r());

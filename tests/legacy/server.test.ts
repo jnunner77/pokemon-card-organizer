@@ -36,7 +36,7 @@ const card = (over: Record<string, unknown> = {}) => ({
 
 /** An /api/events stream's data lines as they arrive. */
 async function openEvents(app: ReturnType<typeof createApp>, cookie?: string) {
-  const server = app.listen(0, '127.0.0.1');
+  const server = http.createServer(app).listen(0, '127.0.0.1');
   await new Promise((ok) => server.once('listening', ok));
   const { port } = server.address() as AddressInfo;
   const res = await new Promise<http.IncomingMessage>((ok, bad) => http.get({ host: '127.0.0.1', port, path: '/api/events', headers: cookie ? { cookie } : {} }, ok).on('error', bad));
