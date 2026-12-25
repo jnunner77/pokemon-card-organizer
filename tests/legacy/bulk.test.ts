@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { Security } from '../../src/presentation/http/pipeline/security.ts';
+import { type HttpError, ThrowingSecurity as Security } from './support/security.ts';
 
 // public/bulk.js is a plain browser script; load it the way the page does.
 type Failure = { id: string; error: (Error & { code?: string }) | null };
@@ -133,10 +133,14 @@ describe('saving many cards', () => {
     const security = new Security({}, undefined, k.now);
     let refused = 0;
     const r = await B.run(ids(300), async () => {
-      const no = security.check('ip', '203.0.113.5', '203.0.113.5') ?? security.check('user', 'm1', '203.0.113.5') ?? security.check('mutations', 'm1', '203.0.113.5', 'changes');
-      if (no) {
+      try {
+        security.check('ip', '203.0.113.5', '203.0.113.5');
+        security.check('user', 'm1', '203.0.113.5');
+        security.check('mutations', 'm1', '203.0.113.5', 'changes');
+      } catch (e) {
         refused++;
-        throw problem(no.code, { retryAfter: no.retryAfter });
+        const h = e as HttpError;
+        throw problem(h.code, { retryAfter: h.retryAfter });
       }
     }, k);
     expect(r.saved).toHaveLength(300);

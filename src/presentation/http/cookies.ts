@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 
-// Cookies, written the way Express wrote them: HttpOnly, SameSite=Lax, and Secure behind HTTPS.
+// The sign-in cookies: Path=/, HttpOnly, SameSite=Lax, and Secure behind HTTPS.
 
 /** A cookie's value from the request, or undefined. */
 export function readCookie(req: IncomingMessage, name: string): string | undefined {
