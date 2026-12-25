@@ -192,10 +192,11 @@ describe('a Japanese card as a hit and a match', () => {
   it('carries the set, rarity, artist and release date', () => {
     const first = entries[0];
     assert.ok(first);
-    assert.deepEqual(japaneseMatch(first, 'Kimura'), {
-      id: 'ja-1-10', setId: 'ja-1', name: 'Pikachu', number: '025', set: 'Pokemon Card 151', setCode: 'SV2a', total: 165, rarity: 'Common', artist: 'Kimura', released: '2023-06-16',
+    assert.deepEqual(japaneseMatch(first, { artist: 'Kimura', facts: { category: 'Pokémon', types: ['Lightning'], hp: 70 } }), {
+      id: 'ja-1-10', setId: 'ja-1', name: 'Pikachu', number: '025', set: 'Pokemon Card 151', setCode: 'SV2a', total: 165, rarity: 'Common', artist: 'Kimura', released: '2023-06-16', facts: { category: 'Pokémon', types: ['Lightning'], hp: 70 },
       thumb: 'https://tcgplayer-cdn.tcgplayer.com/product/10_in_200x200.jpg',
     });
+    assert.deepEqual([japaneseMatch(first, null).artist, japaneseMatch(first, null).facts], [null, null]);
   });
 
   it('names a set by its name with or without its code', () => {

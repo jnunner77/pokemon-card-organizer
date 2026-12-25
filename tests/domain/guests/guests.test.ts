@@ -58,10 +58,20 @@ describe('what guests see of a card', () => {
 
   it('is only its details, value and picture', () => {
     const c = guestCard(card({ name: 'Lapras', set: '30th Celebration', status: 'listed', owner: 'Megan', notes: 'secret', binderId: 'b1', page: 2, slot: 3, prices: [price({ type: 'paid' })], imageId: 'abc', sale: { soldCAD: 5 } }), 1.37, asIs, () => '0123456789ab', (id) => (id === 'b1' ? { id: 'b1', name: 'Trade', owner: 'Megan', color: '#2F6FD8', pockets: 12, layout: { places: [{ id: 'c1', page: 9, slot: 9 }] } } : undefined));
-    assert.deepEqual(Object.keys(c).sort(), ['artist', 'condition', 'grade', 'grader', 'id', 'image', 'language', 'name', 'number', 'place', 'rarity', 'released', 'set', 'setCode', 'value', 'variant'].sort());
+    assert.deepEqual(Object.keys(c).sort(), ['artist', 'category', 'condition', 'grade', 'grader', 'hp', 'id', 'image', 'language', 'name', 'number', 'place', 'rarity', 'released', 'set', 'setCode', 'types', 'value', 'variant'].sort());
     assert.deepEqual(c.place, { binderId: 'b1', binder: 'Trade', color: '#2F6FD8', kind: 'binder', order: 0, pockets: 12, page: 2, pocket: 3 });
     assert.doesNotMatch(JSON.stringify(c), /Megan|layout/);
     assert.match(c.image ?? '', /^api\/guest\/cards\/c1\/image\?v=[0-9a-f]{12}$/);
+  });
+
+  it('has its category, types and HP, or null when what is stored is malformed', () => {
+    const see = (over: Record<string, unknown>) => {
+      const { category, types, hp } = guestCard(card(over), 1.37, asIs, () => 'v', () => undefined);
+      return { category, types, hp };
+    };
+    assert.deepEqual(see({ category: 'Pokémon', types: ['Fire'], hp: 70 }), { category: 'Pokémon', types: ['Fire'], hp: 70 });
+    assert.deepEqual(see({ category: 5, types: 'Fire', hp: '70' }), { category: null, types: null, hp: null });
+    assert.deepEqual(see({ types: [1, ''], hp: -3 }), { category: null, types: null, hp: null });
   });
 
   describe('where it is', () => {

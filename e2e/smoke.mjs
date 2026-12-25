@@ -389,6 +389,28 @@ try {
   await g.locator('#gCount').filter({ hasText: '1 of 1 card match' }).waitFor();
   await g.locator('#gFilters [data-gclear]').click();
   await g.locator('#gFiltBtn').filter({ hasText: /^Filters$/ }).waitFor();
+  // Type, category and HP: two more listed cards give each filter something to choose.
+  const typed = { 'e2e-fire': { slot: 6, name: 'Charmander', types: ['Fire'], hp: 70 }, 'e2e-water': { slot: 7, name: 'Lapras', types: ['Water'], hp: 130 } };
+  for (const [id, card] of Object.entries(typed)) {
+    const put = await page.request.put(new URL(`api/docs/cards/${id}`, BASE).href, { data: { binderId: 'e2e-guest', page: 1, status: 'listed', category: 'Pokémon', prices: [], ...card } });
+    if (!put.ok()) fail(`listing ${card.name}: ${put.status()}`);
+  }
+  await g.locator('#gfType option[value="Water"]').waitFor({ state: 'attached' });
+  await g.locator('#gfType').selectOption('Fire');
+  await g.locator('#gCount').filter({ hasText: '1 of 3 cards match' }).waitFor();
+  await g.locator('#gfType').selectOption('');
+  await g.locator('#gfHMin').fill('100');
+  await g.locator('#gCount').filter({ hasText: '1 of 3 cards match' }).waitFor();
+  const typeOverflow = await g.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (typeOverflow > 1) fail(`phone guest page with type and HP filters scrolls sideways by ${typeOverflow}px`);
+  await g.locator('#gFilters [data-gclear]').click();
+  await g.locator('#gFiltBtn').filter({ hasText: /^Filters$/ }).waitFor();
+  for (const id of Object.keys(typed)) {
+    const gone = await page.request.delete(new URL(`api/docs/cards/${id}`, BASE).href);
+    if (!gone.ok()) fail(`removing ${id}: ${gone.status()}`);
+  }
+  await g.locator('.gcard').filter({ hasText: 'Lapras' }).waitFor({ state: 'detached' });
+  await g.locator('.gcard').filter({ hasText: 'Charmander' }).waitFor({ state: 'detached' });
   await g.locator('#gFiltBtn').click();
   // The Binders view: the card in its pocket, and nothing else.
   await g.locator('[data-gview="binders"]').click();

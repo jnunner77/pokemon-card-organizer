@@ -41,7 +41,7 @@ describe('filling in a stored card', () => {
 
   it('leaves alone cards that are complete, not English, missing a name or number, gone, or looked up this week', async () => {
     const t = setUp();
-    t.ledger.seed('cards', 'full', { name: 'Pikachu', number: '51/162', set: 'x', setCode: 'x', rarity: 'x', artist: 'x', released: '2024-03-22' });
+    t.ledger.seed('cards', 'full', { name: 'Pikachu', number: '51/162', set: 'x', setCode: 'x', rarity: 'x', artist: 'x', released: '2024-03-22', category: 'Pokémon' });
     t.ledger.seed('cards', 'ja', { name: 'Pikachu', number: '51/162', language: 'Japanese' });
     t.ledger.seed('cards', 'noname', { number: '51/162' });
     t.ledger.seed('cards', 'recent', { name: 'Pikachu', number: '51', details: { source: 'tcgdex', result: 'several', v: DETAILS_VERSION, checkedAt: '2026-10-01T00:00:00Z' } });
@@ -71,6 +71,28 @@ describe('filling in a stored card', () => {
     t.database.asked.length = 0;
     assert.equal(await fill('e', true), 'filled');
     assert.ok(!t.database.asked.some((p) => p.startsWith('/cards?')));
+  });
+
+  it("saves a card's category, types and HP", async () => {
+    const t = setUp();
+    t.ledger.seed('cards', 'pokemon', { name: 'Pikachu', number: '51/162' });
+    t.ledger.seed('cards', 'trainer', { name: 'Pokedex', number: '87/102' });
+    const fill = filler(t);
+    await fill('pokemon');
+    await fill('trainer');
+    matches(cardOf(t.ledger, 'pokemon'), { category: 'Pokémon', types: ['Lightning'], hp: 70 });
+    matches(cardOf(t.ledger, 'trainer'), { category: 'Trainer', types: null, hp: null });
+  });
+
+  it('looks a complete card from before category and HP up once more, by its id', async () => {
+    const t = setUp();
+    const full = { name: 'Pikachu', number: '51/162', set: 'Temporal Forces', setCode: 'TEF', rarity: 'Common', artist: 'kodama', released: '2024-03-22' };
+    t.ledger.seed('cards', 'a', { ...full, details: { source: 'tcgdex', result: 'complete', v: 3, id: 'sv05-051', checkedAt: '2026-10-02T00:00:00Z' } });
+    const fill = filler(t);
+    assert.equal(await fill('a'), 'complete');
+    matches(cardOf(t.ledger, 'a'), { category: 'Pokémon', types: ['Lightning'], hp: 70, details: { v: DETAILS_VERSION, id: 'sv05-051' } });
+    assert.ok(!t.database.asked.some((p) => p.startsWith('/cards?')));
+    assert.equal(await fill('a'), 'skipped');
   });
 
   it('finds a reprint in its set’s Classic Collection, not the card it reprints from another set', async () => {

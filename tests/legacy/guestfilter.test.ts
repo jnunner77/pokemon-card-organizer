@@ -18,6 +18,9 @@ interface Card {
   artist?: string;
   released?: string;
   value?: number | null;
+  types?: string[] | null;
+  category?: string | null;
+  hp?: number | null;
 }
 interface Choice {
   value: string;
@@ -144,6 +147,42 @@ describe('the guest page filters', () => {
     expect(F.fromStore(null)).toEqual(F.EMPTY);
     expect(F.fromStore(['set'])).toEqual(F.EMPTY);
     expect(F.fromStore('set')).toEqual(F.EMPTY);
+  });
+
+  it("match any of a card's types, and its category", () => {
+    const c = { types: ['Fire', 'Water'], category: 'Pokémon' };
+    expect(ok(c, { type: 'Fire' })).toBe(true);
+    expect(ok(c, { type: 'Water', category: 'Pokémon' })).toBe(true);
+    expect(ok(c, { type: 'Grass' })).toBe(false);
+    expect(ok({ category: 'Trainer', types: null }, { type: 'Fire' })).toBe(false);
+    expect(ok({ category: 'Trainer' }, { category: 'Trainer' })).toBe(true);
+    expect(ok({}, { category: 'Trainer' })).toBe(false);
+  });
+
+  it('match an HP range, leaving out cards without HP, together with the other filters', () => {
+    expect(ok({ hp: 70 }, { hMin: '70', hMax: '70' })).toBe(true);
+    expect(ok({ hp: 60 }, { hMin: '70' })).toBe(false);
+    expect(ok({ hp: 80 }, { hMax: '70' })).toBe(false);
+    expect(ok({ hp: null }, { hMin: '1' })).toBe(false);
+    expect(ok({}, { hMax: '500' })).toBe(false);
+    expect(ok({}, { hMin: '' })).toBe(true);
+    expect(ok({ hp: 70, rarity: 'Rare' }, { hMin: '60', rarity: 'Rare' })).toBe(true);
+    expect(ok({ hp: 70, rarity: 'Common' }, { hMin: '60', rarity: 'Rare' })).toBe(false);
+    expect(F.count(f({ hMin: '1', hMax: '5' }))).toBe(1);
+    expect(F.count(f({ type: 'Fire', category: 'Pokémon', hMin: '60' }))).toBe(3);
+    expect(F.fromStore({ type: 'Fire', category: 'Energy', hMin: '60', hMax: '90' })).toEqual(f({ type: 'Fire', category: 'Energy', hMin: '60', hMax: '90' }));
+  });
+
+  it('count a card under each of its types, and offer HP only with two values or once set', () => {
+    const cards: Card[] = [{ types: ['Fire', 'Water'], category: 'Pokémon', hp: 70 }, { types: ['Water'], category: 'Pokémon', hp: 70 }, { category: 'Trainer' }];
+    const c = F.choices(cards, F.EMPTY);
+    expect(c.type.map((o) => [o.value, o.count])).toEqual([['Fire', 1], ['Water', 2]]);
+    expect(c.category.map((o) => [o.value, o.count])).toEqual([['Pokémon', 2], ['Trainer', 1]]);
+    const v = F.visible(c, F.EMPTY);
+    expect([v.type, v.category, v.hp]).toEqual([true, true, false]);
+    const set = f({ hMin: '1' });
+    expect(F.visible(F.choices(cards, set), set).hp).toBe(true);
+    expect(F.visible(F.choices([...cards, { hp: 90 }], F.EMPTY), F.EMPTY).hp).toBe(true);
   });
 
   it('has no owner filter', () => {

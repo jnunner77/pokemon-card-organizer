@@ -1,6 +1,7 @@
 import { isSealed } from '../cards/sealed.ts';
 import type { Fields } from '../ledger/document.ts';
 import { type LookupHit, MAX_HITS } from './any-card.ts';
+import type { CardFacts } from './card-facts.ts';
 import { type DetailsMatch, lastMatch, MAX_MATCHES, type NamedSet, SIMILAR, type SetHints } from './details.ts';
 import { catalogLanguage, isBlank, norm, setSize, similarity, withoutBrackets, words } from './names.ts';
 import { mapRarity } from './rarity.ts';
@@ -276,8 +277,14 @@ export const japaneseHit = (e: JapaneseEntry): LookupHit => ({
   thumb: tcgImage(e.card.productId, 200),
 });
 
-/** A Japanese card as a lookup's match; the illustrator comes from TCGdex's Japanese API (null when unknown). */
-export const japaneseMatch = (e: JapaneseEntry, artist: string | null): DetailsMatch => ({
+/** What TCGdex's Japanese API adds to a card TCGplayer lists. */
+export interface JapaneseExtras {
+  readonly artist: string | null;
+  readonly facts: CardFacts | null;
+}
+
+/** A Japanese card as a lookup's match; the illustrator and facts come from TCGdex's Japanese API (null when unknown). */
+export const japaneseMatch = (e: JapaneseEntry, extras: JapaneseExtras | null): DetailsMatch => ({
   id: japaneseMatchId(e.set.groupId, e.card.productId),
   setId: `ja-${e.set.groupId}`,
   name: e.card.name,
@@ -286,8 +293,9 @@ export const japaneseMatch = (e: JapaneseEntry, artist: string | null): DetailsM
   setCode: e.set.code,
   total: e.size,
   rarity: mapRarity(e.card.rarity),
-  artist,
+  artist: extras?.artist ?? null,
   released: e.set.released,
+  facts: extras?.facts ?? null,
   thumb: tcgImage(e.card.productId, 200),
 });
 

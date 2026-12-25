@@ -44,7 +44,7 @@ function seed() {
   const photo = assets.put(JPEG)!.id;
   const common = { binderId: 'b1', page: 1, owner: 'Justin', notes: 'Bought from Dave', sale: null, pricing: { source: 'pricecharting', id: 'x' } };
   store.set('binders', 'b1', { name: 'For sale', pockets: 9, owner: 'Megan' });
-  store.set('cards', 'listed1', { ...common, slot: 1, name: 'Charizard ex', set: 'Obsidian Flames', setCode: 'OBF', number: '125/197', rarity: 'Double Rare', condition: 'Near Mint', artist: 'PLANETA', released: '2023-08-11', status: 'listed', imageId: photo, prices: [price({ type: 'paid', amount: 4 }), price({ amount: 20.2, auto: true, date: '2026-10-04' }), price({ type: 'listed', amount: 35 })] });
+  store.set('cards', 'listed1', { ...common, slot: 1, name: 'Charizard ex', set: 'Obsidian Flames', setCode: 'OBF', number: '125/197', rarity: 'Double Rare', condition: 'Near Mint', artist: 'PLANETA', released: '2023-08-11', category: 'Pokémon', types: ['Darkness'], hp: 330, status: 'listed', imageId: photo, prices: [price({ type: 'paid', amount: 4 }), price({ amount: 20.2, auto: true, date: '2026-10-04' }), price({ type: 'listed', amount: 35 })] });
   store.set('cards', 'listed2', { ...common, slot: 2, name: 'Umbreon VMAX', set: 'Evolving Skies', number: '215/203', grader: 'PSA', grade: '10', status: 'listed', imageId: 'data:image/png;base64,' + Buffer.from('png bytes').toString('base64'), prices: [price({ amount: 1000, currency: 'USD', type: 'comp' })] });
   store.set('cards', 'ph', { ...common, slot: 3, name: 'Mew', status: 'listed', placeholder: true, prices: [] });
   store.set('cards', 'kept', { ...common, slot: 4, name: 'Lapras', status: 'binder', imageId: assets.put(JPEG)!.id, prices: [price({})] });
@@ -121,7 +121,8 @@ describe('guest viewing', () => {
     const cards = (await agent.get('/api/guest/cards').expect(200)).body.cards;
     expect(cards.map((c: { id: string }) => c.id).sort()).toEqual(['listed1', 'listed2']);
     const zard = cards.find((c: { id: string }) => c.id === 'listed1');
-    expect(zard).toMatchObject({ name: 'Charizard ex', setCode: 'OBF', number: '125/197', condition: 'Near Mint', artist: 'PLANETA', released: '2023-08-11', value: 21 });
+    expect(zard).toMatchObject({ name: 'Charizard ex', setCode: 'OBF', number: '125/197', condition: 'Near Mint', artist: 'PLANETA', released: '2023-08-11', value: 21, category: 'Pokémon', types: ['Darkness'], hp: 330 });
+    expect(cards.find((c: { id: string }) => c.id === 'listed2')).toMatchObject({ category: null, types: null, hp: null });
     expect(cards.find((c: { id: string }) => c.id === 'listed2')).toMatchObject({ grader: 'PSA', grade: '10', value: 1370 });
     const body = JSON.stringify(cards);
     for (const secret of ['Dave', 'Justin', 'Megan', 'paid', 'pricecharting']) expect(body).not.toContain(secret);

@@ -63,8 +63,11 @@
   </div>
   <div class="filtpane gfilters" id="gFilters" role="group" aria-label="Filters" hidden>
     <div class="field wide" data-gff="set"><label for="gfSet">Set</label><select id="gfSet"></select></div>
+    <div class="field" data-gff="type"><label for="gfType">Pokémon type</label><select id="gfType"></select></div>
+    <div class="field" data-gff="category"><label for="gfCategory">Category</label><select id="gfCategory"></select></div>
     <div class="field wide" data-gff="year"><label for="gfYFrom">Released</label><span class="filtrange"><select id="gfYFrom" aria-label="Released from year"></select><span>to</span><select id="gfYTo" aria-label="Released to year"></select></span></div>
     <div class="field wide" data-gff="price"><label for="gfPMin">Price (CAD)</label><span class="filtrange"><input id="gfPMin" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Min" class="mono"><span>to</span><input id="gfPMax" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Max" class="mono" aria-label="Price (CAD) maximum"></span></div>
+    <div class="field wide" data-gff="hp"><label for="gfHMin">HP</label><span class="filtrange"><input id="gfHMin" type="number" min="0" step="10" inputmode="numeric" placeholder="Min" class="mono"><span>to</span><input id="gfHMax" type="number" min="0" step="10" inputmode="numeric" placeholder="Max" class="mono" aria-label="HP maximum"></span></div>
     <div class="field" data-gff="rarity"><label for="gfRarity">Rarity</label><select id="gfRarity"></select></div>
     <div class="field" data-gff="variant"><label for="gfVariant">Variant</label><select id="gfVariant"></select></div>
     <div class="field" data-gff="language"><label for="gfLanguage">Language</label><select id="gfLanguage"></select></div>

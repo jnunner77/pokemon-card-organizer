@@ -44,6 +44,9 @@ export interface TcgdexBrief {
 export interface TcgdexCard extends TcgdexBrief {
   readonly set: TcgdexCardSet;
   readonly category?: string | undefined;
+  /** A Pokémon's types ("Fire"); Trainers and Energy have none. */
+  readonly types?: readonly string[] | null | undefined;
+  readonly hp?: number | null | undefined;
   readonly rarity?: string | undefined;
   readonly illustrator?: string | undefined;
   readonly pricing?: TcgdexPricing | null | undefined;

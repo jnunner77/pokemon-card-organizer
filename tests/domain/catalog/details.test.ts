@@ -11,6 +11,7 @@ import {
   filing,
   filingLabel,
   formerCardForgotten,
+  lastMatch,
   lookupRecord,
   narrowByHints,
   narrowToFamily,
@@ -33,6 +34,7 @@ const match = (over: Partial<DetailsMatch> = {}): DetailsMatch => ({
   rarity: 'Common',
   artist: 'kodama',
   released: '2024-03-22',
+  facts: null,
   thumb: null,
   ...over,
 });
@@ -126,12 +128,25 @@ describe('which cards want a lookup', () => {
   });
 
   it('leaves alone cards that are complete, in a language with no catalog, or missing a name or number', () => {
-    assert.equal(wantsDetails({ ...pikachu, set: 'x', setCode: 'x', rarity: 'x', artist: 'x', released: '2024-03-22' }, now), false);
+    assert.equal(wantsDetails({ ...pikachu, set: 'x', setCode: 'x', rarity: 'x', artist: 'x', released: '2024-03-22', category: 'Pokémon' }, now), false);
     assert.equal(wantsDetails({ ...pikachu, language: 'Korean' }, now), false);
     assert.equal(wantsDetails({ ...pikachu, language: 'Japanese' }, now), true);
     assert.equal(wantsDetails({ ...pikachu, language: 'English' }, now), true);
     assert.equal(wantsDetails({ number: '51/162' }, now), false);
     assert.equal(wantsDetails(undefined, now), false);
+  });
+
+  it('wants a card without a category, but not a Trainer for having no types or HP', () => {
+    const full = { ...pikachu, set: 'x', setCode: 'x', rarity: 'x', artist: 'x', released: '2024-03-22' };
+    assert.equal(wantsDetails(full, now), true);
+    assert.equal(wantsDetails({ ...full, category: 'Trainer' }, now), false);
+  });
+
+  it('fetches a match made with the current matching rules by its id, though it is looked up again', () => {
+    const card = { ...pikachu, details: { source: 'tcgdex', result: 'complete', v: 3, id: 'sv05-051', checkedAt: '2026-10-02T00:00:00Z' } };
+    assert.equal(outdated(card), true);
+    assert.equal(lastMatch(card).current, true);
+    assert.equal(lastMatch({ details: { ...card.details, v: 2 } }).current, false);
   });
 
   it('asks again after a week, or when told to', () => {
@@ -142,7 +157,7 @@ describe('which cards want a lookup', () => {
   });
 
   it('redoes a lookup made before the current checks straight away, complete or not', () => {
-    const complete = { ...pikachu, set: 'x', setCode: 'x', rarity: 'x', artist: 'x', released: 'x' };
+    const complete = { ...pikachu, set: 'x', setCode: 'x', rarity: 'x', artist: 'x', released: 'x', category: 'x' };
     const before = { ...complete, details: { source: 'tcgdex', result: 'complete', id: 'sv05-051', checkedAt: '2026-10-02T00:00:00Z' } };
     assert.equal(outdated(before), true);
     assert.equal(wantsDetails(before, now), true);
@@ -171,9 +186,25 @@ describe('what a lookup records on the card', () => {
     assert.deepEqual(complete.patch['details'], { source: 'tcgdex', v: DETAILS_VERSION, checkedAt: at, result: 'complete', id: 'sv05-051', filled: [], setId: 'sv05', set: 'Temporal Forces', setCode: 'TEF', released: null, filedUnder: null, parentSet: 'X' });
   });
 
+  it("writes the matched card's category, types and HP, and replaces them when the match changes", () => {
+    const found = (m: DetailsMatch) => ({ kind: 'one', match: m, filing: { released: m.released, filedUnder: null }, chosen: false }) as const;
+    const facts = (card: Record<string, unknown>, m: DetailsMatch) => {
+      const { category, types, hp } = lookupRecord(card, found(m), at).patch;
+      return { category, types, hp };
+    };
+    const pokemon = { category: 'Pokémon', types: ['Lightning'], hp: 70 };
+    const trainer = { category: 'Trainer', types: null, hp: null };
+    assert.deepEqual(facts({}, match({ facts: pokemon })), pokemon);
+    const had = { ...pokemon, details: { id: 'sv05-051' } };
+    assert.deepEqual(facts(had, match({ id: 'base1-87', facts: trainer })), trainer);
+    // Unknown facts: kept for the same match, cleared for another one.
+    assert.deepEqual(facts(had, match()), { category: undefined, types: undefined, hp: undefined });
+    assert.deepEqual(facts(had, celebration), { category: null, types: null, hp: null });
+  });
+
   it('keeps the choices, or the names it may be', () => {
     assert.deepEqual(lookupRecord({}, { kind: 'several', options: [match(), celebration] }, at), {
-      patch: { details: { source: 'tcgdex', v: DETAILS_VERSION, checkedAt: at, result: 'several', options: [match(), celebration].map(({ setId: _s, rarity: _r, artist: _a, released: _d, ...o }) => o) } },
+      patch: { details: { source: 'tcgdex', v: DETAILS_VERSION, checkedAt: at, result: 'several', options: [match(), celebration].map(({ setId: _s, rarity: _r, artist: _a, released: _d, facts: _f, ...o }) => o) } },
       result: 'several',
     });
     assert.deepEqual(lookupRecord({}, { kind: 'none', suggest: [] }, at).patch, { details: { source: 'tcgdex', v: DETAILS_VERSION, checkedAt: at, result: 'notFound', suggest: null } });
@@ -197,11 +228,11 @@ describe('what a lookup records on the card', () => {
 
 describe('a card that became a different one', () => {
   it('forgets its match and release date, and an automatic price match', () => {
-    assert.deepEqual(formerCardForgotten({ pricing: { source: 'pricecharting', id: '/old', linkedBy: 'auto' } }), { details: null, released: null, pricing: null, officialImageId: null });
-    assert.deepEqual(formerCardForgotten({ pricing: { source: 'tcgplayer', id: '9', linkedBy: 'user' } }), { details: null, released: null });
-    assert.deepEqual(formerCardForgotten({ pricing: { source: 'pricecharting', linkedBy: 'user', pair: { source: 'tcgplayer', linkedBy: 'auto' } } }), { details: null, released: null, pricing: { source: 'pricecharting', linkedBy: 'user', pair: null } });
-    assert.deepEqual(formerCardForgotten({ pricing: { source: 'pricecharting', linkedBy: 'user', pair: { source: 'tcgplayer', linkedBy: 'auto', off: true } } }), { details: null, released: null });
-    assert.deepEqual(formerCardForgotten({}), { details: null, released: null });
+    assert.deepEqual(formerCardForgotten({ pricing: { source: 'pricecharting', id: '/old', linkedBy: 'auto' } }), { details: null, released: null, category: null, types: null, hp: null, pricing: null, officialImageId: null });
+    assert.deepEqual(formerCardForgotten({ pricing: { source: 'tcgplayer', id: '9', linkedBy: 'user' } }), { details: null, released: null, category: null, types: null, hp: null });
+    assert.deepEqual(formerCardForgotten({ pricing: { source: 'pricecharting', linkedBy: 'user', pair: { source: 'tcgplayer', linkedBy: 'auto' } } }), { details: null, released: null, category: null, types: null, hp: null, pricing: { source: 'pricecharting', linkedBy: 'user', pair: null } });
+    assert.deepEqual(formerCardForgotten({ pricing: { source: 'pricecharting', linkedBy: 'user', pair: { source: 'tcgplayer', linkedBy: 'auto', off: true } } }), { details: null, released: null, category: null, types: null, hp: null });
+    assert.deepEqual(formerCardForgotten({}), { details: null, released: null, category: null, types: null, hp: null });
     const card = Card.reconstitute({ id: 'c1' as CardId, fields: { name: 'Bill', released: '1999-01-09', details: { source: 'tcgdex', result: 'complete', checkedAt: AT.toISOString() } } });
     value(card.forgetFormerCard(AT));
     assert.deepEqual([card.fields['details'], card.fields['released']], [null, null]);
