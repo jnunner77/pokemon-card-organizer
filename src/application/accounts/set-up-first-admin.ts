@@ -41,7 +41,7 @@ export class SetUpFirstAdmin {
     const passwordHash = await d.hasher.hash(input.password);
     const at = d.clock.now().toISOString();
     const created = await d.accounts.change((draft) =>
-      draft.users.length ? err<AccountError>({ code: 'ALREADY_SET_UP' }) : addPerson(draft, { id: d.secrets.id(), username: username.value, name: name.value, role: 'admin', active: true, passwordHash, passwordSetAt: at, mustChange: false, createdAt: at, lastSignInAt: at }),
+      draft.users.length ? err<AccountError>({ code: 'ALREADY_SET_UP' }) : addPerson(draft, { id: d.secrets.id(), username: username.value, name: name.value, role: 'admin', active: true, passwordHash, passwordSetAt: at, mustChange: false, credentialRevision: 0, createdAt: at, lastSignInAt: at }),
     );
     if (!created.ok) return created;
     await d.setup.set(null);

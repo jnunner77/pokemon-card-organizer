@@ -4,9 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { Bootstrap } from '#application/accounts/bootstrap.ts';
+import { CreatePerson } from '#application/accounts/create-person.ts';
 import { IdentifyCaller } from '#application/accounts/identify-caller.ts';
 import { SetPersonPassword } from '#application/accounts/set-person-password.ts';
 import { SignIn } from '#application/accounts/sign-in.ts';
+import { UpdatePerson } from '#application/accounts/update-person.ts';
 import { addPerson } from '#domain/accounts/account-book.ts';
 import { DEFAULT_SIGN_IN_SETTINGS } from '#domain/accounts/settings.ts';
 import { FileAccountStore } from '#infrastructure/accounts/auth-file.ts';
@@ -22,7 +24,7 @@ const tempDir = () => {
   return dir;
 };
 const privateFile = (file: string) => (fs.statSync(file).mode & 0o077) === 0;
-const person = { id: 'u1', username: 'ash', name: 'Ash', role: 'admin' as const, active: true, passwordHash: 'h', passwordSetAt: null, mustChange: false, createdAt: '2026-10-18T12:00:00.000Z', lastSignInAt: null };
+const person = { id: 'u1', username: 'ash', name: 'Ash', role: 'admin' as const, active: true, passwordHash: 'h', passwordSetAt: null, mustChange: false, credentialRevision: 0, createdAt: '2026-10-18T12:00:00.000Z', lastSignInAt: null };
 
 describe('FileAccountStore', () => {
   it('keeps people in auth.json, readable only by the server, and saves only changes that succeed', async () => {
@@ -51,7 +53,7 @@ describe('FileAccountStore', () => {
 });
 
 describe('FileSessionStore', () => {
-  const session = { id: 's1', hash: 'h1', userId: 'u1', createdAt: 1, lastSeen: 1, ip: '', agent: '' };
+  const session = { id: 's1', hash: 'h1', userId: 'u1', credentialRevision: 0, createdAt: 1, lastSeen: 1, ip: '', agent: '' };
 
   it('saves sessions as they start and end, and last use only when flushed', async () => {
     const dir = tempDir();
@@ -109,7 +111,7 @@ describe('NodeSecrets', () => {
 });
 
 describe('FileSessionStore when sessions.json cannot be written', () => {
-  const session = { id: 's1', hash: 'h1', userId: 'u1', createdAt: 1, lastSeen: 1, ip: '', agent: '' };
+  const session = { id: 's1', hash: 'h1', userId: 'u1', credentialRevision: 0, createdAt: 1, lastSeen: 1, ip: '', agent: '' };
   const blockWrites = (dir: string) => fs.mkdirSync(path.join(dir, `sessions.json.${process.pid}.tmp`));
   const allowWrites = (dir: string) => fs.rmdirSync(path.join(dir, `sessions.json.${process.pid}.tmp`));
 
@@ -137,41 +139,103 @@ describe('FileSessionStore when sessions.json cannot be written', () => {
   });
 });
 
+/** The accounts use cases over the files in `dir`; making them again is a restart. */
+const serverOver = (dir: string, clock: { at: number }) => {
+  const deps = {
+    accounts: new FileAccountStore(dir),
+    sessions: new FileSessionStore(dir, () => {}),
+    failures: new MemoryFailedSignIns(),
+    setup: new MemoryFirstRunSetup(),
+    hasher: new PlainHasher(),
+    secrets: new CountingSecrets(),
+    clock: { now: () => new Date(clock.at) },
+    authLog: { info: () => {}, warn: () => {} },
+    adminLog: { info: () => {}, warn: () => {} },
+    securityLog: { info: () => {}, warn: () => {} },
+  };
+  return {
+    identify: new IdentifyCaller(deps),
+    signIn: new SignIn(deps),
+    setPassword: new SetPersonPassword(deps),
+    createPerson: new CreatePerson(deps),
+    updatePerson: new UpdatePerson(deps),
+    bootstrap: new Bootstrap(deps),
+    accounts: deps.accounts,
+  };
+};
+
+/** "admin", signed in, over the files in a new directory. */
+const signedInAdmin = async () => {
+  const dir = tempDir();
+  const clock = { at: Date.parse('2026-10-18T12:00:00.000Z') };
+  const server = serverOver(dir, clock);
+  await server.bootstrap.execute({ envPassword: 'start password 1' });
+  const signedIn = await server.signIn.execute({ username: 'admin', password: 'start password 1', ip: '', agent: '' });
+  assert.ok(signedIn.ok && signedIn.value.status === 'ok');
+  const admin = (await server.accounts.read()).users[0];
+  assert.ok(admin);
+  return { dir, clock, server, admin, token: signedIn.value.token };
+};
+
+const blockSessionWrites = (dir: string) => fs.mkdirSync(path.join(dir, `sessions.json.${process.pid}.tmp`));
+const allowSessionWrites = (dir: string) => fs.rmdirSync(path.join(dir, `sessions.json.${process.pid}.tmp`));
+const savedSessions = (dir: string): unknown[] => JSON.parse(fs.readFileSync(path.join(dir, 'sessions.json'), 'utf8')).sessions;
+
 describe('a new password when sessions.json cannot be written', () => {
-  it('still ends the sessions started before it, after a restart too', async () => {
-    const dir = tempDir();
-    const clock = { at: Date.parse('2026-10-18T12:00:00.000Z') };
-    const make = () => {
-      const sessions = new FileSessionStore(dir, () => {});
-      const deps = {
-        accounts: new FileAccountStore(dir),
-        sessions,
-        failures: new MemoryFailedSignIns(),
-        setup: new MemoryFirstRunSetup(),
-        hasher: new PlainHasher(),
-        secrets: new CountingSecrets(),
-        clock: { now: () => new Date(clock.at) },
-        authLog: { info: () => {}, warn: () => {} },
-        adminLog: { info: () => {}, warn: () => {} },
-        securityLog: { info: () => {}, warn: () => {} },
-      };
-      return { identify: new IdentifyCaller(deps), signIn: new SignIn(deps), setPassword: new SetPersonPassword(deps), bootstrap: new Bootstrap(deps), accounts: deps.accounts };
-    };
-    const first = make();
-    await first.bootstrap.execute({ envPassword: 'start password 1' });
-    const signedIn = await first.signIn.execute({ username: 'admin', password: 'start password 1', ip: '', agent: '' });
-    assert.ok(signedIn.ok && signedIn.value.status === 'ok');
-    const admin = (await first.accounts.read()).users[0];
-    assert.ok(admin);
-    clock.at += 1000;
-    fs.mkdirSync(path.join(dir, `sessions.json.${process.pid}.tmp`));
-    await assert.rejects(first.setPassword.execute({ actor: 'admin', id: admin.id, password: 'a new password 2', mustChange: false }));
-    fs.rmdirSync(path.join(dir, `sessions.json.${process.pid}.tmp`));
-    // The session is still on disk: a restarted server reads it, and ends it itself.
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'sessions.json'), 'utf8')).sessions.length, 1);
-    assert.equal((await make().identify.execute({ sessionToken: signedIn.value.token })).identity, null);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'sessions.json'), 'utf8')).sessions, []);
-    // And the server that was running all along.
-    assert.equal((await first.identify.execute({ sessionToken: signedIn.value.token })).identity, null);
+  for (const [when, later] of [['before it', 1000], ['in the same millisecond', 0]] as const) {
+    it(`still ends the sessions started ${when}, after a restart too`, async () => {
+      const { dir, clock, server, admin, token } = await signedInAdmin();
+      clock.at += later;
+      blockSessionWrites(dir);
+      await assert.rejects(server.setPassword.execute({ actor: 'admin', id: admin.id, password: 'a new password 2', mustChange: false }));
+      allowSessionWrites(dir);
+      // The session is still on disk: a restarted server reads it, and ends it itself.
+      assert.equal(savedSessions(dir).length, 1);
+      assert.equal((await serverOver(dir, clock).identify.execute({ sessionToken: token })).identity, null);
+      assert.deepEqual(savedSessions(dir), []);
+      // And the server that was running all along.
+      assert.equal((await server.identify.execute({ sessionToken: token })).identity, null);
+    });
+  }
+});
+
+describe('turning an account off when sessions.json cannot be written', () => {
+  it('keeps its sessions ended when it is turned back on, after a restart too', async () => {
+    const { dir, clock, server, admin, token } = await signedInAdmin();
+    const second = await server.createPerson.execute({ actor: 'admin', username: 'misty', name: 'Misty', role: 'admin', password: 'a good password', mustChange: false });
+    assert.ok(second.ok);
+    blockSessionWrites(dir);
+    await assert.rejects(server.updatePerson.execute({ actor: 'misty', id: admin.id, active: false }));
+    assert.equal((await server.updatePerson.execute({ actor: 'misty', id: admin.id, active: true })).ok, true);
+    allowSessionWrites(dir);
+    assert.equal(savedSessions(dir).length, 1);
+    assert.equal((await serverOver(dir, clock).identify.execute({ sessionToken: token })).identity, null);
+    assert.deepEqual(savedSessions(dir), []);
+  });
+});
+
+describe('auth.json and sessions.json from before credential revisions', () => {
+  /** Signed in, then both files rewritten without the field. */
+  const olderFiles = async (createdBeforePassword: boolean) => {
+    const { dir, clock, token } = await signedInAdmin();
+    for (const [name, list] of [['auth.json', 'users'], ['sessions.json', 'sessions']] as const) {
+      const file = path.join(dir, name);
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      for (const row of saved[list]) delete row.credentialRevision;
+      if (createdBeforePassword && list === 'users') saved.users[0].passwordSetAt = new Date(clock.at + 1).toISOString();
+      fs.writeFileSync(file, JSON.stringify(saved));
+    }
+    return { server: serverOver(dir, clock), token };
+  };
+
+  it('keep people signed in', async () => {
+    const { server, token } = await olderFiles(false);
+    assert.equal((await server.accounts.read()).users[0]?.credentialRevision, 0);
+    assert.equal((await server.identify.execute({ sessionToken: token })).identity?.name, 'admin');
+  });
+
+  it('still refuse a session older than the password', async () => {
+    const { server, token } = await olderFiles(true);
+    assert.equal((await server.identify.execute({ sessionToken: token })).identity, null);
   });
 });

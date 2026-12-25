@@ -13,9 +13,14 @@ export interface Person {
   readonly passwordSetAt: string | null;
   /** Their password was set by an administrator: they choose their own before signing in. */
   readonly mustChange: boolean;
+  /** Goes up when their password is set or their account is turned off or on: sessions started at an earlier one no longer count. */
+  readonly credentialRevision: number;
   readonly createdAt: string;
   readonly lastSignInAt: string | null;
 }
+
+/** The person with a new password set: sessions started before it no longer count. */
+export const withPassword = (person: Person, set: { readonly passwordHash: string; readonly passwordSetAt: string; readonly mustChange: boolean }): Person => ({ ...person, ...set, credentialRevision: person.credentialRevision + 1 });
 
 /** 2–32 letters, digits, dots, dashes or underscores, compared in lower case. */
 const USERNAME = /^[a-z0-9._-]{2,32}$/;
