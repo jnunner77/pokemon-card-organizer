@@ -26,6 +26,7 @@ const S = {
   filt: {...window.BinderFilter.EMPTY, ...store.get("filt",{})}, filtOpen: store.get("filtOpen",false),
   sel:null, draft:null, dirty:false, editPrice:null, confirm:null,
   pick:null, pickConfirm:false, kb:null, shown:[], found:null,
+  me:null, meFailed:false,
   caseSort: store.get("caseSort","value")
 };
 
@@ -140,6 +141,7 @@ function renderBanner(){
   if(S.mode==="loading") h = `<div class="banner">Opening your binders…</div>`;
   else if(S.mode==="nodb") h = `<div class="banner" data-kind="warn">Can't reach the ledger's server, so nothing you enter here will be kept. Check your connection and reload the page.</div>`;
   else if(S.me?.user?.role==="viewer") h = `<div class="banner">You have view-only access. Ask an administrator if you need to make changes.</div>`;
+  else if(S.meFailed) h = `<div class="banner" data-kind="warn">Couldn't check what your account may change, so the editing buttons are hidden for now. Trying again…</div>`;
   h += pageErrorsHTML() + runProblemHTML() + problemsHTML();
   // Only when it changed, so the log keeps its scroll position while the page re-renders.
   if(el.dataset.html === h) return;
@@ -220,6 +222,25 @@ window.BinderProblems.catcher(window, {
 
 /* ---------- a price update that was interrupted, stalled or failed: a red banner with its log ---------- */
 const canEdit = () => window.BinderAccess.canEdit(S.me);
+/* A backstop for anything that would open an editing dialog: view-only people are told why instead. */
+const mayEdit = () => canEdit() || (toast(window.BinderAccess.refusal(S.me)), false);
+/* The server said who is asking: drawn again for what they may do (and an open card redrawn, unless
+   that would throw away what was typed). */
+function setAccount(me){
+  const could = canEdit(); S.me = me; S.meFailed = false;
+  if(!canEdit()){ S.swap = null; S.pickConfirm = false; if(S.view==="arrange"){ S.view = "pages"; ARR = null; } }
+  const redraw = could!==canEdit() && S.sel && S.sel!=="__new" && !unsaved();
+  render();
+  if(redraw) renderDrawer(true);
+}
+/* Who is asking, asked again until the server answers: until then nobody is offered changes. */
+function askAccount(tries = 0){
+  window.ledgerApi?.call("GET","api/auth/me").then(r => { S.meFailed = false; setAccount(r); watchProblems(); trStart(); }, e => {
+    if(e?.code==="not_granted") return;
+    if(!S.me){ S.meFailed = true; renderBanner(); }
+    setTimeout(() => askAccount(tries+1), window.BinderAccess.retryIn(tries, e?.retryAfter));
+  });
+}
 const RL = {key:"", log:null, at:0, busy:false};
 function runProblemHTML(){
   const p = pricingStatus().problem;
@@ -256,23 +277,25 @@ async function runProblemAction(act, btn){
 function renderTabs(){
   const loose = looseCards().length;
   const bs = sortedBinders();
-  let h = bs.map(b => `<button class="tab${isCase(b)?" case":""}" role="tab" type="button" data-binder="${esc(b.id)}" aria-selected="${S.binderId===b.id}" title="${S.binderId===b.id?`Click to rename or edit this ${isCase(b)?"display case":"binder"}`:esc(b.name)+(isCase(b)?" (display case)":"")}" style="--bc:${esc(b.color||BINDER_COLORS[0])}"><span class="swatch"></span><span>${esc(b.name)}</span><span class="count">${cardsIn(b.id).length}</span>${S.binderId===b.id?`<span class="edit" data-rename="${esc(b.id)}" title="Rename ${isCase(b)?"display case":"binder"}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/></svg></span>`:""}</button>`).join("");
+  let h = bs.map(b => `<button class="tab${isCase(b)?" case":""}" role="tab" type="button" data-binder="${esc(b.id)}" aria-selected="${S.binderId===b.id}" title="${S.binderId===b.id&&canEdit()?`Click to rename or edit this ${isCase(b)?"display case":"binder"}`:esc(b.name)+(isCase(b)?" (display case)":"")}" style="--bc:${esc(b.color||BINDER_COLORS[0])}"><span class="swatch"></span><span>${esc(b.name)}</span><span class="count">${cardsIn(b.id).length}</span>${S.binderId===b.id&&canEdit()?`<span class="edit" data-rename="${esc(b.id)}" title="Rename ${isCase(b)?"display case":"binder"}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/></svg></span>`:""}</button>`).join("");
   if(loose || S.binderId==="__loose") h += `<button class="tab loose" role="tab" type="button" data-binder="__loose" aria-selected="${S.binderId==="__loose"}"><span class="swatch"></span><span>Not in a binder</span><span class="count">${loose}</span></button>`;
   const nSales = salesList().length;
   if(nSales || S.binderId==="__sales" || S.cards.some(c => c.trade?.id)) h += `<button class="tab sales" role="tab" type="button" data-binder="__sales" aria-selected="${S.binderId==="__sales"}"><span class="swatch"></span><span>Sales</span><span class="count">${nSales}</span></button>`;
   const nWatch = watchList().length, nHit = W.reachedCount(S.cards, valueOf);
   if(nWatch || S.binderId==="__watch") h += `<button class="tab watch" role="tab" type="button" data-binder="__watch" aria-selected="${S.binderId==="__watch"}" title="Cards you're watching for a price to buy or sell at${nHit?`: ${nHit} reached`:""}"><span class="swatch"></span><span>Watchlist</span><span class="count">${nWatch}</span>${nHit?`<span class="count hit" aria-label="${nHit} reached">${nHit} ✓</span>`:""}</button>`;
-  h += `<button class="tab add" type="button" id="btnNewBinder" title="A binder with pages and pockets, or a display case">+ New binder</button>`;
+  if(canEdit()) h += `<button class="tab add" type="button" id="btnNewBinder" title="A binder with pages and pockets, or a display case">+ New binder</button>`;
   $("#tabs").innerHTML = h;
-  const b = curBinder(); $("#sheet").style.setProperty("--bc", b?.color || "#77838F"); $("#btnBinderSettings").hidden = !b;
+  const b = curBinder(); $("#sheet").style.setProperty("--bc", b?.color || "#77838F");
   $("#btnBinderSettings").textContent = isCase(b) ? "Rename / edit case" : "Rename / edit binder";
   renderAccess();
 }
 /* the buttons only some people get: drawn with the tabs, and again once the server says who is asking */
 function renderAccess(){
   const b = curBinder();
-  $("#btnSortBinder").hidden = !b || isCase(b) || S.me?.user?.role==="viewer" || cardsIn(b.id).length < 2;
-  $("#btnBulkBuy").hidden = S.me?.user?.role==="viewer";
+  $("#btnBinderSettings").hidden = !b || !canEdit();
+  $("#btnImport").hidden = $("#btnCsvImport").hidden = !canEdit();
+  $("#btnSortBinder").hidden = !b || isCase(b) || !canEdit() || cardsIn(b.id).length < 2;
+  $("#btnBulkBuy").hidden = !canEdit();
   $("#btnScanCards").hidden = !b || !canEdit();
   $("#btnAdd").hidden = $("#btnAddSealed").hidden = !canEdit();
 }
@@ -302,7 +325,7 @@ function renderStats(){
   $("#vPages").setAttribute("aria-pressed", S.view==="pages");
   $("#vList").setAttribute("aria-pressed", S.view==="list");
   $("#vArrange").setAttribute("aria-pressed", S.view==="arrange");
-  $("#vArrange").hidden = S.me?.user?.role==="viewer" || isCase(curBinder());
+  $("#vArrange").hidden = !canEdit() || isCase(curBinder());
 }
 /* the selection bar's Select buttons: a binder's page view offers page and binder, everything else what is shown */
 const pickScopes = () => {
@@ -320,9 +343,11 @@ function pickBar(){
   if(!S.pick) return "";
   const n = S.pick.size, ps = pickScopes(), off = ps.paged ? window.BinderPickAll.offPage(S.pick, S.shown) : 0;
   const t = window.BinderPickTotal.total(pickedCards(), valueOf, owned), note = window.BinderPickTotal.note(t);
-  const right = S.pickConfirm
+  const scope = `${ps.buttons.map(pickAllBtn).join("")}<button class="btn sm" type="button" id="pickCancel">Cancel</button>`;
+  // View-only people select to see what cards are worth together: they get no action that changes them.
+  const right = !canEdit() ? scope : S.pickConfirm
     ? `<span class="confirm">Delete ${n} card${n===1?"":"s"} and their price history? <button class="btn sm danger solid" type="button" id="pickDelYes">Delete ${n}</button><button class="btn sm" type="button" id="pickDelNo">Keep</button></span>`
-    : `${ps.buttons.map(pickAllBtn).join("")}<button class="btn sm" type="button" id="pickCancel">Cancel</button><button class="btn sm primary" type="button" id="pickSell" ${nSellable()?"":"disabled"}>Quick sell${nSellable()?` ${nSellable()}`:""}</button><button class="btn sm" type="button" id="pickStatus" ${n?"":"disabled"} title="Set these cards' status: listed for sale, out for grading, back in the binder…">Status${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickPrice" ${n?"":"disabled"} title="Set the price guests see for these cards (the market price is still tracked)">Price${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickMove" ${n?"":"disabled"} title="Move to another binder, at the end or in a pocket you choose">Move${n?` ${n}`:""}</button>${pickUnits().length===2?`<button class="btn sm" type="button" id="pickSwap" title="The two selected cards (or pockets) trade places">Swap</button>`:""}<button class="btn sm" type="button" id="pickPh" ${n?"":"disabled"} title="${pickAllPh()?"You have these cards now: count them in your totals":"Hold these pockets for cards you don't have yet: not counted in your totals"}">${pickAllPh()?"Owned":"Placeholder"}${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickOwner" ${n?"":"disabled"} title="Set who these cards belong to">Owner${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickWatch" ${n?"":"disabled"} title="Get an email when these cards reach a price to buy or sell at">Watch${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickDup" ${n?"":"disabled"}>Duplicate${n?` ${n}`:""}</button><button class="btn sm danger solid" type="button" id="pickDel" ${n?"":"disabled"}>Delete${n?` ${n}`:""}</button>`;
+    : `${scope}<button class="btn sm primary" type="button" id="pickSell" ${nSellable()?"":"disabled"}>Quick sell${nSellable()?` ${nSellable()}`:""}</button><button class="btn sm" type="button" id="pickStatus" ${n?"":"disabled"} title="Set these cards' status: listed for sale, out for grading, back in the binder…">Status${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickPrice" ${n?"":"disabled"} title="Set the price guests see for these cards (the market price is still tracked)">Price${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickMove" ${n?"":"disabled"} title="Move to another binder, at the end or in a pocket you choose">Move${n?` ${n}`:""}</button>${pickUnits().length===2?`<button class="btn sm" type="button" id="pickSwap" title="The two selected cards (or pockets) trade places">Swap</button>`:""}<button class="btn sm" type="button" id="pickPh" ${n?"":"disabled"} title="${pickAllPh()?"You have these cards now: count them in your totals":"Hold these pockets for cards you don't have yet: not counted in your totals"}">${pickAllPh()?"Owned":"Placeholder"}${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickOwner" ${n?"":"disabled"} title="Set who these cards belong to">Owner${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickWatch" ${n?"":"disabled"} title="Get an email when these cards reach a price to buy or sell at">Watch${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickDup" ${n?"":"disabled"}>Duplicate${n?` ${n}`:""}</button><button class="btn sm danger solid" type="button" id="pickDel" ${n?"":"disabled"}>Delete${n?` ${n}`:""}</button>`;
   return `<div class="pickbar" role="toolbar" aria-label="Selection"><span class="cnt">${n} selected${off ? ` <span class="pickoff">· ${off} on other pages</span>` : ""}${n ? ` <span class="picksum">· ${money(t.sum)}</span>${note ? ` <small class="picknote" title="Unpriced cards have no market price yet. Placeholders, sold or traded cards and watchlist-only cards aren't counted, as in Est. value held.">${esc(note)}</small>` : ""}` : ""}</span>${right}</div>`;
 }
 const nSellable = () => S.pick ? [...S.pick].filter(id => { const c = S.cards.find(x=>x.id===id); return c && owned(c); }).length : 0;
@@ -340,6 +365,7 @@ function placeholderPicked(){
 }
 /* set the owner of every selected card at once */
 function ownerModal(ids = [...(S.pick||[])]){
+  if(!mayEdit()) return;
   const l = ids.map(id=>S.cards.find(c=>c.id===id)).filter(Boolean); if(!l.length) return;
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="ownTitle">
     <h2 id="ownTitle">Owner of ${l.length} card${l.length===1?"":"s"}</h2>
@@ -370,6 +396,7 @@ function ownerModal(ids = [...(S.pick||[])]){
 /* set the status of one card (press and hold its status) or of every selected card; which ones
    change, and why any don't, is worked out in public/status.js. Sold opens Quick sell. */
 function statusModal(ids){
+  if(!mayEdit()) return;
   if(!S.db) return toast("Saving isn't available in this view.");
   const l = ids.map(id=>S.cards.find(c=>c.id===id)).filter(Boolean); if(!l.length) return;
   const ST = window.BinderStatus, cur = ST.shared(l), one = l.length===1;
@@ -447,11 +474,13 @@ function renderMainInner(){
   const b = curBinder();
   if(S.binderId==="__loose"){ S.view="list"; return renderList(m); }
   if(isCase(b)) return renderCase(m, b);
-  if(S.view==="arrange" && b) return renderArrange(m, b);
-  if(!b){ m.innerHTML = `<div class="empty-state"><p>No binders yet.</p><p style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center"><button class="btn primary" type="button" id="btnFirstBinder">Create your first binder</button>${S.cards.length || (S.me?.user && S.me.user.role!=="admin")?"":`<button class="btn" type="button" id="btnFirstRestore">Restore from a backup</button>`}</p></div>`; return; }
+  // Before the server says who is asking, the pages are shown and the saved view is kept.
+  if(S.view==="arrange" && b && canEdit()) return renderArrange(m, b);
+  if(!b){ m.innerHTML = `<div class="empty-state"><p>No binders yet.</p>${canEdit()?`<p style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center"><button class="btn primary" type="button" id="btnFirstBinder">Create your first binder</button>${S.cards.length || (S.me?.user && S.me.user.role!=="admin")?"":`<button class="btn" type="button" id="btnFirstRestore">Restore from a backup</button>`}</p>`:""}</div>`; return; }
   const n = pocketsOf(b), cols = POCKETS[n].cols, mp = maxPage(b.id);
   const held = S.pageHeld && S.pageHeld.bid===b.id && Date.now() < S.pageHeld.until ? S.pageHeld.page : 0;
   S.page = window.BinderLayout.pageInView(S.page, mp, held);
+  S.page = window.BinderAccess.pageFor(S.me, S.page, mp); // the empty page after the last is for adding to
   let cells = ""; S.shown = cardsIn(b.id).filter(c=>c.page===S.page).map(c=>c.id);
   for(let s=1;s<=n;s++){
     const list = stackAt(b.id, S.page, s);
@@ -461,23 +490,23 @@ function renderMainInner(){
   const pageCards = cardsIn(b.id).filter(c=>c.page===S.page);
   const pst = statsFor(pageCards), filled = new Set(pageCards.map(c=>c.slot)).size;
   let chips = ""; for(let p=1;p<=mp;p++) chips += `<button class="pchip" type="button" data-page="${p}" aria-current="${p===S.page}">${p}</button>`;
-  chips += `<button class="pchip new" type="button" data-page="${mp+1}" aria-current="${S.page===mp+1}" title="Start a new page">+</button>`;
+  if(canEdit()) chips += `<button class="pchip new" type="button" data-page="${mp+1}" aria-current="${S.page===mp+1}" title="Start a new page">+</button>`;
   m.innerHTML = `<div class="pageview">
     <div class="binder-page" style="--bc:${esc(b.color||BINDER_COLORS[0])}"><div class="grid" style="--cols:${cols}">${cells}</div></div>
     <aside class="pagenav">
       <div>
-        <div class="row" style="margin-bottom:8px"><button class="btn sm" type="button" data-step="-1" ${S.page<=1?"disabled":""} aria-label="Previous page">‹</button><span class="lbl">Page ${S.page} of ${mp}${S.page>mp?" (new)":""}</span><button class="btn sm" type="button" data-step="1" ${S.page>mp?"disabled":""} aria-label="Next page">›</button></div>
+        <div class="row" style="margin-bottom:8px"><button class="btn sm" type="button" data-step="-1" ${S.page<=1?"disabled":""} aria-label="Previous page">‹</button><span class="lbl">Page ${S.page} of ${mp}${S.page>mp?" (new)":""}</span><button class="btn sm" type="button" data-step="1" ${S.page>=window.BinderAccess.lastPage(S.me, mp)?"disabled":""} aria-label="Next page">›</button></div>
         <div class="pagechips">${chips}</div>
       </div>
       <div class="pageinfo">
         <span><b>${filled}</b> of ${n} pockets filled${pageCards.length!==filled?` · ${pageCards.length} cards`:""}</span>
         <span>Page value <b>${money(pst.val)}</b></span>
-        <span class="hint">${n}-pocket pages. Tap a card to price it or move it.${canEdit()?" Tap an empty pocket to add one.":""} Tap Photos to flip through every picture full screen. Swipe left or right on the page to flip pages. Press and hold a card to quick sell it, set its status (list it for sale) or move it to another binder, or to select several (or a whole page or binder at once) to sell, list, price for guests, move, mark as placeholders, duplicate or delete. Press and hold a card's status badge to change just its status.${keyHint(n)}</span>
+        <span class="hint">${n}-pocket pages. ${canEdit()?"Tap a card to price it or move it. Tap an empty pocket to add one.":"Tap a card to see its details and prices."} Tap Photos to flip through every picture full screen. Swipe left or right on the page to flip pages. ${canEdit()?"Press and hold a card to quick sell it, set its status (list it for sale) or move it to another binder, or to select several (or a whole page or binder at once) to sell, list, price for guests, move, mark as placeholders, duplicate or delete. Press and hold a card's status badge to change just its status.":"Press and hold a card to select several and see what they're worth together."}${keyHint(n)}</span>
       </div>
     </aside></div>`;
 }
 /* the keyboard shortcuts, mentioned only where there is a mouse and keyboard (see public/keys.js) */
-const keyHint = n => { if(!(window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches)) return ""; const m = window.BinderKeys.modLabel(navigator.platform||""); return ` With a keyboard: Shift+arrow keys select cards, a pocket's number (1–${n}) picks it and Shift+number adds it, ${m}D duplicates, ${m}O sets the owner, ${m}S the status, and / or ${m}K finds any card.`; };
+const keyHint = n => { if(!(window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches)) return ""; const m = window.BinderKeys.modLabel(navigator.platform||""); return ` With a keyboard: Shift+arrow keys select cards, a pocket's number (1–${n}) picks it and Shift+number adds it, ${canEdit()?`${m}D duplicates, ${m}O sets the owner, ${m}S the status, `:""}and / or ${m}K finds any card.`; };
 /* a card in a binder's pocket (s: its pocket number) or in a display case (no number). list: every
    copy in the pocket, top copy first (c is the top one): with more than one it shows ×N and a stacked edge */
 function pocketHTML(c, s, list = [c]){
@@ -511,7 +540,7 @@ function renderCase(m, b){
       <div class="pageinfo">
         <span><b>${list.length}</b> card${list.length===1?"":"s"} in the case</span>
         <span>Case value <b>${money(st.val)}</b></span>
-        <span class="hint">A display case has no pages or pockets: its cards are shown together. Tap a card to price it or move it${canEdit()?", or + to add one":""}. Press and hold a card to quick sell it, set its status or move it to a binder, or to select several. Press and hold a card's status badge to change just its status. To fill the case, select cards in a binder and Move them here.</span>
+        <span class="hint">A display case has no pages or pockets: its cards are shown together. ${canEdit()?"Tap a card to price it or move it, or + to add one. Press and hold a card to quick sell it, set its status or move it to a binder, or to select several. Press and hold a card's status badge to change just its status. To fill the case, select cards in a binder and Move them here.":"Tap a card to see its details and prices. Press and hold a card to select several and see what they're worth together."}</span>
       </div>
     </aside></div>`;
 }
@@ -550,7 +579,7 @@ function renderList(m){
       <label class="search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Search name, set, number, rarity…" value="${esc(S.q)}" aria-label="Search cards"></label>
       <div class="seg" role="group" aria-label="Scope"><button type="button" data-scope="binder" aria-pressed="${S.scope!=="all"}">${S.binderId==="__loose"?"Loose":"This binder"}</button><button type="button" data-scope="all" aria-pressed="${S.scope==="all"}">All cards</button></div>
       <button class="btn sm${nf?" primary":""}" type="button" id="btnFilt" aria-expanded="${!!S.filtOpen}" aria-controls="filtPane">Filters${nf?` · ${nf}`:""}</button>
-      <span class="hint">${list.length} shown${nf||q?` · ${money(statsFor(list).val)} value`:""}${S.pick||!list.length?"":" · hold a row to quick sell, list or select it, or its status to change it"}</span></div>
+      <span class="hint">${list.length} shown${nf||q?` · ${money(statsFor(list).val)} value`:""}${S.pick||!list.length?"":canEdit()?" · hold a row to quick sell, list or select it, or its status to change it":" · hold a row to select it"}</span></div>
     ${S.filtOpen?filterPane(base, S.filt, "ff", "filtPane", STATUSES, {placeholders:true}):""}
     <div class="tablewrap"><table><thead><tr>${S.pick?"<th></th>":""}<th></th>${th("name","Card")}${th("set","Set · No.")}${th("released","Released")}${th("loc","Location")}${th("status","Status")}${th("value","Value","r")}${th("paid","Paid","r")}</tr></thead>
     <tbody>${rows || `<tr><td colspan="${S.pick?9:8}" class="empty-state">${q||nf?"No cards match. Try fewer filters, or All cards.":"No cards here yet."}</td></tr>`}</tbody></table></div>`;
@@ -591,7 +620,7 @@ function renderSales(m){
   const l = salesList(), t = salesTotals();
   // Bundles and trades as groups, and trades where I gave only cash too (trade.js salesGroups).
   const groups = window.BinderTrade.salesGroups(l, S.cards);
-  if(!groups.length){ m.innerHTML = `<div class="empty-state"><p>No sales yet.</p><p class="hint">Press and hold a card in a binder, then tap Quick sell.</p></div>`; return; }
+  if(!groups.length){ m.innerHTML = `<div class="empty-state"><p>No sales yet.</p>${canEdit()?`<p class="hint">Press and hold a card in a binder, then tap Quick sell.</p>`:""}</div>`; return; }
   const saleRow = ({c,s}, inBundle) => `<tr data-sale="${esc(c.id)}" class="${isFound(c.id)?"found":""}${inBundle?" inbundle":""}">
       <td class="mono">${inBundle?"":esc(s.date||"—")}</td>
       <td class="hide-sm">${shown(c)?`<img class="thumb" src="${imgURL(shown(c))}" alt="" loading="lazy">`:`<span class="thumb"></span>`}</td>
@@ -600,7 +629,7 @@ function renderSales(m){
       <td class="hide-sm"><span class="chip ${s.basis==="paid"?"paid":s.basis==="market"?"market":""}">${esc(BASIS_LABEL[s.basis]||"no cost")}</span></td>
       <td class="r mono hide-sm">${money(s.cost)}</td>
       <td class="r mono ${s.profit==null?"":s.profit>=0?"pos":"neg"}">${signed(s.profit)}<small class="show-sm hint">${esc(BASIS_LABEL[s.basis]||"")}</small></td>
-      <td class="r">${s.quick&&!inBundle?`<button class="btn sm ghost" type="button" data-unsell="${esc(c.id)}" title="Put the card back where it was">Undo</button>`:""}</td></tr>`;
+      <td class="r">${s.quick&&!inBundle&&canEdit()?`<button class="btn sm ghost" type="button" data-unsell="${esc(c.id)}" title="Put the card back where it was">Undo</button>`:""}</td></tr>`;
   const bundleRow = g => {
     const s0 = g.items[0].s, rev = g.items.reduce((a,x)=>a+x.s.soldCAD,0), cost = g.items.reduce((a,x)=>a+(x.s.cost??0),0);
     const profs = g.items.filter(x=>x.s.profit!=null), prof = profs.reduce((a,x)=>a+x.s.profit,0);
@@ -613,7 +642,7 @@ function renderSales(m){
       <td class="hide-sm"></td>
       <td class="r mono hide-sm">${money(cost)}</td>
       <td class="r mono ${!profs.length?"":prof>=0?"pos":"neg"}">${profs.length?signed(prof):"—"}</td>
-      <td class="r"><button class="btn sm ghost" type="button" data-unbundle="${esc(g.bundle.id)}" title="Put all ${g.items.length} cards back where they were">Undo</button></td></tr>`;
+      <td class="r">${canEdit()?`<button class="btn sm ghost" type="button" data-unbundle="${esc(g.bundle.id)}" title="Put all ${g.items.length} cards back where they were">Undo</button>`:""}</td></tr>`;
   };
   /* A trade: what I gave and got, my cards (sold for their share of what I got), and the cards I got with what each cost. */
   const tradeRow = g => {
@@ -630,7 +659,7 @@ function renderSales(m){
       <td class="hide-sm"></td>
       <td class="r mono hide-sm">${g.items.length?money(cost):"—"}</td>
       <td class="r mono ${!profs.length?"":prof>=0?"pos":"neg"}">${profs.length?signed(prof):"—"}</td>
-      <td class="r"><button class="btn sm ghost" type="button" data-untrade="${esc(T.id)}" title="Put your cards back and take out the cards you got">Undo</button></td></tr>`
+      <td class="r">${canEdit()?`<button class="btn sm ghost" type="button" data-untrade="${esc(T.id)}" title="Put your cards back and take out the cards you got">Undo</button>`:""}</td></tr>`
       + g.items.map(x=>saleRow(x, true)).join("")
       + got.map(c => { const pd = paidOf(c); return `<tr data-sale="${esc(c.id)}" class="inbundle gotrow${isFound(c.id)?" found":""}">
         <td class="mono"></td>
@@ -670,7 +699,7 @@ function watchMark(c, v){
 function renderWatchlist(m){
   const list = watchList(), hits = W.reachedCount(list, valueOf);
   S.shown = list.map(c => c.id);
-  if(!list.length){ m.innerHTML = `<div class="empty-state"><p>You're not watching any cards yet.</p><p class="hint">Open a card and set its Watch price, or press and hold cards and tap Watch. To watch a card you don't have, use Find a card → Any card, choose it and tap Watch price.</p></div>`; return; }
+  if(!list.length){ m.innerHTML = `<div class="empty-state">${canEdit()?`<p>You're not watching any cards yet.</p><p class="hint">Open a card and set its Watch price, or press and hold cards and tap Watch. To watch a card you don't have, use Find a card → Any card, choose it and tap Watch price.</p>`:`<p>No cards are being watched.</p>`}</div>`; return; }
   const rows = list.map(c => {
     const v = valueOf(c);
     return `<tr data-card="${esc(c.id)}" class="${S.sel===c.id?"sel":""}${S.pick?.has(c.id)?" picked":""}${isFound(c.id)?" found":""}"${S.pick?` aria-selected="${S.pick.has(c.id)}"`:""}>
@@ -681,11 +710,12 @@ function renderWatchlist(m){
       <td class="wcell">${watchCell(c, v, "buy")}</td>
       <td class="wcell">${watchCell(c, v, "sell")}</td></tr>`;
   }).join("");
-  m.innerHTML = `<div class="listbar"><span class="hint">${list.length} card${list.length===1?"":"s"}${hits?` · <b>${hits} reached</b>`:""} · You get an email when a card reaches your price (buy and sell alerts come separately) once an administrator sets alerts up under Administration → Alerts.${S.pick?"":" Tap a card to change its watch, or press and hold to watch several."}</span></div>
+  m.innerHTML = `<div class="listbar"><span class="hint">${list.length} card${list.length===1?"":"s"}${hits?` · <b>${hits} reached</b>`:""}${canEdit()?` · You get an email when a card reaches your price (buy and sell alerts come separately) once an administrator sets alerts up under Administration → Alerts.${S.pick?"":" Tap a card to change its watch, or press and hold to watch several."}`:S.pick?"":" · Tap a card to see its watch prices."}</span></div>
     <div class="tablewrap"><table class="watchtbl"><thead><tr>${S.pick?"<th></th>":""}<th class="hide-sm"></th><th>Card</th><th class="hide-sm">Where</th><th class="r">Value</th><th><span class="hide-sm">Buy at or below</span><span class="show-sm">Buy ≤</span></th><th><span class="hide-sm">Sell at or above</span><span class="show-sm">Sell ≥</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 /* Price for guests: one price on every selected card (guestprice.js); guests see it instead of the market value, and only see listed cards */
 function guestPriceModal(ids){
+  if(!mayEdit()) return;
   if(!S.db) return toast("Saving isn't available in this view.");
   const GP = window.BinderGuestPrice, l = ids.map(id => S.cards.find(c => c.id===id)).filter(Boolean); if(!l.length) return;
   const one = l.length===1 ? l[0] : null, v = one ? valueOf(one) : null;
@@ -790,6 +820,7 @@ async function bulkRun(job){
 }
 /* Watch: the same buy and sell prices for every selected card (the touch screen way to watch several) */
 function watchModal(ids){
+  if(!mayEdit()) return;
   const l = ids.map(id => S.cards.find(c => c.id===id)).filter(Boolean); if(!l.length) return;
   const same = side => { const vals = [...new Set(l.map(c => W.targets(c)[side]))]; return vals.length===1 ? W.priceText(vals[0]) : ""; };
   const nOwn = l.filter(W.owns).length, any = l.some(c => { const t = W.targets(c); return t.buy!=null || t.sell!=null; });
@@ -822,6 +853,7 @@ const watchWords = w => "an email at " + [w.buy!=null && `${money(w.buy)} or les
 /* Quick sell: one card, or several, each at its own price or together for one price (a bundle)
    split across them by market value, evenly or by hand (public/sales.js). */
 function quickSellModal(ids){
+  if(!mayEdit()) return;
   if(!S.db) return toast("Saving isn't available in this view.");
   const list = ids.map(id=>S.cards.find(c=>c.id===id)).filter(c=>c && owned(c));
   if(!list.length) return toast("Those cards are already sold.");
@@ -983,7 +1015,7 @@ function bbClose(){
 const bbDiscardOk = () => !bbTyped() || confirm("Discard this bulk buy? Nothing you entered is saved yet.");
 function bulkBuyModal(){
   if(!S.db) return toast("Saving isn't available in this view.");
-  if(!canEdit()) return toast("You have view-only access.");
+  if(!canEdit()) return toast(window.BinderAccess.refusal(S.me));
   // starts on the binder or case you're in; All binders and cases from anywhere else
   BB = {rows:[bbRow()], tax:"", res:[], done:null, busy:false, scope:curBinder()?.id || ""};
   $("#modalRoot").innerHTML = `<div class="modal"><div class="mcard bb-card" id="bb_card" role="dialog" aria-modal="true" aria-labelledby="bbTitle">
@@ -1292,7 +1324,7 @@ let trAsking = false;
 function trRecheckAccount(){
   if(trAsking || !window.ledgerApi) return;
   trAsking = true;
-  window.ledgerApi.call("GET","api/auth/me").then(r => { S.me = r; renderBanner(); renderAccess(); renderMain(); }, () => {}).finally(() => { trAsking = false; trTabs(); trStatus(); });
+  window.ledgerApi.call("GET","api/auth/me").then(setAccount, () => {}).finally(() => { trAsking = false; trTabs(); trStatus(); });
 }
 /* The server's trades against this device's (trades.js reconcile). `fresh`: the dialog just opened, so empty trades never started are tidied away (unless that's all there is). */
 function trApply(views, fresh, since){
@@ -1911,6 +1943,7 @@ function openCard(id){ if(!discardOk()) return; S.photoFor=null; S.photoForKey=n
    owner when the binder has none (or the card isn't in a binder). Changeable before saving. */
 const newCardOwner = bid => binderById(bid)?.owner || "Justin";
 function openNew(loc){
+  if(!mayEdit()) return;
   if(!discardOk()) return;
   const bid = loc?.binderId ?? (curBinder()?.id || null);
   const spot = loc?.slot ? loc : (bid ? firstFree(bid) : null);
@@ -1936,6 +1969,7 @@ function renderDrawer(force){
   S.priceTouched=false; S.moveTouched=false; S.watchTouched=false; S.gpTouched=false; root.dataset.showing=S.sel; resetLookup();
   const isNew = S.sel==="__new";
   const sealed = window.BinderSealed.isSealed(c);
+  const ro = !canEdit(); // view-only: the same card, with nothing to change it with
   const sets = [...new Set(S.cards.map(x=>x.set).filter(Boolean))].sort();
   const codes = [...new Set(S.cards.map(x=>x.setCode).filter(Boolean))].sort();
   root.innerHTML = `<div class="scrim" data-close></div>
@@ -1968,16 +2002,16 @@ function renderDrawer(force){
           <div class="field"><label for="f_released">Released</label><input id="f_released" class="mono" value="${esc(c.released)}" readonly placeholder="${S.sel==="__new"?"Filled in after saving":"Not found yet"}" title="When the card's set came out, from TCGdex. Used to sort a binder by release date."></div>`}
           <div class="field"><label for="f_status">Status</label><select id="f_status" name="status">${opt(STATUSES,c.status||"binder")}</select></div>
           <div class="field"><label for="f_owner">Owner</label><select id="f_owner" name="owner">${opt(OWNERS,c.owner||"")}</select></div>
-          ${sealed?"":`<div class="field full"${!isNew && W.onWatchlist(c)?" hidden":""}><label class="phswitch"><input type="checkbox" id="f_placeholder" role="switch" ${c.placeholder?"checked":""}><span><b>Placeholder</b> <span class="hint">Holds this pocket for a card you don't have yet. Its price is tracked but not counted in your totals.${isNew?"":" Saves straight away."}</span></span></label></div>`}
+          ${sealed?"":`<div class="field full"${!isNew && W.onWatchlist(c)?" hidden":""}><label class="phswitch"><input type="checkbox" id="f_placeholder" role="switch" ${c.placeholder?"checked":""}><span><b>Placeholder</b> <span class="hint">Holds this pocket for a card you don't have yet. Its price is tracked but not counted in your totals.${isNew||ro?"":" Saves straight away."}</span></span></label></div>`}
           <div class="field full"><label for="f_notes">Notes</label><textarea id="f_notes" name="notes" placeholder="Centering, where you pulled it, trade notes…">${esc(c.notes)}</textarea></div>
         </div>
         <datalist id="dl_sets">${sets.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>
         <datalist id="dl_codes">${codes.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>
         <datalist id="dl_rar">${RARITIES.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>
-        <div class="formfoot">
+        ${ro?"":`<div class="formfoot">
           <button class="btn primary" type="submit" id="btnSave" ${window.BinderFormSync.saveDisabled(S)?"disabled":""}>${isNew?"Add card":"Save changes"}</button>
           ${isNew?"":`<span style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">${held(c)?`<button class="btn sm primary" type="button" id="btnQuickSell" ${c.placeholder?"hidden":""}>Quick sell</button>`:""}<button class="btn sm" type="button" id="btnDup" title="Make copies of this card">Duplicate</button><span id="delZone">${delZone()}</span></span>`}
-        </div>
+        </div>`}
       </form>
       ${isNew || W.onWatchlist(c) ? "" : guestPriceSection(c)}
       ${isNew || W.onWatchlist(c) ? "" : watchSection(c)}
@@ -1986,6 +2020,10 @@ function renderDrawer(force){
       <div class="sec"><h3>Look up prices</h3><div class="links">${lookupLinks(c)}</div></div>
     </div>
   </aside>`;
+  if(ro){
+    root.querySelectorAll("#cardForm input, #cardForm textarea").forEach(el => { el.readOnly = true; if(el.id!=="f_released") el.placeholder = ""; });
+    root.querySelectorAll("#cardForm select, #f_placeholder").forEach(el => el.disabled = true);
+  }
   renderPriceSummary(c);
   if(force && isNew) setTimeout(()=>$("#f_name")?.focus(), 30);
 }
@@ -1995,7 +2033,7 @@ const PASTE_PH = "Or copy a picture, then press and hold here and tap Paste.";
 const envNotice = () => "";
 const canClipRead = () => !!(navigator.clipboard && navigator.clipboard.read);
 const picKey = c => [c.imageId, c.officialImageId, c.imagePref].map(x=>x||"").join("|");
-const photoSection = c => `<div class="sec" id="photoSec" data-img="${esc(picKey(c))}"><h3>Picture</h3>${picChoice(c)}<h3 style="margin-top:12px">Your photo</h3><div class="links">${envNotice("Choose photo, Take photo, Browse files and Paste")}<span class="btn sm filebtn" data-pick>${c.imageId?"Replace photo":"Choose photo"}<input id="photoPicker" data-photo type="file" accept="image/*" aria-label="${c.imageId?"Replace photo":"Choose photo"}"></span><span class="btn sm filebtn" data-pick>Take photo<input data-photo type="file" accept="image/*" capture="environment" aria-label="Take photo"></span><span class="btn sm filebtn" data-pick>Browse files<input data-photo type="file" aria-label="Browse files"></span>${canClipRead()?`<button class="btn sm" type="button" id="btnPasteImg">Paste photo</button>`:""}${c.imageId?`<button class="btn sm ghost" type="button" id="btnRmImg">Remove photo</button>`:""}${findPhotoLink(c)}<div class="pastebox" id="photoPaste" contenteditable="true" role="textbox" aria-label="Paste a photo here">${PASTE_PH}</div><span class="hint" id="imgNote">Choose photo opens your library, Take photo opens the camera, Browse files opens Files. If a button doesn't open anything here, copy the picture and paste it in the box.</span></div></div>`;
+const photoSection = c => !canEdit() ? "" : `<div class="sec" id="photoSec" data-img="${esc(picKey(c))}"><h3>Picture</h3>${picChoice(c)}<h3 style="margin-top:12px">Your photo</h3><div class="links">${envNotice("Choose photo, Take photo, Browse files and Paste")}<span class="btn sm filebtn" data-pick>${c.imageId?"Replace photo":"Choose photo"}<input id="photoPicker" data-photo type="file" accept="image/*" aria-label="${c.imageId?"Replace photo":"Choose photo"}"></span><span class="btn sm filebtn" data-pick>Take photo<input data-photo type="file" accept="image/*" capture="environment" aria-label="Take photo"></span><span class="btn sm filebtn" data-pick>Browse files<input data-photo type="file" aria-label="Browse files"></span>${canClipRead()?`<button class="btn sm" type="button" id="btnPasteImg">Paste photo</button>`:""}${c.imageId?`<button class="btn sm ghost" type="button" id="btnRmImg">Remove photo</button>`:""}${findPhotoLink(c)}<div class="pastebox" id="photoPaste" contenteditable="true" role="textbox" aria-label="Paste a photo here">${PASTE_PH}</div><span class="hint" id="imgNote">Choose photo opens your library, Take photo opens the camera, Browse files opens Files. If a button doesn't open anything here, copy the picture and paste it in the box.</span></div></div>`;
 /* the details the card databases left blank, with a Google search for them */
 function missingDetails(c){
   const m = c.name ? window.BinderGoogle.missing(c).details : [];
@@ -2012,7 +2050,7 @@ function refreshParts(c, o={}){
   if(!S.dirty){ const t=$("#dTitle"); if(t) t.textContent = c.name || "Unnamed card"; }
   const psec=$("#priceSec"); if(psec && (o.price || (!S.editPrice && !S.priceTouched))){ psec.outerHTML = priceSection(c); S.priceTouched=false; }
   const msec=$("#moveSec"); if(msec && (o.move || !S.moveTouched)){ msec.outerHTML = moveSection(c); S.moveTouched=false; }
-  const csec=$("#copiesSec"), copies=copiesSection(c); if(csec) csec.outerHTML = copies; else if(copies) $("#moveSec")?.insertAdjacentHTML("afterend", copies);
+  const csec=$("#copiesSec"), copies=copiesSection(c); if(csec) csec.outerHTML = copies; else if(copies) ($("#moveSec") || $("#cardForm"))?.insertAdjacentHTML("afterend", copies);
   const gsec=$("#gpSec"); if(gsec && (o.gp || !S.gpTouched)){ gsec.outerHTML = guestPriceSection(c); S.gpTouched=false; }
   const wsec=$("#watchSec"); if(wsec && (o.watch || !S.watchTouched)){ wsec.outerHTML = watchSection(c); S.watchTouched=false; }
   const ai=$("#autoInfo"); if(ai) ai.innerHTML = autoInfo(c);
@@ -2040,7 +2078,7 @@ function renderPriceSummary(c){
   const box = $("#valueBox"); if(!box) return;
   const v = valueOf(c), lp = latestOf(c,["comp","market"]), pd = paidOf(c), sd = soldOf(c);
   const f = window.BinderCondition.factor(c), cond = lp?.auto && f!==1 ? ` · ${c.condition} ${Math.round(f*100)}% of ${money(toCAD(lp))} near mint` : "";
-  const basis = lp ? `${(PTYPES.find(t=>t[0]===lp.type)||[,""])[1]} · ${lp.date||""}${lp.where?` · ${lp.where}`:""}${cond}` : "Log a sold comp or market price below";
+  const basis = lp ? `${(PTYPES.find(t=>t[0]===lp.type)||[,""])[1]} · ${lp.date||""}${lp.where?` · ${lp.where}`:""}${cond}` : canEdit() ? "Log a sold comp or market price below" : "No price yet";
   const si = saleInfo(c);
   const gain = si ? si.profit : (v != null && pd != null ? v - pd : null);
   const google = v == null && c.name && window.BinderGoogle.missing(c).price ? ` <a class="glink" href="${esc(window.BinderGoogle.priceUrl(c))}" target="_blank" rel="noopener">Search Google for its price</a>` : "";
@@ -2085,6 +2123,8 @@ function roundGuestPrice(step){
 /* Price for guests, in a card's details: what guests see instead of the market value */
 function guestPriceSection(c){
   const GP = window.BinderGuestPrice, p = GP.priceOf(c), v = valueOf(c), listed = (c.status||"binder")==="listed" && !c.placeholder;
+  if(!canEdit()) return `<div class="sec" id="gpSec"><h3>Price for guests</h3>
+    <p class="hint">${p!=null?`Guests see ${money(p)}`:"Guests see its market value, rounded up to the dollar"}.${listed?"":" They only see it while the card is Listed for sale."}</p></div>`;
   return `<div class="sec" id="gpSec"><h3>Price for guests</h3>
     <p class="hint">Guests see this instead of the market value${v!=null?` (now ${money(v)})`:""}. Blank: the market value, rounded up to the dollar.${listed?"":" They only see it while the card is Listed for sale."}</p>
     <div class="watchform">
@@ -2110,6 +2150,9 @@ async function saveGuestPrice(clear){
 function watchSection(c){
   const t = W.targets(c), v = valueOf(c), owns = W.owns(c), sent = c.watchAlerts || {};
   const states = W.status(c, v).map(x => `<span class="chip wstate ${x.side}${x.reached?" hit":""}">${x.side==="buy"?"Buy":"Sell"} ${money(x.target)}: ${x.reached ? (sent[x.side]?.target===x.target ? `reached · emailed ${esc(new Date(sent[x.side].at).toLocaleDateString("en-CA"))}` : "reached") : x.gap==null ? "no price yet" : `${money(Math.abs(x.gap))} to go`}</span>`).join("");
+  if(!canEdit()) return `<div class="sec" id="watchSec"><h3>Watch price</h3>
+    ${W.onWatchlist(c) ? `<div class="watchnote"><p><b>On the watchlist.</b> This card isn't owned: it's in no binder or total, and gets a price every day.</p></div>` : ""}
+    ${states ? `<div class="wstates">${states}</div>` : `<p class="hint">No watch price set.</p>`}</div>`;
   return `<div class="sec" id="watchSec"><h3>Watch price</h3>
     ${W.onWatchlist(c) ? `<div class="watchnote"><p><b>On your watchlist.</b> You don't have this card: it's in no binder or total, and gets a price every day.</p><button class="btn sm primary" type="button" id="btnGotIt">I got it: add to my cards</button></div>` : ""}
     <p class="hint">Get an email when its value${v!=null?` (now ${money(v)})`:""} reaches your price: once when it gets there, and again only if it moves back and reaches it again.</p>
@@ -2141,6 +2184,7 @@ async function gotWatched(){
 const binderWord = () => S.binders.some(isCase) ? "Binder or case" : "Binder";
 const binderOpt = (b, sel, extra="") => `<option value="${esc(b.id)}" ${b.id===sel?"selected":""}>${esc(b.name)}${isCase(b) && !/case/i.test(b.name||"")?" (display case)":""}${extra}</option>`;
 function moveSection(c){
+  if(!canEdit()) return ""; // the drawer's header says where the card is
   const bs = sortedBinders();
   const bid = c.binderId && binderById(c.binderId) ? c.binderId : "";
   const cb = binderById(bid), inCase = isCase(cb), n = bid && !inCase ? pocketsOf(cb) : 9;
@@ -2165,11 +2209,11 @@ function copiesSection(c){
       <span class="cr-main"><b>${esc(g || x.condition || "No condition")}</b>${x.owner?` <span class="cr-owner">${esc(x.owner)}</span>`:""}</span>
       <span class="cr-chips">${x.status && x.status!=="binder" ? `<span class="chip ${esc(x.status)}">${esc(st)}</span>` : ""}${x.placeholder?`<span class="chip placeholder">Placeholder</span>`:""}${x.id===c.id?`<span class="chip here">This one</span>`:""}</span>
       <span class="cr-val mono">${v!=null?esc(money(v)):"—"}</span>
-      ${odd?`<span class="cr-odd">Different card: move it to another pocket</span>`:""}
+      ${odd && canEdit()?`<span class="cr-odd">Different card: move it to another pocket</span>`:""}
     </button></li>`;
   };
   return `<div class="sec" id="copiesSec"><h3>In this pocket · ${list.length} ${BS.mixed(list)?"cards":"copies"}</h3>
-    ${BS.mixed(list)?`<p class="hint">Different cards share this pocket. Open a card that doesn't belong and move it to another pocket with Move card or Next empty pocket.</p>`:""}
+    ${BS.mixed(list)?`<p class="hint">Different cards share this pocket.${canEdit()?" Open a card that doesn't belong and move it to another pocket with Move card or Next empty pocket.":""}</p>`:""}
     <ul class="copies">${list.map(row).join("")}</ul></div>`;
 }
 function priceRowView(p){
@@ -2180,7 +2224,7 @@ function priceRowView(p){
     <span class="date">${esc(p.date||"—")}</span>
     <span><span class="chip ${esc(p.type)}">${esc(t[1])}</span></span>
     <span class="amt">${money(p.amount, p.currency)}${p.currency==="USD"?`<small>≈ ${money(toCAD(p))}</small>`:""}</span>
-    <span class="acts">${conf?`<button class="btn sm danger solid" type="button" data-pdelyes="${esc(p.id)}">Delete</button><button class="btn sm" type="button" data-pdelno>Keep</button>`:`<button class="btn sm ghost" type="button" data-pedit="${esc(p.id)}" aria-label="Edit entry">Edit</button><button class="btn sm ghost" type="button" data-pdel="${esc(p.id)}" aria-label="Delete entry">✕</button>`}</span>
+    <span class="acts">${!canEdit()?"":conf?`<button class="btn sm danger solid" type="button" data-pdelyes="${esc(p.id)}">Delete</button><button class="btn sm" type="button" data-pdelno>Keep</button>`:`<button class="btn sm ghost" type="button" data-pedit="${esc(p.id)}" aria-label="Edit entry">Edit</button><button class="btn sm ghost" type="button" data-pdel="${esc(p.id)}" aria-label="Delete entry">✕</button>`}</span>
     ${(p.where||p.note)?`<span class="where" style="grid-column:1/-1">${esc(p.where||"")}${p.note?`<small>${esc(p.note)}</small>`:""}</span>`:""}
   </div>`;
 }
@@ -2199,14 +2243,14 @@ function priceSection(c){
   const list = prices(c), mine = list.filter(p=>!p.auto), daily = list.filter(p=>p.auto);
   const dailyLog = daily.length ? `<details class="autolog" id="autoLog"${S.autoLogOpen?" open":""}><summary>Daily prices · ${daily.length} day${daily.length===1?"":"s"}, latest ${esc(money(daily[0].amount))} on ${esc(daily[0].date||"")}</summary><div class="plog">${daily.map(priceRowView).join("")}</div></details>` : "";
   // Daily prices from more than one source can be worked out again without one that was the wrong card.
-  const fixPast = daily.length && S.me?.user?.role!=="viewer" && window.BinderPastPrices.sources(list).length > 1 ? `<div class="links" style="margin-top:6px"><button class="btn sm" type="button" data-fixpast="${esc(c.id)}">Fix past daily prices…</button></div>` : "";
+  const fixPast = daily.length && canEdit() && window.BinderPastPrices.sources(list).length > 1 ? `<div class="links" style="margin-top:6px"><button class="btn sm" type="button" data-fixpast="${esc(c.id)}">Fix past daily prices…</button></div>` : "";
   return `<div class="sec" id="priceSec"><h3>Price log <span class="hint" style="letter-spacing:0;text-transform:none;font-weight:400">newest first</span></h3>
     ${mine.length?`<div class="plog" id="plog">${mine.map(priceRowView).join("")}</div>`:daily.length?"":`<p class="hint" style="margin:0">No prices logged yet.</p>`}${dailyLog}${fixPast}
-    <div style="margin-top:14px;border:1px dashed var(--line);border-radius:8px;padding:12px">
+    ${!canEdit()?"":`<div style="margin-top:14px;border:1px dashed var(--line);border-radius:8px;padding:12px">
       <h3 style="margin-bottom:8px">Add a price</h3>
       ${priceFields("n")}
       <div class="formfoot" style="margin-top:10px"><span class="hint">“Market price” and “Sold comp” set the card's value. “I sold it” marks the card sold.</span><button class="btn primary sm" type="button" id="btnAddPrice">Add entry</button></div>
-    </div></div>`;
+    </div>`}</div>`;
 }
 function readPriceFields(pre){
   const amount = parseFloat($("#"+pre+"_amount").value);
@@ -2247,13 +2291,14 @@ const pcReady = () => pricingStatus().pricecharting !== false;
 /** The card's product on its other price site, whose price is compared with the main one's. */
 function pairInfo(p){
   const site = p.source==="pricecharting" ? "tcgplayer" : "pricecharting", q = p.pair && p.pair.source===site ? p.pair : null, name = SRC[site];
-  if(q && q.off) return `<p class="hint pairline">${esc(name)} isn't used for this card. <button class="btn sm ghost" type="button" data-pr="pairauto">Use ${esc(name)} again</button></p>`;
-  const off = `<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use ${esc(name)}</button>`;
+  const edit = canEdit();
+  if(q && q.off) return `<p class="hint pairline">${esc(name)} isn't used for this card.${edit?` <button class="btn sm ghost" type="button" data-pr="pairauto">Use ${esc(name)} again</button>`:""}</p>`;
+  const off = edit ? `<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use ${esc(name)}</button>` : "";
   if(q && q.id) return `${productLine(q)}${q.error?`<p class="hint pairline">${esc(q.error)}</p>`:""}`;
   // TCGplayer's products and prices come from the TCGdex card database, which names them.
   if(site==="tcgplayer") return `<p class="hint pairline">TCGplayer: the card database names no TCGplayer product for this card, so its price isn't compared.</p>`;
   if(!pcReady()) return `<p class="hint pairline">PriceCharting isn't set up on this server, so its price isn't compared.</p>`;
-  if(q) return `<p class="hint pairline">${esc(name)}: no certain match, so only ${esc(SRC[p.source])}'s price is used. Choose its product with Change match to compare both. ${off}</p>`;
+  if(q) return `<p class="hint pairline">${esc(name)}: no certain match, so only ${esc(SRC[p.source])}'s price is used.${edit?` Choose its product with Change match to compare both. ${off}`:""}</p>`;
   return `<p class="hint pairline">${esc(name)} is searched at the next update, to compare its price.</p>`;
 }
 /** "US$20.00 from TCGplayer; PriceCharting US$13.20" (or "US$12.80, blended from …"): which source's price an automatic entry is, and the others'. */
@@ -2290,11 +2335,12 @@ function methodText(c){
 /** The card's choice of TCGplayer's price alone, and the way back. Not for graded cards or when TCGplayer is turned off for the card. */
 function preferLine(c){
   if(graded(c) || tcgOff(c.pricing) || !prefersTcg(c)) return "";
-  return `<p class="hint pairline">TCGplayer's price is used for this card when it has one. <button class="btn sm ghost" type="button" data-pr="prefermethod">Use both prices again</button></p>`;
+  return `<p class="hint pairline">TCGplayer's price is used for this card when it has one.${canEdit()?` <button class="btn sm ghost" type="button" data-pr="prefermethod">Use both prices again</button>`:""}</p>`;
 }
 function autoInfo(c){
   const p = c.pricing || null, daily = dailyPrices(c), last = daily[daily.length-1];
   const busy = S.priceBusy===c.id ? `<p class="hint">Working…</p>` : "";
+  const edit = canEdit(), links = h => edit ? `<div class="links">${h}</div>` : "";
   // A sealed item is priced at TCGplayer's market price for the product it was added with, and at the
   // PriceCharting product the person chose (its pair), combined by the price method.
   if(window.BinderSealed.isSealed(c)){
@@ -2304,19 +2350,19 @@ function autoInfo(c){
       : pcReady() ? `<p class="hint pairline">PriceCharting: no product chosen, so only TCGplayer's price is used.</p>`
       : `<p class="hint pairline">PriceCharting isn't set up on this server, so only TCGplayer's price is used.</p>`;
     const both = last && Object.keys(last.quotes||{}).length>1 ? ` ${esc(methodText())}` : "";
-    return `${what ? `<p class="autoline">TCGplayer market price for ${what}${p.checkedAt?` · checked ${esc(String(p.checkedAt).slice(0,10))}`:""}</p>` : `<p class="autoerr">Not linked to a TCGplayer product, so it isn't priced. Add it again with Add sealed.</p>`}
+    return `${what ? `<p class="autoline">TCGplayer market price for ${what}${p.checkedAt?` · checked ${esc(String(p.checkedAt).slice(0,10))}`:""}</p>` : `<p class="autoerr">Not linked to a TCGplayer product, so it isn't priced.${edit?" Add it again with Add sealed.":""}</p>`}
     ${pcLine}
     ${last?`<p class="hint" style="margin:4px 0 0">Latest ${esc(money(last.amount))} on ${esc(last.date)}${esc(quoteText(last))}.${both} Updated every day; the last 30 days are kept.</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
     ${p?.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
-    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button>${pcReady()&&what&&held(c)?`<button class="btn sm" type="button" data-pr="pick">${pc?"Change":"Choose"} PriceCharting product</button>`:""}${pc&&held(c)?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use PriceCharting</button>`:""}</div>`;
+    ${links(`<button class="btn sm" type="button" data-pr="refresh">Update now</button>${pcReady()&&what&&held(c)?`<button class="btn sm" type="button" data-pr="pick">${pc?"Change":"Choose"} PriceCharting product</button>`:""}${pc&&held(c)?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use PriceCharting</button>`:""}`)}`;
   }
   if(isLinked(p)) return `${productLine(p)}${pairInfo(p)}${preferLine(c)}
     ${last?`<p class="hint" style="margin:4px 0 0">${latestLine(c, last)}</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
     ${p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
-    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button><button class="btn sm" type="button" data-pr="pick">Change match</button>${p.pair&&p.pair.id&&!p.pair.off?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use ${esc(SRC[p.pair.source])}</button>`:""}${!prefersTcg(c)&&!graded(c)&&!tcgOff(p)?`<button class="btn sm ghost" type="button" data-pr="prefertcg">Use TCGplayer's price</button>`:""}<button class="btn sm ghost" type="button" data-pr="off">Turn off</button></div>`;
-  if(p && p.source==="off") return `<p class="hint" style="margin:0">Automatic pricing is off for this card, so its value comes from the prices you log.</p>${busy}<div class="links"><button class="btn sm" type="button" data-pr="auto">Turn it back on</button></div>`;
-  if(p && p.source==="none") return `${last?`<p class="hint" style="margin:0 0 4px">Latest ${esc(money(last.amount))} near mint on ${esc(last.date)}${esc(quoteText(last))}, from the card database's prices.</p>${sparkline(daily)}`:""}<p class="autoerr">${pcReady()?"No certain match on PriceCharting. If one of these is the card, choose it.":"PriceCharting isn't set up on this server, and the card database has no price for this card."}</p>${p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${candList(p.candidates||[], "stored")}${busy}<div class="links"><button class="btn sm" type="button" data-pr="pick">Search</button><button class="btn sm ghost" type="button" data-pr="off">Turn off</button></div>`;
-  return `<p class="hint" style="margin:0">This card is matched to PriceCharting and to the card database's TCGplayer product at the next daily update, and priced from their prices. You can do it now.</p>${p&&p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${busy}<div class="links"><button class="btn sm primary" type="button" data-pr="refresh">Find its price now</button><button class="btn sm" type="button" data-pr="pick">Choose the match</button></div>`;
+    ${links(`<button class="btn sm" type="button" data-pr="refresh">Update now</button><button class="btn sm" type="button" data-pr="pick">Change match</button>${p.pair&&p.pair.id&&!p.pair.off?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use ${esc(SRC[p.pair.source])}</button>`:""}${!prefersTcg(c)&&!graded(c)&&!tcgOff(p)?`<button class="btn sm ghost" type="button" data-pr="prefertcg">Use TCGplayer's price</button>`:""}<button class="btn sm ghost" type="button" data-pr="off">Turn off</button>`)}`;
+  if(p && p.source==="off") return `<p class="hint" style="margin:0">Automatic pricing is off for this card, so its value comes from the ${edit?"prices you log":"price log"}.</p>${busy}${links(`<button class="btn sm" type="button" data-pr="auto">Turn it back on</button>`)}`;
+  if(p && p.source==="none") return `${last?`<p class="hint" style="margin:0 0 4px">Latest ${esc(money(last.amount))} near mint on ${esc(last.date)}${esc(quoteText(last))}, from the card database's prices.</p>${sparkline(daily)}`:""}<p class="autoerr">${pcReady()?`No certain match on PriceCharting.${edit?" If one of these is the card, choose it.":""}`:"PriceCharting isn't set up on this server, and the card database has no price for this card."}</p>${p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${edit?candList(p.candidates||[], "stored"):""}${busy}${links(`<button class="btn sm" type="button" data-pr="pick">Search</button><button class="btn sm ghost" type="button" data-pr="off">Turn off</button>`)}`;
+  return `<p class="hint" style="margin:0">This card is matched to PriceCharting and to the card database's TCGplayer product at the next daily update, and priced from their prices.${edit?" You can do it now.":""}</p>${p&&p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${busy}${links(`<button class="btn sm primary" type="button" data-pr="refresh">Find its price now</button><button class="btn sm" type="button" data-pr="pick">Choose the match</button>`)}`;
 }
 const pickerQuery = c => S.pickQ ?? (window.BinderSealed.isSealed(c) ? window.BinderSealed.pcQuery(c) : [c.name, String(c.number||"").split("/")[0]].filter(Boolean).join(" "));
 function pickerHTML(c){
@@ -2328,8 +2374,8 @@ function pickerHTML(c){
     ${r==="loading"?`<p class="hint">Searching PriceCharting…</p>`:r&&r.error?`<p class="autoerr">${esc(r.error)}</p>`:Array.isArray(r)?candList(r,"search",sealed?"Nothing found. Try the set and product type, like Surging Sparks booster box.":undefined):""}
     <button class="btn sm ghost" type="button" data-pr="cancel">Close search</button></div>`;
 }
-const autoSection = c => `<div class="sec" id="autoSec"><h3>Automatic price</h3><div id="autoInfo">${autoInfo(c)}</div><div id="pickZone">${S.pricePick===c.id?pickerHTML(c):""}</div></div>`;
-const renderPicker = () => { const z=$("#pickZone"), c=selCard(); if(z && c) z.innerHTML = S.pricePick===c.id ? pickerHTML(c) : ""; };
+const autoSection = c => `<div class="sec" id="autoSec"><h3>Automatic price</h3><div id="autoInfo">${autoInfo(c)}</div><div id="pickZone">${canEdit()&&S.pricePick===c.id?pickerHTML(c):""}</div></div>`;
+const renderPicker = () => { const z=$("#pickZone"), c=selCard(); if(z && c) z.innerHTML = canEdit() && S.pricePick===c.id ? pickerHTML(c) : ""; };
 const renderAutoInfo = () => { const a=$("#autoInfo"), c=selCard(); if(a && c) a.innerHTML = autoInfo(c); };
 async function priceCall(method, url, body){
   try{ return await window.ledgerApi.call(method, url, body); }
@@ -2375,7 +2421,7 @@ function pricingSettingsHTML(){
     ${st.problem?window.BinderRunLog.banner(st.problem, {running:!!st.running, canEdit:canEdit(), log: canEdit() ? RL.log : undefined}):""}
     ${st.running && st.scope!=="pictures"?`<p><b>Updating now:</b> ${st.done||0} of ${st.total||0} cards${st.current?.card?` (now ${esc(st.current.card)})`:""}…</p>`:last?`<p style="margin:0 0 6px">Last update <b>${esc(last.date)}</b> (${esc(last.reason==="manual"?"started by you":"daily")}) · ${c.updated||0} updated${c.needsMatch?` · ${c.needsMatch} need a match`:""}${c.noPrice?` · ${c.noPrice} without a price`:""}${c.failed?` · ${c.failed} failed`:""} · US$1 = C$${Number(last.rate).toFixed(4)}</p>`:`<p class="hint">Not run yet.</p>`}
     ${last && last.errors && last.errors.length?`<details class="autolog"><summary>Problems (${last.errors.length})</summary><ul class="errs">${last.errors.map(e=>`<li><b>${esc(e.card)}</b>: ${esc(e.error)}</li>`).join("")}</ul></details>`:""}
-    ${need.length?`<p style="margin:8px 0 4px">These cards need you to choose their match:</p><div class="links">${need.map(x=>`<button class="btn sm" type="button" data-openc="${esc(x.id)}">${esc(x.name||"Unnamed card")} ${esc(metaLine(x))}</button>`).join("")}</div>`:""}
+    ${need.length?`<p style="margin:8px 0 4px">${canEdit()?"These cards need you to choose their match":"These cards need their match chosen"}:</p><div class="links">${need.map(x=>`<button class="btn sm" type="button" data-openc="${esc(x.id)}">${esc(x.name||"Unnamed card")} ${esc(metaLine(x))}</button>`).join("")}</div>`:""}
   </div>`;
 }
 
@@ -2392,7 +2438,7 @@ const lookupOwns = f => { const v = fieldVal(DETAIL_INPUTS[f]); return !v || DL.
 function detailsHint(html){ const h=$("#detailsHint"); if(!h) return; h.hidden = !html; h.innerHTML = html || ""; }
 function scheduleLookup(){
   clearTimeout(DL.t);
-  if(S.me?.user?.role==="viewer") return;
+  if(!canEdit()) return;
   if(!fieldVal("f_name") || !fieldVal("f_number")){ DL.key=""; detailsHint(""); return; }
   if(!DETAIL_FIELDS.some(lookupOwns)) return;
   DL.t = setTimeout(runLookup, 650);
@@ -2446,8 +2492,8 @@ function detailsSettingsHTML(){
   return `<div class="sec" style="margin-top:18px;border-top:1px solid var(--line-2);padding-top:14px" id="sDetails">
     <h3>Card details</h3>
     <p class="hint" style="margin:0 0 8px">New cards get their set, set code, rarity, illustrator, release date, Pokémon type, category and HP as soon as they're added: English cards from TCGdex, a free card database, and Japanese cards from TCGplayer's Japanese catalog (the illustrator from TCGdex's Japanese cards). Then they get their price and picture. Only empty fields are filled; what you type always stays.</p>
-    ${st.running?`<p><b>Filling in now:</b> ${st.done||0} of ${st.total||0} cards…</p>`:last?`<p style="margin:0 0 6px">Last fill-in: ${last.filled||0} card${last.filled===1?"":"s"} filled${last.several?` · ${last.several} with several matches (open them to choose)`:""}${last.notFound?` · ${last.notFound} not in the database`:""}${last.error?` · ${last.error} failed`:""}</p>`:""}
-    ${n?`<p class="hint" style="margin:0">${n} card${n===1?"":"s"} need${n===1?"s":""} ${n===1?"its":"their"} details looked up or filled in: Update all cards → Details looks ${n===1?"it":"them"} up again.</p>`:""}
+    ${st.running?`<p><b>Filling in now:</b> ${st.done||0} of ${st.total||0} cards…</p>`:last?`<p style="margin:0 0 6px">Last fill-in: ${last.filled||0} card${last.filled===1?"":"s"} filled${last.several?` · ${last.several} with several matches${canEdit()?" (open them to choose)":""}`:""}${last.notFound?` · ${last.notFound} not in the database`:""}${last.error?` · ${last.error} failed`:""}</p>`:""}
+    ${n?`<p class="hint" style="margin:0">${n} card${n===1?"":"s"} need${n===1?"s":""} ${n===1?"its":"their"} details looked up or filled in${canEdit()?`: Update all cards → Details looks ${n===1?"it":"them"} up again`:""}.</p>`:""}
   </div>`;
 }
 /* Settings → Update all cards: everything, or only prices, pictures or details, for every card now */
@@ -2759,6 +2805,7 @@ function dupModal(ids, done, here){
   };
 }
 function duplicateCard(here){
+  if(!mayEdit()) return;
   const c = selCard(); if(!c || S.sel==="__new") return;
   if(unsaved()){ toast("Save or discard your changes first, then duplicate."); return; }
   dupModal([c.id], (ok, k) => {
@@ -2774,6 +2821,7 @@ function duplicateCard(here){
   }, here);
 }
 function duplicatePicked(){
+  if(!mayEdit()) return;
   const ids = [...(S.pick||[])]; if(!ids.length) return;
   dupModal(ids, (ok, k) => { if(ok.length && ok.length===ids.length*k){ toast(`Made ${ok.length} cop${ok.length===1?"y":"ies"} of ${ids.length} card${ids.length===1?"":"s"}`); endPick(); } });
 }
@@ -2929,6 +2977,7 @@ async function setPhoto(input, targetId, orig, forKey){
 /* ---------- binders ---------- */
 function newBinder(){ binderModal(null); }
 function binderModal(id){
+  if(!mayEdit()) return;
   const isNew = !id;
   let b = isNew ? null : binderById(id); if(!isNew && !b) return;
   const nameFor = kind => { const base = kind==="case" ? "Display case" : "Binder"; const k = S.binders.filter(x=>isCase(x)===(kind==="case")).length + 1; let nm = kind==="case" && k===1 ? base : `${base} ${k}`, j=k; while(S.binders.some(x=>x.name===nm)) nm = `${base} ${++j}`; return nm; };
@@ -3104,6 +3153,7 @@ function masterSetModal(color){
    product, and add it (one row per item) to a display case, "Sealed" by default. Each item is a card
    document (public/sealed.js) priced every day at TCGplayer's market price for its product. */
 function sealedModal(){
+  if(!mayEdit()) return;
   const SL = window.BinderSealed;
   const M = {sets:null, set:null, res:null, pick:null, busy:false, setsFor:null, open:false};
   const cases = S.binders.filter(isCase);
@@ -3276,7 +3326,7 @@ function checksModal(){
   CHK = {done:new Set()};
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard" id="chkCard" role="dialog" aria-modal="true" aria-labelledby="chkTitle">
     <h2 id="chkTitle">Cards to check</h2>
-    <p class="lead">Each night the binder checks every card against TCGdex, a free card database. These look wrong or couldn't be confirmed. Fix one in a tap, open it, or ignore it if it's right. An ignored card comes back if you change its name or number.</p>
+    <p class="lead">Each night the binder checks every card against TCGdex, a free card database. These look wrong or couldn't be confirmed. ${canEdit()?"Fix one in a tap, open it, or ignore it if it's right. An ignored card comes back if you change its name or number.":"Open one to see it."}</p>
     <div id="chkList"></div>
     <div class="mfoot"><button class="btn" type="button" data-mclose>Close</button></div>
   </div></div>`;
@@ -3287,7 +3337,7 @@ function renderChecks(){
   const box = $("#chkList"); if(!box) return;
   const items = S.cards.flatMap(c => cardChecks(c).map(x => ({c, ...x}))).filter(x => !CHK.done.has(x.c.id+"|"+x.k));
   if(!items.length){ box.innerHTML = `<p class="empty-state">Nothing to check. Every card matches the card database or has been ignored.</p>`; return; }
-  const viewer = S.me?.user?.role==="viewer";
+  const viewer = !canEdit();
   box.innerHTML = CHECK_KINDS.map(K => {
     const list = items.filter(x=>x.k===K.k); if(!list.length) return "";
     return `<section class="chksec"><h3>${esc(K.h)} <span class="hint">${list.length}</span></h3><ul class="chklist">${list.map(x => {
@@ -3374,6 +3424,7 @@ function movePlan(bid, list, at){
   return window.BinderMove.plan(movePockets(b), cardsIn(bid), moveUnits(list), at, {joins:joinsStack});
 }
 function moveModal(ids){
+  if(!mayEdit()) return;
   const list = ids.map(id=>S.cards.find(c=>c.id===id)).filter(c=>c && held(c))
     .sort((a,b)=> SORTS.loc(a) < SORTS.loc(b) ? -1 : SORTS.loc(a) > SORTS.loc(b) ? 1 : 0);
   if(!list.length) return toast("Sold and traded cards can't be moved to a binder.");
@@ -3468,7 +3519,7 @@ function renderArrange(m, b){
   if(ADRAG) return; // a live update mid-drag waits for the drop
   const fresh = arrangeFromData(b);
   if(!ARR || ARR.bid!==b.id || ARR.n!==fresh.n || (!arrDirty() && (ARR.orig.join()!==fresh.rows.join() || ARR.sig!==fresh.sig))) ARR = fresh;
-  const viewer = S.me?.user?.role==="viewer";
+  const viewer = !canEdit();
   m.innerHTML = `<div class="arrview">
     <div class="arrbar">
       <p class="hint">${viewer ? "You have view-only access, so the order can't be saved." : `<b>Type to place</b>: type each card's name in the order it sits in your binder. Or drag a card by <span class="arrgrip" aria-hidden="true">⠿</span> (or use ↑ ↓), or tap two cards to swap them. Empty pockets move too. Nothing is saved until you press Save.`}</p>
@@ -3496,7 +3547,7 @@ function renderArrList(focus){
       <span class="arrhandle" aria-hidden="true" title="Drag">⠿</span></li>`;
   });
   list.innerHTML = h;
-  const moved = arrMoved(), dirty = arrDirty(), viewer = S.me?.user?.role==="viewer";
+  const moved = arrMoved(), dirty = arrDirty(), viewer = !canEdit();
   const save = $("#arrSave"); save.disabled = !dirty || viewer; save.textContent = dirty ? `Save${moved?` · ${moved} card${moved===1?"":"s"} move`:""}` : "Save";
   $("#arrReset").disabled = !dirty;
   if(focus!=null) list.querySelector(`.arrrow[data-i="${focus.i}"] [data-arrmove="${focus.d}"]`)?.focus();
@@ -3744,28 +3795,28 @@ async function undoSort(b, before, after){
   }catch(e){ toast(e?.message || "Couldn't undo the sort."); }
 }
 function settingsModal(){
-  const nc = S.cards.length, nb = S.binders.length;
+  const nc = S.cards.length, nb = S.binders.length, edit = canEdit();
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-label="Settings">
-    <h2>Settings</h2><p class="lead">Totals are shown in Canadian dollars. Prices you log in US dollars are converted with this rate.</p>
-    <div class="field"><label for="s_rate">1 USD = ? CAD</label><input id="s_rate" class="mono" type="number" step="0.0001" min="0.5" max="3" value="${esc(S.settings.usdToCad)}"></div>
-    <p class="hint">${S.settings.usdToCadSource?`Updated every day from the ${esc(S.settings.usdToCadSource)}${S.settings.usdToCadDate?` (${esc(S.settings.usdToCadDate)})`:""}. It converts prices you log in US dollars; automatic prices are converted on the day they're logged.`:"It changes every total that includes a USD price."}</p>
-    <div class="mfoot"><button class="btn" type="button" data-mclose>Cancel</button><button class="btn primary" type="button" id="sSave">Save</button></div>
-    <div class="sec" style="margin-top:18px;border-top:1px solid var(--line-2);padding-top:14px">
+    <h2>Settings</h2><p class="lead">Totals are shown in Canadian dollars. ${edit?"Prices you log":"Prices logged"} in US dollars are converted with this rate.</p>
+    ${edit?`<div class="field"><label for="s_rate">1 USD = ? CAD</label><input id="s_rate" class="mono" type="number" step="0.0001" min="0.5" max="3" value="${esc(S.settings.usdToCad)}"></div>`:`<p>1 USD = <b class="mono">${esc(S.settings.usdToCad)}</b> CAD</p>`}
+    <p class="hint">${S.settings.usdToCadSource?`Updated every day from the ${esc(S.settings.usdToCadSource)}${S.settings.usdToCadDate?` (${esc(S.settings.usdToCadDate)})`:""}. It converts prices ${edit?"you log":"logged"} in US dollars; automatic prices are converted on the day they're logged.`:"It changes every total that includes a USD price."}</p>
+    <div class="mfoot">${edit?`<button class="btn" type="button" data-mclose>Cancel</button><button class="btn primary" type="button" id="sSave">Save</button>`:`<button class="btn" type="button" data-mclose>Close</button>`}</div>
+    ${!edit?"":`<div class="sec" style="margin-top:18px;border-top:1px solid var(--line-2);padding-top:14px">
       <h3>Backups</h3>
       <p class="hint" style="margin:0 0 10px">A full backup is one file with every binder, card, price and photo. Keep one somewhere safe, or use it to move the ledger to another server.</p>
       <div class="links"><button class="btn sm" type="button" id="sBackup">Download full backup</button>${!S.me?.user || S.me.user.role==="admin"?`<span class="btn sm filebtn">Restore from backup…<input id="sRestore" type="file" accept=".json,application/json" aria-label="Restore from backup"></span>`:""}</div>
       <div id="sRestoreZone" style="margin-top:10px"></div>
-    </div>
+    </div>`}
     ${updateAllHTML()}
     ${pricingSettingsHTML()}
     ${detailsSettingsHTML()}
     ${S.me?.user?`<div class="mfoot" style="justify-content:space-between;align-items:center;border-top:1px solid var(--line-2);padding-top:14px"><span class="hint">Signed in as <b>${esc(S.me.user.name)}</b> (${esc(S.me.user.username)}, ${esc(S.me.user.role)})</span><span style="display:flex;gap:8px">${S.me.user.role==="admin"?`<a class="btn sm" href="admin.html">Administration</a>`:""}${S.me.authEnabled?`<button class="btn sm" type="button" id="sSignOut">Sign out</button>`:""}</span></div>`:""}
     </div></div>`;
-  $("#sSave").onclick = async () => {
+  const save = $("#sSave"); if(save) save.onclick = async () => {
     const r = parseFloat($("#s_rate").value); if(!(r>0)) return toast("Enter a rate like 1.37.");
     if(await guard(()=> S.db.doc("settings/main").set({...S.settings, usdToCad:r}))){ closeModal(); toast("Rate saved"); }
   };
-  $("#sBackup").onclick = () => window.ledgerBackup?.download();
+  const backup = $("#sBackup"); if(backup) backup.onclick = () => window.ledgerBackup?.download();
   const signOut = $("#sSignOut"); if(signOut) signOut.onclick = async () => { try{ await window.ledgerApi.call("POST","api/auth/logout"); }catch(_){} location.replace("login.html"); };
   if($("#sRestore")) $("#sRestore").onchange = e => {
     const f = e.target.files && e.target.files[0]; e.target.value = ""; if(!f) return;
@@ -3799,6 +3850,7 @@ function unitToQuad(q){ // maps unit square -> quad (TL,TR,BR,BL)
   const h = solve(A,b); return (x,y)=>{ const w=h[6]*x+h[7]*y+1; return [(h[0]*x+h[1]*y+h[2])/w,(h[3]*x+h[4]*y+h[5])/w]; };
 }
 function importModal(){
+  if(!mayEdit()) return;
   const b = curBinder();
   if(!b) return toast("Pick or create a binder first.");
   if(isCase(b)) return toast("A display case has no pages to photograph. Add each card's photo from its details, or import a binder page.");
@@ -4135,6 +4187,7 @@ function ciValidate(P, o){
 
 let CI = null;
 function csvImportModal(){
+  if(!mayEdit()) return;
   CI = {P:null, file:"", o:{create:true, taken:"replace", pockets:9}, res:null, filter:"all", busy:false, done:false};
   $("#modalRoot").innerHTML = `<div class="modal"><div class="mcard" id="ci_card" role="dialog" aria-modal="true" aria-label="Import cards from CSV">
     <h2>Import cards from CSV</h2>
@@ -4321,7 +4374,7 @@ document.addEventListener("pointerup", e => {
   if(Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)*1.5 || Date.now()-sw.t > 800) return;
   const b = curBinder(); if(!b || isCase(b)) return;
   const mp = maxPage(b.id), dir = dx < 0 ? 1 : -1, np = S.page + dir;
-  if(np < 1 || np > mp+1) return;
+  if(np < 1 || np > window.BinderAccess.lastPage(S.me, mp)) return;
   cancelHold(); swipeEat = Date.now(); S.page = np; persistNav(); renderMain();
   const pg = $("#main .binder-page"); if(pg) pg.classList.add(dir>0?"slide-l":"slide-r");
 });
@@ -4450,7 +4503,7 @@ document.addEventListener("click", e => {
     ARR = null;
   }
   const tab = t.closest("[data-binder]");
-  if(tab){ const id = tab.dataset.binder; if(S.binderId===id && !isSpecial(id)){ binderModal(id); return; } S.binderId=id; S.page=1; if(id==="__loose") S.view="list"; if(S.view==="arrange" && isCase(binderById(id))){ S.view="pages"; ARR=null; } persistNav(); render(); return; }
+  if(tab){ const id = tab.dataset.binder; if(S.binderId===id && !isSpecial(id)){ if(canEdit()) binderModal(id); return; } S.binderId=id; S.page=1; if(id==="__loose") S.view="list"; if(S.view==="arrange" && isCase(binderById(id))){ S.view="pages"; ARR=null; } persistNav(); render(); return; }
   if(t.closest("#btnNewBinder") || t.closest("#btnFirstBinder")) return void newBinder();
   if(t.closest("#vArrange")){ if(isSpecial(S.binderId) || isCase(curBinder())) S.binderId = sortedBinders().find(b=>!isCase(b))?.id || null; S.view="arrange"; ARR = null; persistNav(); render(); return; }
   const am = t.closest("[data-arrmove]"); if(am){ const i = +am.closest(".arrrow").dataset.i; return arrMove(i, +am.dataset.arrmove); }
@@ -4594,7 +4647,8 @@ document.addEventListener("change", e => {
     updateMoveNote(); }
 });
 document.addEventListener("submit", e => {
-  if(e.target.id==="cardForm"){ e.preventDefault(); saveCard(); }
+  // Enter in a read-only field still submits the form.
+  if(e.target.id==="cardForm"){ e.preventDefault(); if(canEdit()) saveCard(); }
   if(e.target.id==="pickForm"){ e.preventDefault(); S.pickQ = $("#pickQ").value; const c = selCard(); if(c) pickSearch(c); }
 });
 document.addEventListener("toggle", e => { if(e.target.id==="autoLog") S.autoLogOpen = e.target.open; }, true);
@@ -4656,8 +4710,9 @@ function keyShortcut(k, e){
     if(!t) return false;
     const ids = t.ids;
     e.preventDefault();
+    if(!mayEdit()) return true; // before an open card is closed
     if(k==="duplicate"){ if(t.picking) duplicatePicked(); else duplicateCard(); }
-    else if(k==="status"){ if(t.picking) statusModal(ids); else if(canEdit()) statusHold(ids); else toast("You have view-only access."); }
+    else if(k==="status"){ if(t.picking) statusModal(ids); else statusHold(ids); }
     else if(k==="owner"){ if(!t.picking){ if(!discardOk()) return true; closeDrawer(); } ownerModal(ids); }
     return true;
   }
@@ -5782,7 +5837,7 @@ function bulkRemove(key){
 async function bulkAdd(){
   if(BULK.adding) return;
   const binder = bulkIsBinder();
-  if(binder && !canEdit()) return toast("You have view-only access.");
+  if(binder && !canEdit()) return toast(window.BinderAccess.refusal(S.me));
   if(!BS().allReady(BULK.rows, binder)) return;
   if(binder) return bulkAddBinder();
   return bulkAddTrade();
@@ -6192,7 +6247,7 @@ function renderSelling(){
       <button class="btn sm${nf?" primary":""}" type="button" id="svFilt" aria-expanded="${!!SV.filtOpen}" aria-controls="svPane">Filters${nf?` · ${nf}`:""}</button>
     </div>
     ${SV.filtOpen ? filterPane(D.base.map(x=>x.card), SV.filt, "sf", "svPane", SV_STATUSES, {valueLabel:"Sold for (CAD)", extra:whereSel, n:nf}) : ""}
-    ${!D.all.length ? `<div class="empty-state"><p>No sales yet.</p><p class="hint">Press and hold a card in a binder, then tap Quick sell.</p></div>`
+    ${!D.all.length ? `<div class="empty-state"><p>No sales yet.</p>${canEdit()?`<p class="hint">Press and hold a card in a binder, then tap Quick sell.</p>`:""}</div>`
     : !D.rows.length ? `<div class="empty-state">${D.base.length ? "No sales match. Try a longer date range or fewer filters." : "Nothing sold from here yet."}</div>`
     : `<div class="stats pv-stats">
       <div class="stat"><span class="k">Sold for</span><span class="v">${money(t.soldFor)} <small>${t.cards} card${t.cards===1?"":"s"} · ${t.sales} sale${t.sales===1?"":"s"}</small></span></div>
@@ -6452,7 +6507,7 @@ const tbCtx = {
 /* column widths in px; the name column stays in place while scrolling sideways */
 const TB_W = {sealedType:140, name:190, set:170, setCode:90, number:100, rarity:150, variant:140, language:130, condition:145, grader:100, grade:70, artist:150, status:140, owner:100, placeholder:96, notes:280, location:150, released:100, picture:56, value:96, paid:96, match:240};
 const tbW = k => k==="name" && window.matchMedia?.("(max-width:640px)").matches ? 150 : TB_W[k] || 120;
-const tbRO = () => !S.db || S.me?.user?.role==="viewer";
+const tbRO = () => !S.db || !canEdit();
 const tbCols = () => TBL.visible(TB.cols);
 const tbCellId = (id, k) => `tc_${id}_${k}`;
 
@@ -7009,7 +7064,7 @@ async function boot(){
     window.claude?.use?.("db") ?? null, window.claude?.use?.("assets") ?? null, window.claude?.use?.("downloads") ?? null
   ].map(p => Promise.resolve(p).catch(()=>null)));
   S.db=db; S.assets=assets; S.downloads=downloads;
-  window.ledgerApi?.call("GET","api/auth/me").then(r=>{ S.me=r; renderBanner(); renderAccess(); renderMain(); watchProblems(); trStart(); }, ()=>{});
+  askAccount();
   if(!db){ S.mode="nodb"; pickDefaults(); render(); return; }
   const done = () => { if(got.b && got.c && S.mode==="loading"){ S.mode="ready"; } pickDefaults(); render(); trStart(); };
   const onErr = e => { console.error(e); if(e?.code==="revoked"||e?.code==="not_granted"){ S.mode="nodb"; render(); } };
