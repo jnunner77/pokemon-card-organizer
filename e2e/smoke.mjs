@@ -578,8 +578,11 @@ try {
   const cardsNow = async () => Object.values((await (await page.request.get(new URL('api/data', BASE).href)).json()).cards);
   const imported = async () => (await cardsNow()).filter((c) => c.name.startsWith('Import card '));
   const hold = async (on, locator, dy = 10) => {
-    await locator.waitFor();
-    const box = await locator.boundingBox();
+    let box = null;
+    for (let i = 0; !box && i < 50; i++) {
+      await locator.waitFor();
+      box = await locator.boundingBox(); // null if the list was redrawn in between
+    }
     await on.mouse.move(box.x + 20, box.y + dy);
     await on.mouse.down();
     await on.waitForTimeout(700);
@@ -666,7 +669,7 @@ try {
   }
   const boughtCards = async () => (await cardsNow()).filter((c) => c.name.startsWith('Bulk mon'));
   const refuse = (route) => route.fulfill({ status: 400, json: { code: 'invalid_argument', error: 'Refused for the test' } });
-  const sideways = () => bb.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const bbSideways = () => bb.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   const fillRows = async (list) => {
     await bb.locator('#btnBulkBuy').click();
     await bb.locator('#bb_scope').selectOption('');
@@ -693,11 +696,19 @@ try {
   await bb.route('**/api/cards/e2e-bb2/prices', refuse);
   await fillRows(bought);
   await bb.locator('#bulkProg', { hasText: "Recorded 2 of 3. 1 didn't save: Refused for the test" }).waitFor();
-  if ((await sideways()) > 1) fail('the phone Bulk buy counter scrolls sideways');
+  if ((await bbSideways()) > 1) fail('the phone Bulk buy counter scrolls sideways');
   await bb.unroute('**/api/cards/e2e-bb2/prices');
   await bb.getByRole('button', { name: 'Try the 1 again' }).tap();
   await bb.getByText(/^3 cards bought for/).waitFor();
   if ((await boughtCards()).some((c) => c.placeholder)) fail('Bulk buy left a placeholder');
+  // the toast's Undo doesn't replace another dialog: what's typed there stays, and Undo is still offered after
+  await bb.locator('#btnBulkBuy').click();
+  await bb.locator('[data-bbf="name"]').first().fill('Typed meanwhile');
+  await bb.getByRole('button', { name: 'Undo' }).tap();
+  await bb.getByText('Close the open dialog first').waitFor();
+  if ((await bb.locator('[data-bbf="name"]').first().inputValue()) !== 'Typed meanwhile') fail('the toast Undo replaced the open dialog');
+  bb.once('dialog', (d) => d.accept());
+  await bb.locator('#bb_cancel').click();
   await bb.getByRole('button', { name: 'Undo' }).tap();
   await bb.getByText('Undone: 3 cards are placeholders again').waitFor();
   if ((await boughtCards()).some((c) => !c.placeholder || c.prices?.length)) fail('the Bulk buy Undo did not restore the placeholders');

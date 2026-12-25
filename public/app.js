@@ -109,11 +109,23 @@ function firstFree(bid){
 
 /* ---------- toast ---------- */
 let toastT;
+/* action: {label, run, dialog?}. dialog: running it shows a dialog of its own (bulkRun), which would replace
+   one already open and lose what's typed in it: the toast asks to close that one first, and stays meanwhile. */
 function toast(msg, action){
   const r = $("#toastRoot"); clearTimeout(toastT);
+  const waits = () => !!action?.dialog && !!$("#modalRoot").innerHTML;
   r.innerHTML = `<div class="toast" role="status">${esc(msg)}${action?`<button class="toastbtn" type="button">${esc(action.label)}</button>`:""}</div>`;
-  if(action) r.querySelector(".toastbtn").onclick = () => { clearTimeout(toastT); r.innerHTML = ""; action.run(); };
-  toastT = setTimeout(()=> r.innerHTML="", action ? 12000 : 2600);
+  if(action) r.querySelector(".toastbtn").onclick = () => {
+    if(waits()) return toast("Close the open dialog first", action);
+    clearTimeout(toastT); r.innerHTML = ""; action.run();
+  };
+  let held = false;
+  const expire = () => {
+    if(waits()){ held = true; toastT = setTimeout(expire, 500); }
+    else if(held){ held = false; toastT = setTimeout(expire, 12000); } // the full time again once it's closed
+    else r.innerHTML = "";
+  };
+  toastT = setTimeout(expire, action ? 12000 : 2600);
 }
 function clearToast(){ clearTimeout(toastT); $("#toastRoot").innerHTML = ""; }
 function writeErr(e){
@@ -429,7 +441,7 @@ function statusModal(ids){
   };
   function save(p){
     const was = new Map(l.map(c=>[c.id, ST.statusOf(c)]));
-    const say = done => toast(ST.summary(p, done.length), done.length ? {label:"Undo", run:()=>void undoStatus(done, was)} : null);
+    const say = done => toast(ST.summary(p, done.length), done.length ? {label:"Undo", run:()=>void undoStatus(done, was), dialog:true} : null);
     return bulkRun({title:`Status of ${p.change.length} card${p.change.length===1?"":"s"}`, ids:p.change,
       save: id => S.db.doc("cards/"+id).update({status:p.status, updatedAt:nowISO()}),
       finish: say, partial: done => { if(done.length) say(done); }});
@@ -1032,7 +1044,7 @@ const bbNames = () => [...new Set(ledgerCards().filter(c => held(c) && c.placeho
 /* Closes the dialog; after a purchase is recorded, its Undo stays on in a toast. */
 function bbClose(){
   const done = BB?.done?.ok; BB = null; closeModal();
-  if(done?.length) toast(`${done.length} card${done.length===1?"":"s"} bought`, {label:"Undo", run:()=>void bulkBuyUndo(done)});
+  if(done?.length) toast(`${done.length} card${done.length===1?"":"s"} bought`, {label:"Undo", run:()=>void bulkBuyUndo(done), dialog:true});
 }
 /* Before an unfinished bulk buy would be thrown away: true when nothing is typed, or the person says so. */
 const bbDiscardOk = () => !bbTyped() || confirm("Discard this bulk buy? Nothing you entered is saved yet.");
@@ -1176,7 +1188,7 @@ function bulkBuySave(){
     const what = `${ok.length} card${ok.length===1?"":"s"} bought for ${money(paid,cur)}: ${ok.length===1?"its placeholder is":"their placeholders are"} owned now`;
     if(!flagged.length && !failed.length){
       BB = null;
-      toast(what, {label:"Undo", run:()=>void bulkBuyUndo(done)});
+      toast(what, {label:"Undo", run:()=>void bulkBuyUndo(done), dialog:true});
       return render();
     }
     BB.done = {ok:done};
@@ -2681,7 +2693,7 @@ async function addPrice(){
     const sale = window.BinderSales.record({amount:p.amount, currency:p.currency, soldCAD, cost:cb.cost, basis:cb.basis, date:p.date, where:p.where, at:p.at, priceId:p.id, from:{binderId:c.binderId||null, page:c.page||null, slot:c.slot||null}});
     if(await changePrices(c.id, {add:[p]}, {status:"sold", binderId:null, page:null, slot:null, sale})){
       S.priceTouched=false; if(S.sel===c.id) closeDrawer();
-      toast(`Sold ${c.name||"card"} for ${money(soldCAD)}${sale.profit!=null?` · profit ${signed(sale.profit)}`:""}`, {label:"Undo", run:()=>void undoSale(c.id)});
+      toast(`Sold ${c.name||"card"} for ${money(soldCAD)}${sale.profit!=null?` · profit ${signed(sale.profit)}`:""}`, {label:"Undo", run:()=>void undoSale(c.id), dialog:true});
       render();
     }
     return;
@@ -4330,13 +4342,6 @@ async function ciRun(){
   /* each new binder and row is given its id and document once, so a retry can't save it twice */
   const binders = [...CI.res.newBinders].filter(([k])=>rows.some(r=>r.bkey===k)).map(([k, nb])=>({k, id:rid(), doc:{name:nb.name, color:BINDER_COLORS[color++ % BINDER_COLORS.length], pockets:nb.pockets, order:++order, createdAt:nowISO()}}));
   const ids = {}, noBinder = new Map();
-  if(binders.length){
-    prog(`Creating ${binders.length===1 ? binders[0].doc.name : `${binders.length} binders`}…`);
-    const made = await B.run(binders, b => S.db.collection("binders").doc(b.id).set(b.doc), {concurrency:1});
-    for(const b of made.saved) ids[b.k] = b.id;
-    for(const {id:b, error} of made.failed){ console.error(error); noBinder.set(b.k, error); }
-    stop = made.stopped;
-  }
   const bidOf = r => !r.bkey ? null : r.bkey.startsWith("id:") ? r.bkey.slice(3) : ids[r.bkey];
   const fail = (r, e) => { r.failed = true; r.errors.push(E.text(e)); };
   const save = r => {
@@ -4360,15 +4365,27 @@ async function ciRun(){
     for(const {id:r, error} of res.failed){ console.error(error); fail(r, error); }
     stop = res.stopped;
   }
-  prog(`Saving 1 of ${rows.length}…`);
-  // Cards that replace one in a pocket are saved first, so the copies added after them find the pocket as it will be
-  await saveAll(rows.filter(r=>r.replaceId));
-  await saveAll(rows.filter(r=>!r.replaceId));
-  // The replaced cards' photos go last, and only those no card still shows
-  const oldImgs = rows.filter(r=>r.saved && r.put.oldImg && r.put.doc.imageId!==r.put.oldImg).map(r=>r.put.oldImg).filter(img=>!S.cards.some(c=>c.imageId===img));
-  if(oldImgs.length){ prog("Removing old photos…"); await dropImages(oldImgs); }
-  CI.busy = false;
-  $("#ci_card")?.removeAttribute("aria-busy"); lockPage();
+  try{
+    if(binders.length){
+      prog(`Creating ${binders.length===1 ? binders[0].doc.name : `${binders.length} binders`}…`);
+      const made = await B.run(binders, b => S.db.collection("binders").doc(b.id).set(b.doc), {concurrency:1});
+      for(const b of made.saved) ids[b.k] = b.id;
+      for(const {id:b, error} of made.failed){ console.error(error); noBinder.set(b.k, error); }
+      stop = made.stopped;
+    }
+    prog(`Saving 1 of ${rows.length}…`);
+    // Cards that replace one in a pocket are saved first, so the copies added after them find the pocket as it will be
+    await saveAll(rows.filter(r=>r.replaceId));
+    await saveAll(rows.filter(r=>!r.replaceId));
+    // The replaced cards' photos go last, and only those no card still shows
+    const oldImgs = rows.filter(r=>r.saved && r.put.oldImg && r.put.doc.imageId!==r.put.oldImg).map(r=>r.put.oldImg).filter(img=>!S.cards.some(c=>c.imageId===img));
+    if(oldImgs.length){ prog("Removing old photos…"); await dropImages(oldImgs); }
+  }finally{
+    // whatever happens, the page is unlocked and the dialog can be closed
+    CI.busy = false;
+    $("#ci_card")?.removeAttribute("aria-busy"); lockPage();
+    const cl = $("#ci_close"); if(cl){ cl.disabled = false; cl.textContent = "Close"; }
+  }
   if(stop) CI.stop = E.stopText(stop);
   const failed = rows.filter(r=>r.failed).length, first = rows.find(r=>r.saved);
   if(first){ const bid = bidOf(first); if(bid){ S.binderId = bid; S.page = first.page || 1; S.view = "pages"; } else { S.binderId = "__loose"; S.view = "list"; } persistNav(); }
