@@ -1220,6 +1220,15 @@ html.tblopen,html.tblopen body{overflow:hidden}
 .bscan-start{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-weight:600}
 .bscan-start input{width:64px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);padding:8px 9px;font-size:16px}
 .bscan-start .hint{font-weight:400}
+.bscan-sets{display:flex;flex-direction:column;gap:6px;font-weight:600}
+.bscan-chips{display:flex;flex-wrap:wrap;gap:6px}
+.bscan-chips:empty{display:none}
+.bscan-chips .btn{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.bscan-sets input{width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);padding:8px 9px;font-size:16px}
+.bscan-setres{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto;overscroll-behavior:contain;font-weight:400}
+.bscan-setres[hidden]{display:none}
+.bscan-setres button{display:flex;flex-direction:column;flex:none;width:100%;text-align:left;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:6px 9px;color:inherit;font:inherit;cursor:pointer;overflow-wrap:anywhere}
+.bscan-change,.bscan-every{align-self:flex-start}
 .bscan-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .bscan-row{display:grid;grid-template-columns:24px 44px minmax(0,1fr) auto;gap:4px 10px;align-items:start;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--surface)}
 .bscan-row.bscan-found{border-color:var(--good)}
@@ -1258,5 +1267,6 @@ html.tblopen,html.tblopen body{overflow:hidden}
   .bscan-acts .btn{flex:1;justify-content:center;min-height:44px;white-space:normal}
   .bscan-row .bscan-x{min-width:40px;min-height:40px;justify-content:center}
   .bscan-copy{min-height:44px}
+  .bscan-chips .btn,.bscan-setres button,.bscan-sets input,.bscan-change,.bscan-every{min-height:44px}
 }
 .bscan-cam .find-lang{align-self:flex-start}

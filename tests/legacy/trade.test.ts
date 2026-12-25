@@ -340,7 +340,7 @@ describe('a card looked up in the card database', () => {
 
   it('keeps what the trade needs from the card database: each printing with its price and graded prices', () => {
     expect(lookFrom(hit, card)).toEqual({
-      id: 'swsh7-215', name: 'Umbreon VMAX', set: 'Evolving Skies', number: '215/203', thumb: 't.png', pi: 1,
+      id: 'swsh7-215', name: 'Umbreon VMAX', set: 'Evolving Skies', number: '215/203', thumb: 't.png', pi: 0,
       printings: [
         { label: 'regular', variant: '', cad: null, grades: [] },
         { label: 'holo', variant: 'Holo', cad: 590.5, grades: [{ label: 'PSA 10', cad: 2400 }, { label: 'Grade 9', cad: 690 }] },
@@ -350,7 +350,7 @@ describe('a card looked up in the card database', () => {
   });
 
   it("is worth its printing's price, or its grade's", () => {
-    const look = lookFrom(hit, card);
+    const look = { ...lookFrom(hit, card), pi: 1 };
     expect(lookValue(look, 'Raw', '')).toEqual({ value: 590.5, from: "today's price, holo" });
     expect(lookValue(look, 'PSA', '10')).toEqual({ value: 2400, from: "PriceCharting's PSA 10 price" });
     expect(lookValue(look, 'CGC', '9')).toEqual({ value: 690, from: "PriceCharting's Grade 9 price" });

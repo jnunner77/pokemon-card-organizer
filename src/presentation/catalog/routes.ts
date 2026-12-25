@@ -3,6 +3,7 @@ import { type Caller, requireRole, type Role } from '#application/access.ts';
 import type { ChooseMatch } from '#application/catalog/choose-match.ts';
 import type { CreateMasterSet } from '#application/catalog/create-master-set.ts';
 import type { FillEveryCard } from '#application/catalog/fill-every-card.ts';
+import type { ListCardSets } from '#application/catalog/list-card-sets.ts';
 import type { ListMasterSetSets } from '#application/catalog/list-master-set-sets.ts';
 import type { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
 import type { LookUpCard } from '#application/catalog/look-up-card.ts';
@@ -10,6 +11,7 @@ import type { ReadCardPhoto } from '#application/catalog/read-card-photo.ts';
 import type { ShowPhotoReader } from '#application/catalog/show-photo-reader.ts';
 import type { PreviewMasterSet } from '#application/catalog/preview-master-set.ts';
 import type { SearchAnyCard } from '#application/catalog/search-any-card.ts';
+import type { SearchCardsInSets } from '#application/catalog/search-cards-in-sets.ts';
 import type { SearchAllSealedProducts } from '#application/catalog/search-all-sealed-products.ts';
 import type { SearchSealedProducts } from '#application/catalog/search-sealed-products.ts';
 import type { ShowAnyCard } from '#application/catalog/show-any-card.ts';
@@ -25,7 +27,7 @@ import { isRecord } from '../http/parse.ts';
 import { sendFailure, sendJson } from '../http/respond.ts';
 import { Router } from '../http/router.ts';
 import { ANY_CARD_OFF, anyCardFailure, chooseFailure, LOOKUPS_OFF, lookupFailure, masterSetFailure, NO_SUCH_CARD, NOT_IN_DATABASE, photoReadFailure, READER_OFF, sealedFailure } from './errors.ts';
-import { lookupQuery, masterSetBody, sealedProductsQuery, sealedSearchQuery, sealedSetsQuery, searchQuery, setQuery } from './parse.ts';
+import { cardSetsQuery, lookupQuery, masterSetBody, sealedProductsQuery, sealedSearchQuery, sealedSetsQuery, searchQuery, setQuery } from './parse.ts';
 
 /** Asking the card databases about cards; absent when card lookups are turned off (CARD_LOOKUPS=off). */
 export interface CatalogUseCases {
@@ -33,6 +35,8 @@ export interface CatalogUseCases {
   readonly chooseMatch: Pick<ChooseMatch, 'execute'>;
   readonly fillEveryCard: Pick<FillEveryCard, 'execute'>;
   readonly searchAnyCard: Pick<SearchAnyCard, 'execute'>;
+  readonly searchCardsInSets: Pick<SearchCardsInSets, 'execute'>;
+  readonly listCardSets: Pick<ListCardSets, 'execute'>;
   readonly showAnyCard: Pick<ShowAnyCard, 'execute'>;
   readonly showAnyCardDetails: Pick<ShowAnyCardDetails, 'execute'>;
   readonly listMasterSetSets: Pick<ListMasterSetSets, 'execute'>;
@@ -154,9 +158,18 @@ export function catalogRoutes(deps: CatalogRouteDeps): Router {
       .add('GET', '/lookup/search', async (req, res) => {
         if (!allowed(req, res, 'viewer')) return;
         const q = searchQuery(queryOf(req));
-        if (q === null) return sendFailure(res, badRequest('Type a card name, set or number; lang is en or ja.'));
+        if (q === null) return sendFailure(res, badRequest('Type a card name, set or number; lang is en or ja; sets is up to 10 set ids.'));
         if (!catalog) return sendFailure(res, ANY_CARD_OFF);
-        const r = await catalog.searchAnyCard.execute(q);
+        const r = await (q.sets ? catalog.searchCardsInSets.execute({ ...q, sets: q.sets }) : catalog.searchAnyCard.execute(q));
+        if (r.ok) sendJson(res, 200, r.value);
+        else sendFailure(res, lookupFailure(r.error));
+      })
+      .add('GET', '/lookup/sets', async (req, res) => {
+        if (!allowed(req, res, 'viewer')) return;
+        const q = cardSetsQuery(queryOf(req));
+        if (!q) return sendFailure(res, badRequest('lang is en or ja.'));
+        if (!catalog) return sendFailure(res, ANY_CARD_OFF);
+        const r = await catalog.listCardSets.execute(q);
         if (r.ok) sendJson(res, 200, r.value);
         else sendFailure(res, lookupFailure(r.error));
       })

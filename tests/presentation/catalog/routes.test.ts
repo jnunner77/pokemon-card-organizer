@@ -16,6 +16,8 @@ async function setUp(over: Partial<CatalogUseCases> = {}, off = false, photoRead
     chooseMatch: record(ok({ result: 'filled', card: { name: 'Pikachu' } })),
     fillEveryCard: record({ started: true, cards: 3 }),
     searchAnyCard: record(ok({ hits: [], more: false })),
+    searchCardsInSets: record(ok({ hits: [], more: true })),
+    listCardSets: record(ok({ sets: [] })),
     showAnyCard: record(ok({ id: 'base1-4' })),
     showAnyCardDetails: record(ok({ id: 'base1-4' })),
     listMasterSetSets: record(ok({ sets: [] })),
@@ -108,10 +110,40 @@ describe('card lookup routes', () => {
     const { base, asked } = await setUp({ showAnyCard: { execute: async () => err({ code: 'NO_SUCH_CARD' }) } });
     assert.deepEqual(await answer(await fetch(`${base}/lookup/search?q=%20charizard%204/102%20`, as('viewer'))), [200, { hits: [], more: false }]);
     assert.deepEqual(asked, [{ query: 'charizard 4/102', language: 'en' }]);
-    assert.deepEqual(await answer(await fetch(`${base}/lookup/search?q=%20`, as('viewer'))), [400, { error: 'Type a card name, set or number; lang is en or ja.', code: 'invalid_argument' }]);
+    assert.deepEqual(await answer(await fetch(`${base}/lookup/search?q=%20`, as('viewer'))), [400, { error: 'Type a card name, set or number; lang is en or ja; sets is up to 10 set ids.', code: 'invalid_argument' }]);
     const missing = [404, { error: 'No such card in the card database.', code: 'not_found' }];
     assert.deepEqual(await answer(await fetch(`${base}/lookup/cards/no-such-card`, as('viewer'))), missing);
     assert.deepEqual(await answer(await fetch(`${base}/lookup/cards/bad%20id`, as('viewer'))), missing);
+  });
+});
+
+describe('searching chosen sets', () => {
+  it('passes the set ids on to their own search', async () => {
+    const { base, asked } = await setUp();
+    assert.deepEqual(await answer(await fetch(`${base}/lookup/search?q=pikachu&sets=sv03.5,swsh11tg`, as('viewer'))), [200, { hits: [], more: true }]);
+    await fetch(`${base}/lookup/search?q=pikachu&lang=ja&sets=ja-23599`, as('viewer'));
+    assert.deepEqual(asked, [
+      { query: 'pikachu', language: 'en', sets: ['sv03.5', 'swsh11tg'] },
+      { query: 'pikachu', language: 'ja', sets: ['ja-23599'] },
+    ]);
+  });
+
+  it('answers 400 for no sets, repeated ones, bad characters or more than ten', async () => {
+    const { base, asked } = await setUp();
+    const eleven = Array.from({ length: 11 }, (_, i) => `s${i}`).join(',');
+    for (const sets of ['sets=', 'sets=a&sets=b', 'sets=a%20b', 'sets=a,,b', 'sets=a%2Fb', `sets=${'x'.repeat(41)}`, `sets=${eleven}`])
+      assert.equal((await fetch(`${base}/lookup/search?q=pikachu&${sets}`, as('viewer'))).status, 400, sets);
+    assert.deepEqual(asked, []);
+  });
+
+  it('lists the sets for anyone signed in', async () => {
+    const { base, asked } = await setUp();
+    assert.deepEqual(await answer(await fetch(`${base}/lookup/sets?lang=ja`, as('viewer'))), [200, { sets: [] }]);
+    assert.deepEqual(asked, [{ language: 'ja' }]);
+    assert.equal((await fetch(`${base}/lookup/sets`)).status, 401);
+    assert.equal((await fetch(`${base}/lookup/sets?lang=xx`, as('viewer'))).status, 400);
+    const off = await setUp({}, true);
+    assert.equal((await fetch(`${off.base}/lookup/sets`, as('viewer'))).status, 503);
   });
 });
 

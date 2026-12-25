@@ -601,7 +601,7 @@ Nothing in the ledger changes until you record it (step 4). You can have [severa
      the next copy comes up.
    - **The dealer's cards:** type part of any card's name, set or number under *Dealer gives* (the
      same card database as *Find a card → Any card*, so it doesn't have to be in your ledger) and pick
-     it. Its value is today's price for its printing (pick another printing, like a reverse holo or a
+     it. The regular printing is chosen first, even when it has no price. Its value is today's price for its printing (pick another printing, like a reverse holo or a
      1st Edition, and the value follows). Pick the grader and type the grade (PSA, 10) and the value becomes
      PriceCharting's price for that grade, or the nearest grade it has (it says which); when there's
      no graded price, it says so and you put in the value. A value you type in yourself stays until
@@ -609,7 +609,8 @@ Nothing in the ledger changes until you record it (step 4). You can have [severa
      grade and value.
    - *+ Type in a card* works on your side too, for a card that isn't in the ledger.
    - **Scan cards** on either side scans a stack of cards (see *Scan several cards* under *Find a card*) onto
-     that side. Under *Dealer gives* they are found in the card database, as when you type them in;
+     that side. Under *Dealer gives* they are found in the card database, as when you type them in (the
+     **Sets** picker narrows them the same way);
      under *I give* they are matched against your cards for sale, one copy each (a copy already in
      the trade, or in another row, isn't matched again, and a card you own that isn't for sale says
      so). **+1 copy** on a found row adds the same card again right after it (under *I give*, another of
@@ -1020,8 +1021,19 @@ when you've rearranged the binder and want to keep the new layout instead.
   binder the cards go in **Start at Page / Pocket** (the binder's first empty pocket to begin with,
   change it if you like) and the pockets after it, in the order you scanned them: pockets that
   already hold a card are skipped, and cards past the last page go on new pages. Each row shows the
-  pocket it will go in and, for a card with several printings, a chooser (a photo can't tell holo
-  from reverse holo). **+1 copy** on a found row adds the same card again right after it, for
+  pocket it will go in and, for a card with several printings, a chooser (a photo can't tell
+  printings apart). It starts on the card's regular printing when there is one, else holo, else
+  reverse holo, before any pattern or stamp, whether or not that one has a price.
+  **Sets** (optional): type part of a set's name, id or code and tap it, up to ten sets, each
+  removable; with none chosen every set is searched. The sets offered follow **English** /
+  **Japanese**, and the choice is kept on the device for each language. Cards are then looked up
+  only in those sets and their sub-sets, which makes the search quicker and surer (reading the
+  photo and fetching a card's details take as long as before). A card that isn't in them says so,
+  and **Look in every set** on its row searches all of them for that card; the search never widens
+  by itself. When the number read isn't in the chosen sets and only the name matches, the card is
+  offered to tap, never picked for you. You can change the sets part way: cards already found stay
+  as they are. When the only matches are a card and its pattern versions (as with Japanese Poké
+  Ball cards), the plain one is picked, with **Change** to pick another. **+1 copy** on a found row adds the same card again right after it, for
   several of the same card in a row: in a binder each copy takes the next free pocket and starts with the
   original's printing; copies count toward the 50 cards. In a display case the cards just go in the case. Nothing is saved until
   **Add N cards to** the binder, which is available once every row is found; afterwards the binder
@@ -1035,7 +1047,8 @@ when you've rearranged the binder and want to keep the new layout instead.
   or number to narrow it ("charizard base set 4", "pikachu 58/102", "SWSH050"), or, in English, by the set code and number printed on it ("SCR 141", or
   TCGdex's set id, "sv07 141" or "SV7 141"; the Trade dealer's side finds cards the same way). Choose one to see
   its picture, set, number, rarity and illustrator at once, with **Add** and **Watch price** ready;
-  what it's worth today in CAD fills in a moment later (a printing chosen meanwhile stays), worked out as
+  what it's worth today in CAD fills in a moment later (a printing chosen meanwhile stays; the
+  regular printing is shown first, even when it has no price), worked out as
   the daily update would price it (see *How a card's daily price is worked out*), for each of its
   printings (regular, reverse holo, patterns, stamps, 1st Edition…), with TCGplayer's
   and PriceCharting's prices, PriceCharting's graded prices, and links to its products. Nothing is

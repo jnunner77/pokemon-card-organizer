@@ -1112,10 +1112,14 @@ const TRADES = {list:[], active:null, init:false};
 /* Any card and the Trade dealer's search look in TCGdex's English catalog or TCGplayer's Japanese one; the choice is kept and shared by both. */
 const FL = {v: store.get("findLang","en")==="ja" ? "ja" : "en"};
 const findLangHTML = where => `<div class="seg find-lang" role="group" aria-label="Look in which language" data-flang-in="${where}"><button type="button" data-flang="en"${where==="find" ? ' data-find="lang"' : ""} aria-pressed="${FL.v==="en"}">English</button><button type="button" data-flang="ja"${where==="find" ? ' data-find="lang"' : ""} aria-pressed="${FL.v==="ja"}">Japanese</button></div>`;
+/* The sets Scan cards looks in, per language, kept on the device (public/scansets.js), and the sets there are to choose from. */
+const SCANSETS = {chosen:window.BinderScanSets.saved(store.get("scanSets", null)), lists:{en:null, ja:null}, busy:{}, error:"", open:false};
+const scanSetsPick = list => { SCANSETS.chosen = {...SCANSETS.chosen, [FL.v]:list}; store.set("scanSets", SCANSETS.chosen); };
 function setFindLang(v){
   if(v===FL.v) return;
   FL.v = v; store.set("findLang", v);
   document.querySelectorAll("[data-flang]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.flang===FL.v)));
+  if(BULK.open){ SCANSETS.error = ""; bulkSetsRender(); void bulkSetsLoad(); }
   if(FIND.open && FIND.mode==="any"){ FIND.any.q = null; anyRun(); }
   if(TR && $("#tr_card")){ TRS = {...TRS, q:"", hits:[], error:""}; if(TR.q.dealer.trim()) trSearch(); else trResults("dealer"); }
 }
@@ -5351,7 +5355,9 @@ async function scanSearch(queries){
   FIND.q = used; const box = $("#findQ"); if(box) box.value = used;
   FIND.any = {...FIND.any, q:used, busy:false, error, more}; FIND.res = hits; FIND.i = 0;
   findRender();
-  if(hits.length===1) void lookOpen(0);
+  // One match, or the plain card among only its pattern versions, opens at once.
+  const at = hits.length===1 ? 0 : BS().plainAt(hits);
+  if(at>=0) void lookOpen(at);
 }
 document.addEventListener("visibilitychange", () => { if(document.hidden && SCAN.open) scanClose(false); });
 
@@ -5396,7 +5402,7 @@ function bulkOpen(target){
         <p class="hint" id="bscanStatus" aria-live="polite"></p>
         <p class="hint" id="bscanClaudeNote" hidden></p>
         <div class="scan-acts"><button type="button" class="btn primary" data-bscan="read" disabled>${camIcon} Read card</button><button type="button" class="btn" data-bscan="camera" hidden>Turn the camera on</button>${scanAutoHTML()}<span class="btn filebtn"><span id="bscanFileText">Choose a photo</span><input data-bscanfile type="file" accept="image/*" aria-label="Take or choose a photo of a card"></span></div>
-        ${target.kind==="trade" && target.side==="mine" ? "" : findLangHTML("scan")}
+        ${target.kind==="trade" && target.side==="mine" ? "" : findLangHTML("scan") + bulkSetsHTML()}
         ${per ? `<div class="bscan-start"><span>Start at</span><label for="bscanPage">Page</label><input id="bscanPage" class="mono" inputmode="numeric" autocomplete="off" value="${BULK.start.page}"><label for="bscanSlot">Pocket</label><input id="bscanSlot" class="mono" inputmode="numeric" autocomplete="off" value="${BULK.start.slot}"><span class="hint">of ${per}</span></div><p class="hint err" id="bscanStartErr" hidden>Choose a page from 1 and a pocket from 1 to ${per}.</p>` : ""}
       </div>
       <div class="bscan-listwrap"><ol class="bscan-list" id="bscanList" aria-label="Scanned cards"></ol></div>
@@ -5405,10 +5411,61 @@ function bulkOpen(target){
   </div>`;
   document.documentElement.style.overflow = "hidden";
   scanSayTo = {say:bulkSay, st:BULK};
+  SCANSETS.open = false; SCANSETS.error = "";
   bulkRender();
+  bulkSetsRender(); void bulkSetsLoad();
   scanCheckClaude(BULK, bulkLive(gen), () => bulkNote());
   if(cam) void bulkCamera(gen); else bulkNoCamera();
   $("#scanRoot [data-bscan=read]")?.focus();
+}
+/* The Sets picker: the chips and the results are drawn again, the box never is. */
+const bulkSetsHTML = () => `<div class="bscan-sets" id="bscanSets"><label for="bscanSetQ">Sets (optional)</label><div class="bscan-chips" id="bscanSetChips"></div><input id="bscanSetQ" type="text" autocomplete="off" spellcheck="false" enterkeyhint="done"><div class="bscan-setres" id="bscanSetRes" hidden></div></div>`;
+const bulkSetsFound = () => window.BinderScanSets.match(SCANSETS.lists[FL.v] || [], $("#bscanSetQ")?.value || "", SCANSETS.chosen[FL.v]);
+function bulkSetsRender(){
+  const chips = $("#bscanSetChips"), res = $("#bscanSetRes"), q = $("#bscanSetQ"); if(!chips || !res || !q) return;
+  const chosen = SCANSETS.chosen[FL.v], list = SCANSETS.lists[FL.v];
+  chips.innerHTML = chosen.map(s => `<button type="button" class="btn sm" data-bscanset-del="${esc(s.id)}" aria-label="Remove ${esc(s.name)}">${esc(s.name)} ✕</button>`).join("");
+  q.placeholder = chosen.length ? "Add another set" : "Every set. Type one to narrow it";
+  res.hidden = !SCANSETS.open;
+  if(!SCANSETS.open) return;
+  const found = bulkSetsFound();
+  res.innerHTML = SCANSETS.error ? `<span class="hint err" role="status">${esc(SCANSETS.error)}</span>`
+    : chosen.length >= window.BinderScanSets.MAX ? `<span class="hint">At most ${window.BinderScanSets.MAX} sets. Remove one to add another.</span>`
+    : !list ? `<span class="hint" role="status">Getting the sets…</span>`
+    : !found.length ? `<span class="hint">No set by that name.</span>`
+    : found.map(s => `<button type="button" data-bscanset-add="${esc(s.id)}"><b>${esc(s.name)}</b><span class="mono">${esc([s.code || s.id, s.total && `${s.total} cards`].filter(Boolean).join(" · "))}</span></button>`).join("");
+}
+/* The language's sets, asked for once; after a failure they're asked for again when the box is next focused. */
+async function bulkSetsLoad(){
+  const lang = FL.v;
+  if(!$("#bscanSets") || SCANSETS.lists[lang] || SCANSETS.busy[lang]) return;
+  SCANSETS.busy[lang] = true; SCANSETS.error = "";
+  try{
+    const r = await window.ledgerApi.call("GET", "api/lookup/sets?lang=" + lang);
+    SCANSETS.lists[lang] = r.sets;
+  }catch(err){
+    SCANSETS.busy[lang] = false;
+    if(lang!==FL.v) return;
+    SCANSETS.error = `Couldn't get the sets: ${err.message || "the card database didn't answer."}`;
+  }
+  SCANSETS.busy[lang] = false;
+  if(lang===FL.v) bulkSetsRender();
+}
+function bulkSetsOpen(open){
+  if(SCANSETS.open===open) return;
+  SCANSETS.open = open; bulkSetsRender();
+}
+function bulkSetsAdd(id){
+  const set = (SCANSETS.lists[FL.v] || []).find(s => s.id===id); if(!set) return;
+  scanSetsPick(window.BinderScanSets.add(SCANSETS.chosen[FL.v], set));
+  const q = $("#bscanSetQ");
+  if(q){ q.value = ""; q.focus({preventScroll:true}); }
+  SCANSETS.open = false; bulkSetsRender();
+}
+function bulkSetsRemove(id){
+  scanSetsPick(window.BinderScanSets.remove(SCANSETS.chosen[FL.v], id));
+  bulkSetsRender();
+  (document.querySelector("#bscanSetChips button") || document.querySelector("#scanRoot [data-bscan=close]"))?.focus({preventScroll:true});
 }
 /* What the scanner says about Claude, and how many readings are left today. */
 function bulkNote(){
@@ -5519,19 +5576,25 @@ async function bulkReadRow(row, live){
   bulkUpd(row.key, r => res ? BS().afterRead(r, res.r, res.by, res.why) : {...BS().afterRead(r, none, "phone", ""), error:"Couldn't read this card. Type its number in the box."});
 }
 async function bulkSearchRow(row, live){
-  const ans = await bulkSearch(row);
+  // The sets to look in, as chosen when the search starts.
+  const t = BULK.target;
+  const scope = row.every || (t.kind==="trade" && t.side==="mine") ? [] : SCANSETS.chosen[FL.v];
+  const ans = await bulkSearch(row, scope);
   if(!live()) return;
   const taken = row.state;
   bulkUpd(row.key, r => {
     if(r.state!==taken || r.queries!==row.queries) return r;
-    const next = BS().afterSearch(r, ans);
-    return next.state==="none" && BULK.target.kind==="trade" && BULK.target.side==="mine" ? {...next, note:bulkMineNote(next.box)} : {...next, note:""};
+    const next = BS().afterSearch(r, ans, undefined, scope.length>0);
+    if(next.state!=="none") return {...next, note:""};
+    if(BULK.target.kind==="trade" && BULK.target.side==="mine") return {...next, note:bulkMineNote(next.box)};
+    return {...next, note:scope.length ? `No match in ${window.BinderScanSets.where(scope)}. Check the box, or look in every set.` : ""};
   });
 }
-async function bulkSearch(row){
+async function bulkSearch(row, scope){
   const t = BULK.target;
   if(t.kind==="trade" && t.side==="mine") return window.BinderScan.firstAnswer(row.queries, async q => ({hits:bulkMine(q, row)}));
-  return window.BinderScan.firstAnswer(row.queries, q => window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v));
+  const lang = FL.v, sets = window.BinderScanSets.param(scope);
+  return window.BinderScan.firstAnswer(row.queries, q => window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + lang + sets));
 }
 /* My cards for sale that match, for the trade's "I give" side: not the copies already in the trade, nor the ones other rows have taken. */
 /* My cards for sale, in order. */
@@ -5559,7 +5622,7 @@ async function bulkDetails(row, live){
   try{
     const d = await window.ledgerApi.call("GET", "api/lookup/cards/" + encodeURIComponent(id) + "/details");
     if(!live()) return;
-    bulkUpd(row.key, r => r.pick?.id===id ? {...r, card:d, printings:Array.isArray(d.printings) ? d.printings : [], pi:window.BinderLookup.firstPrinting(d.printings)} : r);
+    bulkUpd(row.key, r => r.pick?.id===id ? {...r, card:d, printings:Array.isArray(d.printings) ? d.printings : [], pi:0} : r);
   }catch(err){
     if(!live()) return;
     bulkUpd(row.key, r => ({...r, state:"failed", dfail:true, error:err.message || "The card database didn't answer."}));
@@ -5580,6 +5643,7 @@ const spotText = sp => sp.page ? `Page ${sp.page} · Pocket ${sp.slot}` : "";
 function bulkRow(r, i, spot){
   const k = esc(r.key), dis = BULK.adding ? " disabled" : "";
   let info = "", body = "";
+  const every = r.scoped && (r.state==="choose" || r.state==="none") ? `<button type="button" class="btn sm bscan-every" data-bscan="every" data-bscanrow="${k}"${dis}>Look in every set</button>` : "";
   const hit = r.pick ? bulkInfo(r.pick) : null;
   const pic = (r.card?.image) || hit?.thumb || "";
   if(r.state==="reading" || r.state==="searching") body = `<span class="hint" role="status">${r.state==="reading" ? "Reading…" : `Looking for ${esc(r.box || r.queries[0] || "it")}…`}</span>`;
@@ -5589,18 +5653,20 @@ function bulkRow(r, i, spot){
     if(bulkIsBinder()){
       if(!r.printings) body = `<span class="hint" role="status">Getting its printings…</span>`;
       else if(prs.length>1) body = `<label class="sr-only" for="bscanpr${i}">Printing of card ${i+1}</label><select id="bscanpr${i}" data-bscanpr="${k}"${dis}>${prs.map((p,j)=>`<option value="${j}"${j===r.pi?" selected":""}>${esc(p.label ? p.label[0].toUpperCase()+p.label.slice(1) : "Printing")}</option>`).join("")}</select>`;
-      if(r.printings && prs.length>1) body += `<span class="hint">A photo can't tell holo from reverse holo: choose the printing.</span>`;
+      if(r.printings && prs.length>1) body += `<span class="hint">A photo can't tell printings apart: change it if yours isn't this one.</span>`;
       body += `<span class="bscan-spot">${spot ? (spot.page ? `→ ${esc(spotText(spot))}` : `→ ${esc(bulkBinder()?.name || "")}`) : ""}</span>`;
     }
+    if(r.hits.length>1) body += `<button type="button" class="btn sm bscan-change" data-bscan="change" data-bscanrow="${k}" aria-label="Change the match for card ${i+1}"${dis}>Change</button>`;
     if(BS().canCopy(r, bulkIsBinder())) body += `<button type="button" class="btn sm bscan-copy" data-bscancopy="${k}" aria-label="Add another copy of card ${i+1}"${dis}>+1 copy</button>`;
     if(r.copy) body = `<span class="hint">Another copy</span>` + body;
   }
-  else if(r.state==="choose") body = `<span class="hint">${r.hits.length} cards match. Tap yours.</span><span class="bscan-hits">${r.hits.map((h,j)=>{ const x = bulkInfo(h); return `<button type="button" class="bscan-hit" data-bscanpick="${j}" data-bscanrow="${k}"${dis}>${x.thumb?`<img class="thumb" src="${esc(x.thumb)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}<span><b>${esc(x.name)}</b><span class="mono">${esc([x.set, x.no].filter(Boolean).join(" · "))}</span></span></button>`; }).join("")}</span>`;
+  else if(r.state==="choose") body = `<span class="hint">${esc(BS().chooseText(r))}</span><span class="bscan-hits">${r.hits.map((h,j)=>{ const x = bulkInfo(h); return `<button type="button" class="bscan-hit" data-bscanpick="${j}" data-bscanrow="${k}"${dis}>${x.thumb?`<img class="thumb" src="${esc(x.thumb)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}<span><b>${esc(x.name)}</b><span class="mono">${esc([x.set, x.no].filter(Boolean).join(" · "))}</span></span></button>`; }).join("")}</span>${every}`;
   else{
     const msg = r.state==="failed" ? (r.error || "That didn't work.") : r.state==="unread" ? (r.error || window.BinderScan.scanNote({partial:true, why:r.why}) || "Couldn't read the card's number. Type it in the box.") : (r.note || "No card matches. Check the box and search again.");
     body = `<span class="hint err" role="status">${esc(msg)}</span>`;
     if(r.dfail) body += `<button type="button" class="btn sm" data-bscan="again" data-bscanrow="${k}"${dis}>Try again</button>`;
     else body += `<span class="bscan-fix"><label class="sr-only" for="bscanq${i}">Search for card ${i+1}</label><input id="bscanq${i}" data-bscanq="${k}" value="${esc(r.box)}" autocomplete="off" spellcheck="false" enterkeyhint="search"${dis}><button type="button" class="btn sm" data-bscan="retype" data-bscanrow="${k}"${dis}>${r.state==="failed" ? "Try again" : "Search"}</button></span>`;
+    if(r.state==="none") body += every;
   }
   const lead = r.by && r.state!=="unread" ? `<span class="hint">${esc(window.BinderScan.readLead({by:r.by, why:r.why}))}${r.read ? `: ${esc(r.read)}` : ""}</span>` : "";
   return `<li class="bscan-row bscan-${r.state}" data-bscanrow="${k}"><span class="bscan-no">${i+1}</span>${pic ? `<img class="thumb" src="${esc(pic)}" alt="">` : `<span class="thumb"></span>`}<div class="bscan-info">${info}${body}${lead}</div><button type="button" class="btn ghost sm bscan-x" data-bscandel="${k}" aria-label="Remove card ${i+1}"${dis}>✕</button></li>`;
@@ -5730,6 +5796,8 @@ $("#scanRoot").addEventListener("click", e => {
   const x = e.target.closest("[data-bscandel]"); if(x) return bulkRemove(x.dataset.bscandel);
   const cp = e.target.closest("[data-bscancopy]"); if(cp) return bulkCopy(cp.dataset.bscancopy);
   const pk = e.target.closest("[data-bscanpick]"); if(pk) return bulkChoose(pk.dataset.bscanrow, +pk.dataset.bscanpick);
+  const sa = e.target.closest("[data-bscanset-add]"); if(sa) return bulkSetsAdd(sa.dataset.bscansetAdd);
+  const sd = e.target.closest("[data-bscanset-del]"); if(sd) return bulkSetsRemove(sd.dataset.bscansetDel);
   const fl = e.target.closest("[data-flang]"); if(fl) return setFindLang(fl.dataset.flang);
   const a = e.target.closest("[data-bscan]"); if(!a) return;
   const k = a.dataset.bscan;
@@ -5739,7 +5807,23 @@ $("#scanRoot").addEventListener("click", e => {
   if(k==="retype") return bulkRetype(a.dataset.bscanrow);
   if(k==="again"){ bulkUpd(a.dataset.bscanrow, r => ({...r, state:"found", dfail:false, error:""})); bulkRender(); return void bulkPump(); }
   if(k==="camera"){ BULK.hidden = false; return void bulkCamera(BULK.gen); }
+  if(k==="change" || k==="every"){
+    if(BULK.adding) return;
+    bulkUpd(a.dataset.bscanrow, r => k==="every" ? {...BS().widen(r), note:""} : BS().reopen(r));
+    bulkRender(); return void bulkPump();
+  }
 });
+/* The Sets box opens its results as it's focused or typed in; Enter takes the first, Escape or leaving the block closes them. */
+$("#scanRoot").addEventListener("focusin", e => {
+  if(e.target.id!=="bscanSetQ") return;
+  SCANSETS.open = true; bulkSetsRender(); void bulkSetsLoad();
+});
+$("#scanRoot").addEventListener("focusout", e => {
+  const block = e.target.closest?.("#bscanSets");
+  if(block && !block.contains(e.relatedTarget)) bulkSetsOpen(false);
+});
+/* Pressing a result keeps the box focused, so the results are still there for the tap. */
+$("#scanRoot").addEventListener("pointerdown", e => { if(e.target.closest("[data-bscanset-add]")) e.preventDefault(); });
 $("#scanRoot").addEventListener("change", e => {
   if(e.target.matches("[data-scanauto]")) return autoSwitched(e.target, BULK, "#bscanFrame", "#bscanView", bulkLineup, bulkSay);
   if(e.target.matches("[data-bscanfile]")){ const f = e.target.files && e.target.files[0]; try{ e.target.value = ""; }catch(_){} if(f) void bulkFile(f); return; }
@@ -5748,8 +5832,11 @@ $("#scanRoot").addEventListener("change", e => {
 $("#scanRoot").addEventListener("input", e => {
   if(e.target.id==="bscanPage" || e.target.id==="bscanSlot") return bulkStartFromFields();
   if(e.target.matches("[data-bscanq]")) bulkUpd(e.target.dataset.bscanq, r => ({...r, box:e.target.value}));
+  if(e.target.id==="bscanSetQ"){ SCANSETS.open = true; bulkSetsRender(); }
 });
 $("#scanRoot").addEventListener("keydown", e => {
+  if(e.target.closest?.("#bscanSets") && e.key==="Escape" && SCANSETS.open){ e.preventDefault(); e.stopPropagation(); $("#bscanSetQ")?.focus(); bulkSetsOpen(false); return; }
+  if(e.key==="Enter" && e.target.id==="bscanSetQ"){ e.preventDefault(); const first = bulkSetsFound()[0]; if(SCANSETS.open && first) bulkSetsAdd(first.id); return; }
   if(e.key==="Enter" && e.target.matches("[data-bscanq]")){ e.preventDefault(); bulkRetype(e.target.dataset.bscanq); }
 });
 /* Hidden pages turn the camera off (the rows stay); Turn the camera on brings it back. */

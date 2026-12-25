@@ -10,22 +10,55 @@
 
   /* A new row, waiting to be read. */
   function row(key) {
-    return { key, state: "reading", read: "", by: "", why: "", lang: null, queries: [], box: "", hits: [], pick: null, error: "", printings: null, pi: 0 };
+    return { key, state: "reading", read: "", by: "", why: "", lang: null, queries: [], box: "", hits: [], pick: null, error: "", printings: null, pi: 0, number: null, every: false, scoped: false };
   }
 
   /* The row once its card has been read (r is a BinderScan reading: {read, lang, partial, box, queries}). */
   function afterRead(r0, r, by, why) {
-    if (r.partial) return { ...r0, state: "unread", read: r.read || "", by, why: why || "", lang: r.lang || null, box: r.box || "", queries: [], hits: [], pick: null, error: "" };
-    return { ...r0, state: "searching", read: r.read || "", by, why: why || "", lang: r.lang || null, queries: r.queries.slice(), box: r.box || "", hits: [], pick: null, error: "" };
+    if (r.partial) return { ...r0, state: "unread", read: r.read || "", by, why: why || "", lang: r.lang || null, box: r.box || "", number: r.number || null, queries: [], hits: [], pick: null, error: "" };
+    return { ...r0, state: "searching", read: r.read || "", by, why: why || "", lang: r.lang || null, queries: r.queries.slice(), box: r.box || "", number: r.number || null, hits: [], pick: null, error: "" };
   }
 
-  /* The row once its search has answered (ans is BinderScan.firstAnswer's {query, hits, error}). */
-  function afterSearch(r0, ans, max) {
+  /* Of several matches, the index of the plain card when the others are only its pattern versions (the same set and number, and the
+     same name with "(…)" after it); else -1. Never for my own cards, which are copies to choose between. */
+  function plainAt(hits) {
+    if (hits.length < 2 || hits.some(h => h.card || h.set !== hits[0].set || h.number !== hits[0].number)) return -1;
+    return hits.findIndex((p, i) => hits.every((h, j) => i === j || (String(h.name).startsWith(`${p.name} (`) && String(h.name).endsWith(")"))));
+  }
+
+  /* The row once its search has answered (ans is BinderScan.firstAnswer's {query, hits, error}). `scoped`: only the chosen sets
+     were searched, so a match found by its name alone, not by the number read, is offered to tap and never picked. */
+  function afterSearch(r0, ans, max, scoped) {
     const most = max == null ? 6 : max;
-    if (ans.error) return { ...r0, state: "failed", error: ans.error, box: ans.query, hits: [], pick: null };
-    if (!ans.hits.length) return { ...r0, state: "none", box: ans.query, hits: [], pick: null, error: "" };
-    if (ans.hits.length === 1) return { ...r0, state: "found", box: ans.query, hits: ans.hits.slice(), pick: ans.hits[0], error: "" };
-    return { ...r0, state: "choose", box: ans.query, hits: ans.hits.slice(0, most), pick: null, error: "" };
+    const r = { ...r0, scoped: !!scoped };
+    if (ans.error) return { ...r, state: "failed", error: ans.error, box: ans.query, hits: [], pick: null };
+    if (!ans.hits.length) return { ...r, state: "none", box: ans.query, hits: [], pick: null, error: "" };
+    const nameOnly = r.scoped && !!r.number && !ans.query.includes(r.number);
+    const at = nameOnly ? -1 : ans.hits.length === 1 ? 0 : plainAt(ans.hits);
+    if (at >= 0) {
+      const hits = [ans.hits[at], ...ans.hits.filter((_, i) => i !== at)].slice(0, most);
+      return { ...r, state: "found", box: ans.query, hits, pick: hits[0], error: "" };
+    }
+    return { ...r, state: "choose", box: ans.query, hits: ans.hits.slice(0, most), pick: null, error: "" };
+  }
+
+  /* A found row with other matches, back to choosing between them. */
+  function reopen(r0) {
+    if (r0.state !== "found" || r0.hits.length < 2) return r0;
+    return { ...r0, state: "choose", pick: null, card: null, printings: null, pi: 0 };
+  }
+
+  /* The row searched again in every set, this row only: for what was read, or for what's in its box if that was changed. */
+  function widen(r0) {
+    const t = String(r0.box == null ? "" : r0.box).trim();
+    const queries = !t || r0.queries.includes(t) ? r0.queries : [t];
+    return { ...r0, state: "searching", every: true, queries: queries.slice(), hits: [], pick: null, error: "" };
+  }
+
+  /* What a row asking to choose says. */
+  function chooseText(r) {
+    if (r.scoped && r.number && !String(r.box).includes(r.number)) return "The number read isn't in these sets, only the name matches. Tap it if it's yours.";
+    return `${r.hits.length} cards match. Tap yours.`;
   }
 
   /* The row with its i-th match chosen. */
@@ -38,7 +71,7 @@
   function retype(r0, text) {
     const t = String(text == null ? "" : text).trim();
     if (!t) return r0;
-    return { ...r0, state: "searching", queries: [t], box: String(text), hits: [], pick: null, error: "" };
+    return { ...r0, state: "searching", queries: [t], box: String(text), number: null, hits: [], pick: null, error: "" };
   }
 
   /* How many rows there are, are found, are being worked on and need the person. */
@@ -149,5 +182,5 @@
     return `You have no other copy of ${name || "this card"} for sale that isn't already in this trade or scan.`;
   }
 
-  root.BinderScanBatch = { canCopy, copyRow, insertAfter, copyPick, noCopyText, tradeSplit, tradeText, partialText, addedText, MAX, row, afterRead, afterSearch, choose, retype, counts, allReady, pockets, startPocket, addLabel, statusText };
+  root.BinderScanBatch = { canCopy, copyRow, insertAfter, copyPick, noCopyText, tradeSplit, tradeText, partialText, addedText, MAX, row, afterRead, afterSearch, choose, retype, counts, allReady, pockets, startPocket, addLabel, statusText, plainAt, reopen, widen, chooseText };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -115,3 +115,30 @@ describe("a card's printings", () => {
     assert.deepEqual([numberWithTotal('4', 102), numberWithTotal('SWSH050', 307), numberWithTotal('4', null)], ['4/102', 'SWSH050', '4']);
   });
 });
+
+describe('which printing comes first', () => {
+  const td = (variants: TcgdexCard['variants_detailed'], over: Partial<TcgdexCard> = {}): TcgdexCard => ({ id: 'x-1', localId: '1', name: 'X', set: { id: 'x', name: 'X' }, variants_detailed: variants, ...over });
+  const labels = (c: TcgdexCard) => printingsOf(c).map((p) => p.label);
+
+  it('is the plain one, whatever order TCGdex lists them in, priced or not', () => {
+    assert.deepEqual(labels(td([{ type: 'reverse' }, { type: 'holo' }])), ['holo', 'reverse']);
+    assert.deepEqual(labels(td([{ type: 'holo', foil: 'cosmos' }, { type: 'holo' }])), ['holo', 'Cosmos holo']);
+    assert.deepEqual(labels(td([{ type: 'holo' }, { type: 'reverse' }, { type: 'normal' }])), ['regular', 'holo', 'reverse']);
+    assert.deepEqual(printingsOf(td([{ type: 'reverse', pricing: { tcgplayer: { 'reverse-holofoil': { productId: 1, marketPrice: 3 } } } }, { type: 'normal' }])).map((p) => [p.variant, p.tcgplayer?.usd ?? null]), [
+      ['', null],
+      ['Reverse Holo', 3],
+    ]);
+  });
+
+  it('keeps the other variants in their order', () => {
+    const list = [{ type: 'reverse', foil: 'masterball' }, { type: 'reverse' }, { type: 'normal', stamp: ['gamestop'] }, { type: 'holo' }];
+    assert.deepEqual(printingsOf(td(list)).map((p) => p.variant), ['Holo', 'Master Ball', 'Reverse Holo', variantText({ type: 'normal', stamp: ['gamestop'] })]);
+  });
+
+  it('without a variant list, lists no regular printing for a card only priced as holo', () => {
+    const holoOnly: TcgdexCard = { id: 'x-3', localId: '3', name: 'Z', set: { id: 'x', name: 'X' }, pricing: { tcgplayer: { holofoil: { productId: 7, marketPrice: 2 } } } };
+    assert.deepEqual(labels(holoOnly), ['holo']);
+    assert.deepEqual(labels({ ...holoOnly, variants: { normal: true, holo: true } }), ['regular', 'holo']);
+    assert.deepEqual(labels({ ...holoOnly, pricing: null }), ['regular']);
+  });
+});

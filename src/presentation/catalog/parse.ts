@@ -1,3 +1,4 @@
+import { MAX_SCOPE_SETS } from '#domain/catalog/set-scope.ts';
 import { isRecord } from '../http/parse.ts';
 
 // The card lookup and master set routes' input, read by hand from the query string and body.
@@ -30,11 +31,29 @@ export function lookupQuery(query: URLSearchParams): { name: string; number: str
   return { name, number, language, ...(set !== undefined ? { set } : {}), ...(setCode !== undefined ? { setCode } : {}) };
 }
 
-/** GET /api/lookup/search?q=&lang= */
-export function searchQuery(query: URLSearchParams): { query: string; language: 'en' | 'ja' } | null {
+const SET_ID = /^[A-Za-z0-9._-]{1,40}$/;
+
+/** sets=: 1 to MAX_SCOPE_SETS set ids, comma-separated; undefined when absent, null when it isn't that. */
+function setsQuery(query: URLSearchParams): string[] | null | undefined {
+  const raw = queryText(query, 'sets', 1, MAX_SCOPE_SETS * 41);
+  if (typeof raw !== 'string') return raw;
+  const ids = raw.split(',');
+  return ids.length <= MAX_SCOPE_SETS && ids.every((id) => SET_ID.test(id)) ? ids : null;
+}
+
+/** GET /api/lookup/search?q=&lang=&sets= */
+export function searchQuery(query: URLSearchParams): { query: string; language: 'en' | 'ja'; sets?: string[] } | null {
   const q = queryText(query, 'q', 1, 120);
   const language = langQuery(query);
-  return q && language ? { query: q, language } : null;
+  const sets = setsQuery(query);
+  if (!q || !language || sets === null) return null;
+  return { query: q, language, ...(sets ? { sets } : {}) };
+}
+
+/** GET /api/lookup/sets?lang= */
+export function cardSetsQuery(query: URLSearchParams): { language: 'en' | 'ja' } | null {
+  const language = langQuery(query);
+  return language ? { language } : null;
 }
 
 /** GET /api/sealed/sets?lang= */

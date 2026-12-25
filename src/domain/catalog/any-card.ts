@@ -1,6 +1,6 @@
 import { asPrinted, cardNumber, norm, words } from './names.ts';
 import { featuresOf, tcgdexTcgplayer, variantLabel, variantPrices } from './printings.ts';
-import { isPocketSet, setOfCard, type TcgdexBrief, type TcgdexCard, type TcgdexSetBrief, thumbOf } from './tcgdex.ts';
+import { isPocketSet, setOfCard, type TcgdexBrief, type TcgdexCard, type TcgdexSetBrief, type TcgdexVariant, thumbOf } from './tcgdex.ts';
 import { tcgImage } from './tcgplayer.ts';
 
 // Looking up any card, in the ledger or not (Find a card → Any card): searching the card database
@@ -149,11 +149,30 @@ const KINDS = [
   { kind: 'reverse', variant: 'Reverse Holo', label: 'reverse' },
 ] as const;
 
-/** Each TCGdex variant with its own prices; a card without a variant list, its printings' prices. */
+/** Where a variant's type stands among base printings: regular, holo, reverse holo, then any other. */
+const typeRank = (v: TcgdexVariant): number => {
+  const i = KINDS.findIndex((k) => k.kind === v.type);
+  return i < 0 ? KINDS.length : i;
+};
+
+/**
+ * The variants with the base printing first (TCGdex doesn't always list it first) and the others
+ * in TCGdex's order: the one with the fewest patterns and stamps, then regular before holo before
+ * reverse holo.
+ */
+function baseFirst(list: readonly TcgdexVariant[]): readonly TcgdexVariant[] {
+  const base = [...list].sort((a, b) => featuresOf(a).length - featuresOf(b).length || typeRank(a) - typeRank(b))[0];
+  return base ? [base, ...list.filter((v) => v !== base)] : list;
+}
+
+/**
+ * Each TCGdex variant with its own prices; a card without a variant list, its printings' prices.
+ * The base printing is first, priced or not.
+ */
 export function printingsOf(td: TcgdexCard): CardPrinting[] {
   const detailed = td.variants_detailed ?? [];
   if (detailed.length)
-    return detailed.map((v) => {
+    return baseFirst(detailed).map((v) => {
       const p = variantPrices(v);
       const product = p.tcgplayer?.productId ?? (v.thirdParty?.tcgplayer ? String(Math.trunc(v.thirdParty.tcgplayer)) : null);
       return { label: variantLabel(v), variant: variantText(v), tcgplayer: p.tcgplayer, product };
@@ -162,7 +181,7 @@ export function printingsOf(td: TcgdexCard): CardPrinting[] {
     const want = { kind: k.kind, first: false, strict: true };
     const tcgplayer = tcgdexTcgplayer(td, want);
     return { label: k.label, variant: k.variant, tcgplayer, product: tcgplayer?.productId ?? null };
-  }).filter((p, i) => i === 0 || p.tcgplayer);
+  }).filter((p, i, all) => p.tcgplayer || (i === 0 && (td.variants?.normal === true || !all.some((x) => x.tcgplayer))));
 }
 
 /** A card's number as printed with its set size: "4" of 102 → "4/102"; others as they are. */
