@@ -84,7 +84,7 @@ describe('rebuilding past daily prices', () => {
     const { Store } = await import('../../src/infrastructure/json-store/store.ts');
     const { PhotoFiles: Assets } = await import('../../src/infrastructure/photos/photo-files.ts');
     const { AdminFile: Config } = await import('../../src/infrastructure/admin/admin-file.ts');
-    const { PriceUpdater } = await import('../../server/pricing/updater.ts');
+    const { PriceUpdater } = await import('./support/price-updater.ts');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'binder-rebuild-'));
     const store = new Store(dir);
     const config = new Config(dir);
@@ -110,13 +110,13 @@ describe('rebuilding past daily prices', () => {
       ],
     });
     store.set('cards', 'sold', { name: 'Mew', status: 'sold', prices: [day('2026-10-10', { pricecharting: 10, tcgplayer: 20 })] });
-    const preview = u.rebuildPrices(false);
+    const preview = await u.rebuildPrices(false);
     expect(preview).toMatchObject({ method: 'blend', cards: 2, prices: 3, valueBefore: 493.74, valueAfter: 143.79, copy: null });
     expect(preview.biggest[0]).toEqual({ card: 'Pikachu', before: 493.74, after: 143.79 });
     // Nothing saved by a preview.
     expect((store.get('cards', 'a')!.prices as { amount: number }[])[1].amount).toBe(493.74);
     let copied = false;
-    const done = u.rebuildPrices(true, () => ((copied = true), 'db-snapshot-x.json'));
+    const done = await u.rebuildPrices(true, () => ((copied = true), 'db-snapshot-x.json'));
     expect(done).toMatchObject({ prices: 3, copy: 'db-snapshot-x.json' });
     expect(copied).toBe(true);
     const a = Object.fromEntries((store.get('cards', 'a')!.prices as { id: string }[]).map((e) => [e.id, e])) as unknown as Record<string, { amount: number; usd: number; where: string; note: string }>;
@@ -128,9 +128,9 @@ describe('rebuilding past daily prices', () => {
     expect(a.old).toMatchObject({ amount: 70 });
     expect(a.mine).toMatchObject({ amount: 80 });
     // Nothing more to do the second time; switching to Highest changes them again.
-    expect(u.rebuildPrices(false).prices).toBe(0);
+    expect((await u.rebuildPrices(false)).prices).toBe(0);
     config.set({ priceMethod: { method: 'highest', weights: { pricecharting: 50, tcgplayer: 50 }, tolerance: 25 } });
-    u.rebuildPrices(true);
+    await u.rebuildPrices(true);
     const h = Object.fromEntries((store.get('cards', 'a')!.prices as { id: string }[]).map((e) => [e.id, e])) as unknown as Record<string, { usd: number; where: string }>;
     expect(h['2026-10-09']).toMatchObject({ usd: 110, where: 'TCGplayer' });
     expect(h['2026-10-10']).toMatchObject({ usd: 102.71, where: 'PriceCharting' });

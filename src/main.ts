@@ -18,10 +18,9 @@ import { CARD_READER_MODEL_IDS, cardReaderModelFrom } from '#domain/catalog/card
 import { dailyLimitFrom } from '#domain/catalog/photo-reads.ts';
 import { AnthropicApi } from '#infrastructure/catalog/anthropic.ts';
 import { JsonReadCounter } from '#infrastructure/catalog/read-counter-file.ts';
-import { PriceUpdater } from '../server/pricing/updater.ts';
 import { Security } from '../server/security.ts';
 import { every } from '../server/recover.ts';
-import { createAccounts, createAlerts, createApp, createBackups, createCardLookups, createGuests, createLedgerUpkeep } from './compose.ts';
+import { createAccounts, createAlerts, createApp, createBackups, createCardLookups, createGuests, createLedgerUpkeep, createPriceUpdater } from './compose.ts';
 
 const env = process.env;
 const dataDir = path.resolve(env['DATA_DIR'] ?? 'data');
@@ -111,18 +110,18 @@ const cardLookups = cardDatabase ? createCardLookups({ store, database: cardData
 // enter under Administration → Alerts (a file of its own in SECRETS_DIR).
 const alerts = createAlerts({ store, config, password: new FileSecret(secretsDir, 'gmail-app-password'), log, events });
 const checkWatches = () => alerts.checkWatches.execute().catch((err: unknown) => log.error('pricing', `Checking the price watches failed: ${err instanceof Error ? err.message : String(err)}`));
-const updater = new PriceUpdater({ store, assets, log, config, details: cardLookups?.fillCard, catalog, tcgcsv: tcgcsv && new TcgplayerProducts(tcgcsv), tcgcsvJapanese: tcgcsvJapanese && new TcgplayerProducts(tcgcsvJapanese), pricecharting, timeZone: env['TZ'] || 'America/Vancouver', afterPrices: checkWatches });
+const updater = createPriceUpdater({ store, assets, log, config, events, details: cardLookups?.fillCard, catalog, tcgcsv: tcgcsv && new TcgplayerProducts(tcgcsv), tcgcsvJapanese: tcgcsvJapanese && new TcgplayerProducts(tcgcsvJapanese), pricecharting, timeZone: env['TZ'] || 'America/Vancouver', afterPrices: checkWatches });
 updater.noteToken();
 // An update the saved status says is running stopped with the server: say so (a red banner) and let it start again.
-updater.recover();
-updater.startScheduler();
+updater.runs.recover.execute();
+updater.runs.daily.start();
 
 // A crash is written to the log (and a running price update marked as interrupted, with the error)
 // before the server stops; Docker then starts it again.
 const crash = (kind: string) => (err: unknown) => {
   try {
     log.error('app', `The server crashed (${kind}): ${err instanceof Error && err.stack ? err.stack : String(err)}`);
-    updater.crashed(err);
+    updater.runs.interrupt.execute({ cause: 'crash', error: err });
   } finally {
     process.exit(1);
   }
@@ -182,8 +181,8 @@ server.maxHeadersCount = 100;
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => {
-    updater.stopScheduler();
-    updater.shutdown(`The server was stopped (${sig}: a restart or an update)`);
+    updater.runs.daily.stop();
+    updater.runs.interrupt.execute({ cause: 'shutdown', why: `The server was stopped (${sig}: a restart or an update)` });
     cardLookups?.stop();
     security.stop();
     clearInterval(guestSweep);

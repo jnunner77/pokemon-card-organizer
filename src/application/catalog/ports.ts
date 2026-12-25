@@ -8,8 +8,7 @@ import type { Fields } from '#domain/ledger/document.ts';
 import type { ActivityLog } from '../ports.ts';
 
 // What asking the card databases about cards needs from outside: TCGdex and TCGplayer's own
-// catalog, the daily price update (which stays outside the layers until its slice moves), the
-// cards as they change, and time to wait.
+// catalog, the daily price update, the cards as they change, and time to wait.
 
 /**
  * An outside source (the card database, TCGplayer's catalog) didn't answer, or answered with an
@@ -144,6 +143,8 @@ export interface Scheduler {
   pause(ms: number): Promise<void>;
   /** Run `job` once after `ms`, without keeping the server running; returns the function that cancels it. */
   after(ms: number, job: () => void): () => void;
+  /** Run `job` every `ms`, without keeping the server running; returns the function that stops it. */
+  every(ms: number, job: () => void): () => void;
 }
 
 /** The log of work done in the background, which can also fail. */

@@ -15,8 +15,8 @@ const ATTEMPTS = 5;
 /**
  * A unit of work over the JSON store: the work runs against a session (the ledger with its own
  * changes on top), which is saved and sent to open pages as one change only if the work succeeds.
- * Units of work run one at a time; if the ledger changed meanwhile anyway (the daily price update
- * still writes to the store directly), the work runs again on the ledger as it is now, so
+ * Units of work run one at a time; if the ledger changed meanwhile anyway (the price update's
+ * run state is saved to the store directly), the work runs again on the ledger as it is now, so
  * nothing anyone else saved is lost.
  */
 export class StoreUnitOfWork implements UnitOfWork, CurrentSession {

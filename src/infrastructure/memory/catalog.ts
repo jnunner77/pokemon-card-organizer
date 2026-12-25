@@ -168,6 +168,24 @@ export class InstantScheduler implements Scheduler {
     return () => void this.#jobs.delete(id);
   }
 
+  readonly #repeating = new Map<number, { readonly ms: number; readonly job: () => void }>();
+
+  every(ms: number, job: () => void): () => void {
+    const id = this.#next++;
+    this.#repeating.set(id, { ms, job });
+    return () => void this.#repeating.delete(id);
+  }
+
+  /** How often each repeating job runs. */
+  get repeating(): number[] {
+    return [...this.#repeating.values()].map((j) => j.ms);
+  }
+
+  /** Run every repeating job once. */
+  tick(): void {
+    for (const j of [...this.#repeating.values()]) j.job();
+  }
+
   /** The jobs waiting, by how long they were to wait. */
   get waiting(): number[] {
     return [...this.#jobs.values()].map((j) => j.ms);

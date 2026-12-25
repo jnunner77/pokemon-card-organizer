@@ -13,7 +13,7 @@ import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts'
 import { TCGCSV_JAPANESE } from '../../src/infrastructure/catalog/tcgcsv.ts';
 import { withPriceLinks } from './support/price-links.ts';
 import { TcgCsv } from './support/tcgcsv.ts';
-import { NO_TOKEN, PriceUpdater } from '../../server/pricing/updater.ts';
+import { NO_TOKEN, PriceUpdater } from './support/price-updater.ts';
 
 retryPolicy.baseMs = 1;
 
@@ -308,7 +308,7 @@ describe('the daily update for sealed items', () => {
       store.set('cards', 's', withPc());
       const u = updater(net());
       await u.updateCard('s');
-      u.purgePriceCharting(() => {});
+      await u.purgePriceCharting(() => {});
       const c = store.get('cards', 's')!;
       expect(c.pricing).toMatchObject({ id: '111', groupId: 1, pair: null });
       expect(c.prices).toEqual([expect.objectContaining({ usd: 150, where: 'TCGplayer', quotes: { tcgplayer: 150 } })]);
@@ -320,7 +320,7 @@ describe('the daily update for sealed items', () => {
         prices: [{ id: 'p1', type: 'market', amount: 1, currency: 'CAD', date: '2026-10-01', auto: true, usd: 1, where: 'x', quotes: { tcgplayer: 100, pricecharting: 100 } }],
       });
       const u = updater(net());
-      u.rebuildPrices(true);
+      await u.rebuildPrices(true);
       expect(store.get('cards', 's')!.prices).toEqual([expect.objectContaining({ quotes: { tcgplayer: 100, pricecharting: 100 }, usd: 100 })]);
     });
 

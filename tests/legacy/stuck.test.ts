@@ -9,7 +9,7 @@ import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.t
 import { Logger } from '../../src/infrastructure/logging/logger.ts';
 import { PriceCharting } from '../../src/infrastructure/pricing/pricecharting.ts';
 import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
-import { PriceUpdater, type RunProblem, type RunSummary } from '../../server/pricing/updater.ts';
+import { PriceUpdater, type RunProblem, type RunSummary } from './support/price-updater.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
 
 // A price update that the server's restart cut short, that crashed it, or that stopped making

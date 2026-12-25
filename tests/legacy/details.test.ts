@@ -11,7 +11,7 @@ import { similarity } from '../../src/domain/catalog/names.ts';
 import { mapRarity } from '../../src/domain/catalog/rarity.ts';
 import { LookUpCard } from '../../src/application/catalog/look-up-card.ts';
 import { TcgdexCardDatabase } from '../../src/infrastructure/catalog/tcgdex.ts';
-import type { PriceUpdater } from '../../server/pricing/updater.ts';
+import type { PriceUpdater } from './support/price-updater.ts';
 import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
 

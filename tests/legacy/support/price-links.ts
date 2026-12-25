@@ -9,7 +9,7 @@ import type { Store } from '../../../src/infrastructure/json-store/store.ts';
 import { StoreUnitOfWork } from '../../../src/infrastructure/json-store/unit-of-work.ts';
 import { LocalEventBus } from '../../../src/infrastructure/local-event-bus.ts';
 import { priceLinkFailure, type PriceLinkError } from '../../../src/presentation/pricing/errors.ts';
-import type { PriceUpdater } from '../../../server/pricing/updater.ts';
+import type { PriceUpdater } from './price-updater.ts';
 
 const orThrow = <T>(r: { ok: true; value: T } | { ok: false; error: PriceLinkError }): T => {
   if (!r.ok) throw new Error(priceLinkFailure(r.error).message);
