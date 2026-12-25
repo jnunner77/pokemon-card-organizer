@@ -403,6 +403,63 @@ try {
   await p.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
+  // View-only: no control that changes the ledger. The smoke server has sign-in off, so who is asking
+  // is answered here: this checks the page, not the server's refusals.
+  const viewerContext = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+  const v = await viewerContext.newPage();
+  watch(v);
+  await v.route('**/api/auth/me', (route) => route.fulfill({ json: { authEnabled: true, user: { username: 'v', name: 'V', role: 'viewer' } } }));
+  const shelf = { name: 'View shelf', pockets: 9 };
+  if (!(await page.request.put(new URL('api/docs/binders/e2e-view', BASE).href, { data: shelf })).ok()) fail('making the view-only binder');
+  const seen = { binderId: 'e2e-view', page: 1, slot: 1, name: 'Eevee', set: 'Base Set', number: '51/102', condition: 'Near Mint', status: 'binder', prices: [{ type: 'market', amount: 2.5, currency: 'CAD', date: '2026-10-01' }] };
+  if (!(await page.request.put(new URL('api/docs/cards/e2e-eevee', BASE).href, { data: seen })).ok()) fail('adding the view-only card');
+  await v.goto(BASE);
+  await v.getByText('You have view-only access.').waitFor();
+  await v.getByRole('tab', { name: /View shelf/ }).tap();
+  await v.locator('[data-card="e2e-eevee"]').waitFor();
+  const offered = async (selectors) => {
+    for (const s of selectors) if (await v.locator(s).filter({ visible: true }).count()) fail(`a view-only person is offered ${s}`);
+  };
+  await offered(['#btnImport', '#btnCsvImport', '#btnBulkBuy', '#btnNewBinder', '#btnBinderSettings', '#btnScanCards', '#btnAdd', '#btnAddSealed', '#vArrange', '.pchip.new', '[data-empty]', '[data-rename]']);
+  await v.getByRole('tab', { name: /View shelf/ }).tap(); // the open tab opens no editor
+  if (await v.locator('.modal').count()) fail('tapping the open tab opened the binder editor for a view-only person');
+  await v.locator('[data-card="e2e-eevee"]').tap();
+  await v.locator('#cardForm').waitFor();
+  await offered(['#btnSave', '#btnDel', '#btnDup', '#btnQuickSell', '#photoPicker', '#btnMove', '#btnAddPrice', '#btnGpSave', '#btnWatchSave', '[data-pr]', '[data-pedit]']);
+  if (!(await v.locator('#f_name').evaluate((el) => el.readOnly))) fail('a view-only person can type in a card');
+  const sideways = () => v.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if ((await sideways()) > 1) fail('a view-only card on a phone scrolls sideways');
+  await v.locator('.drawer [data-close]').tap();
+  // press and hold still selects, to see what cards are worth together
+  await v.locator('[data-card="e2e-eevee"]').dispatchEvent('pointerdown', { button: 0 });
+  await v.locator('.pickbar').waitFor();
+  await v.locator('[data-card="e2e-eevee"]').dispatchEvent('pointerup');
+  const actions = await v.locator('.pickbar button').evaluateAll((bs) => bs.filter((b) => !b.dataset.pickall && b.id !== 'pickCancel').map((b) => b.id));
+  if (actions.length) fail(`a view-only selection offers ${actions.join(', ')}`);
+  await v.locator('#pickCancel').tap();
+  await v.locator('#btnSettings').tap();
+  await v.locator('#sSignOut').waitFor();
+  await offered(['#sSave', '#sBackup', '#s_rate']);
+  if ((await v.locator('#sSignOut').evaluate((b) => typeof b.onclick)) !== 'function') fail('Sign out does nothing for a view-only person');
+  if ((await sideways()) > 1) fail('view-only settings on a phone scroll sideways');
+  await viewerContext.close();
+  for (const doc of ['cards/e2e-eevee', 'binders/e2e-view']) if (!(await page.request.delete(new URL(`api/docs/${doc}`, BASE).href)).ok()) fail(`removing ${doc}`);
+
+  // Asking who is looking fails once: the page says so, offers no changes, and asks again.
+  const flakyContext = await browser.newContext({ viewport: { width: 375, height: 740 }, hasTouch: true, isMobile: true });
+  const f = await flakyContext.newPage();
+  watch(f);
+  let asked = 0;
+  await f.route('**/api/auth/me', (route) => (asked++ ? route.continue() : route.fulfill({ status: 503, json: { error: 'Try later' } })));
+  await f.goto(BASE);
+  const unknown = f.getByText("Couldn't check what your account may change");
+  await unknown.waitFor();
+  if (await f.locator('#btnImport').isVisible()) fail('editing was offered before the page knew who is looking');
+  if ((await f.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) > 1) fail('the account banner makes the phone layout scroll sideways');
+  await unknown.waitFor({ state: 'detached', timeout: 5000 });
+  await f.locator('#btnImport').waitFor({ state: 'visible', timeout: 5000 });
+  await flakyContext.close();
+
   // Guests: list a card for sale, turn guest viewing on, and look at it from the QR code's link on a phone.
   const showBinder = { name: 'Show binder', pockets: 9 };
   const made = await page.request.put(new URL('api/docs/binders/e2e-guest', BASE).href, { data: showBinder });
