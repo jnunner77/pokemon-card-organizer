@@ -223,10 +223,10 @@ export function createExpressApp(o: AppOptions) {
   // sessions, API tokens and guests under Administration, the ledger itself, sorting binders and
   // moving cards, photos, full backups and the kept copies, Administration's overview, price
   // settings, PriceCharting token, problems and logs, the pages' error reports, card details from
-  // the card database, Find a card → Any card, master sets, and a card's price links. Express still runs the request
-  // pipeline (it asks the layered code who is calling, and applies the rate limits, heavy ones for
-  // backups, restores, Fill in missing details and master sets); the routes check what the caller
-  // may do.
+  // the card database, Find a card → Any card, master sets, and a card's price links. Express still
+  // runs the request pipeline (it asks the layered code who is calling, and applies the rate limits,
+  // heavy ones for backups, restores, Fill in missing details and master sets); the routes check what
+  // the caller may do.
   api.use(bridge(layered.api));
 
   // Live updates: every change is pushed to every open page, until the session ends.
