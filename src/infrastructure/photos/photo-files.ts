@@ -5,8 +5,8 @@ import { EXTENSIONS, isPhotoId, PHOTO_TYPES, type PhotoType, photoType } from '#
 import type { TrashedPhoto } from '#domain/photos/trash.ts';
 
 // Card photos, one file each under <data>/assets, named <id>.<ext>; deleted ones in
-// <data>/assets/.trash (domain/photos/trash.ts says how long they stay). The Express code still
-// uses these methods directly until its slices move; the layers use FilePhotoStore.
+// <data>/assets/.trash (domain/photos/trash.ts says how long they stay). The layers use
+// FilePhotoStore, and the price update's pictures (pricing/card-picture-files.ts).
 
 const FILE = /^([a-f0-9]{32})\.(jpg|png|webp|gif)$/;
 

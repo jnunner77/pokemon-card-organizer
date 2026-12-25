@@ -1391,8 +1391,10 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   what a lookup fills and records on the card, which cards want one, searching any card, and master
   sets: each card's variants, promo printings, the printings only TCGplayer lists and the
   placeholder cards), prices (`pricing/`: which product on a price site is a card, what TCGdex's,
-  TCGplayer's and PriceCharting's answers mean for it, graded prices, prices that disagree, and what
-  choosing a product changes on a card), and open trades (`open-trades/`: a trade being put together, its customer
+  TCGplayer's and PriceCharting's answers mean for it, graded prices, prices that disagree, what
+  choosing a product changes on a card, how one card is priced and which picture it gets, a day's
+  automatic entries and thinning old ones, the run's progress and problems, leaving a failing site
+  alone, rebuilding past prices and removing PriceCharting's data), and open trades (`open-trades/`: a trade being put together, its customer
   and both sides, the lowest free number of 1 to 10, at most 10 open, and a version that rises
   with every change). No Node APIs; time is passed in.
 - `src/application/`: one use case per action (`ledger/`: save, merge or delete a document, change
@@ -1410,7 +1412,10 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   every card in (Fill in missing details), a new or changed card filling itself in and the watch
   that queues them one at a time, the look-up-again after an update, search and show any card, and
   list, preview and make master sets; `pricing/`: search for a card's product, choose one (or turn
-  pricing or a price site off), price a card now, with ports for the price sources, their failures
+  pricing or a price site off), price a card now, and the daily price and picture update: run it
+  (and the daily check that starts it), stop it, notice it stalled, write down a restart or crash
+  and recover from one, dismiss its problem, read its log, rebuild past prices, remove
+  PriceCharting's data and price any card today, with ports for the price sources, their failures
   as data and TCGplayer's catalog asked about cards; `open-trades/`: list, save and discard open trades), ports for the clock, the unit of work, events, the server log
   (`logging.ts`, used by every layer above the domain), the photo store, the kept copies, password
   hashing, random secrets, the account and guest files, the QR code, admin.json, the token file, the
@@ -1428,17 +1433,18 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   token file, status.txt, offsite.json and the disk (`admin/`), the server log with its daily files
   (`logging/logger.ts`), email through Gmail's SMTP server with Node's own TLS (`alerts/smtp-mailer.ts`), random secrets (`node-secrets.ts`), TCGdex over its API and tcgcsv.com
   (`catalog/`, each remembering its answers for a while), requests to other sites with retries
-  (`http/get.ts`, which the price update uses too), the cards' changes from the store
+  (`http/get.ts`), the cards' changes from the store
   (`json-store/card-changes.ts`), Node's timers (`node-scheduler.ts`), the price sources (`pricing/`:
   PriceCharting's API, its guard and price guide download, TCGdex's prices, the Bank of Canada's
-  rate, and `public/blend.js` run as the server's price method), and in-memory versions for
+  rate, cards' official pictures, and `public/blend.js` run as the server's price method), and in-memory versions for
   tests (`memory/`; wrong-password counts and the setup code are only ever kept in memory).
 - `src/presentation/`: the ledger's, photos', backups', sign-in and people's, guests',
   Administration's and the card lookups' routes (`ledger/`, `photos/`, `backups/`, `accounts/`,
   `guests/`, `admin/`: the overview, prices and PriceCharting token, problems, logs and the pages'
   error reports; `alerts/`: Administration → Alerts; `catalog/`: card details, Fill in missing details, Any card and master sets, all
   answering 503 when `CARD_LOOKUPS=off`; `pricing/`: a card's price links, `/api/pricing/search`,
-  `/api/pricing/link/:id` and `/api/pricing/refresh/:id`) on `node:http`, with hand-written checks
+  `/api/pricing/link/:id` and `/api/pricing/refresh/:id`; and the update's: `/api/pricing/run`,
+  `/stop`, `/dismiss` and `/log`, `/api/admin/pricing/rebuild` and `/purge-pricecharting`) on `node:http`, with hand-written checks
   of each request and an exhaustive switch from error codes to HTTP statuses; the guest page's live
   updates (`guests/feed.ts`). Open trades (`open-trades/`) are for editors and administrators
   only (view-only people get 403, signed-out visitors and guests 401): `GET /api/open-trades` lists
@@ -1450,21 +1456,15 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   administrators on `/api/events` as `{"type":"openTrade","id":…,"trade":{…}|null}`.
 - `src/compose.ts` wires the layers together and `src/main.ts` starts the server, building the
   store and the rest it hands over: within `src/`, they are the only files that know the concrete
-  classes. `scripts/import-backup.ts` restores through the same use case as the page. The Express
-  code in `server/` still uses the store and the photo files directly until its slices move.
+  classes. `scripts/import-backup.ts` restores through the same use case as the page.
 
 Everything else still runs on the Express code in `server/`, which hands those routes to the layered
 code, and moves into the layers one slice at a time. Express still runs the request pipeline: it
 asks `IdentifyCaller` and `IdentifyGuest` who is calling, decides which pages need signing in, and
 applies the rate limits (not to signed-in administrators).
 
-- `server/pricing/`: `any-card.ts` (any card's prices today, for Find a card → Any card) and
-  `updater.ts` (the daily run, per-card updates and the PriceCharting purge). They use the domain's
-  rules (`src/domain/catalog/`, `pricing/`) and the layers' adapters (`src/infrastructure/http/`,
-  `catalog/`, `pricing/`).
-- `server/`: `security.ts` (rate limits and blocks), `app.ts` (the request pipeline and the rest of
-  the HTTP API: price updates, rebuilding past prices, the PriceCharting purge and Administration →
-  Security).
+- `server/`: `security.ts` (rate limits and blocks) and `app.ts` (the request pipeline, the live
+  updates, the pages and Administration → Security).
 - `public/`: `admin.html`/`admin.js` (Administration), `login.html`/`login.js` (sign-in),
   `guest.html`/`guest.js` (the guest page).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in

@@ -8,8 +8,7 @@ import type { Fields } from '#domain/ledger/document.ts';
 import type { ActivityLog } from '../ports.ts';
 
 // What asking the card databases about cards needs from outside: TCGdex and TCGplayer's own
-// catalog, the daily price update (which stays outside the layers until its slice moves), the
-// cards as they change, and time to wait.
+// catalog, the daily price update, the cards as they change, and time to wait.
 
 /**
  * An outside source (the card database, TCGplayer's catalog) didn't answer, or answered with an
