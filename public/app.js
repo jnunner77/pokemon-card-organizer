@@ -114,6 +114,7 @@ function toast(msg, action){
   if(action) r.querySelector(".toastbtn").onclick = () => { clearTimeout(toastT); r.innerHTML = ""; action.run(); };
   toastT = setTimeout(()=> r.innerHTML="", action ? 12000 : 2600);
 }
+function clearToast(){ clearTimeout(toastT); $("#toastRoot").innerHTML = ""; }
 function writeErr(e){
   const code = e && e.code;
   if(code==="quota_exceeded") return toast("The ledger is full. Delete some cards to add more.");
@@ -753,7 +754,10 @@ async function guestPriceRun(job){
 /* One request per card for an action on many cards (public/bulk.js): a counter in a dialog that can't be
    closed until it's done. All saved: it closes and finish gets the ids. Otherwise it stays, with the cards
    left still selected, to try just those again.
-   job: {title, ids, save(id), finish(savedIds), words?, partial?(savedIds, leftCount), after?(savedIds), keepPick?} */
+   job: {title, ids, save(id), finish(savedIds), words?, partial?(savedIds, leftCount), after?(savedIds), keepPick?,
+   concurrency? (how many at a time), form? (the dialog it came from: when nothing saved, "Back" returns to it),
+   back?() (after the form is back), left?(savedIds, leftIds) (closed with cards unsaved)} */
+let bulkLeft = null; // what closing a dialog with cards unsaved does (leaveModal)
 async function bulkRun(job){
   const B = window.BinderBulk;
   if(!S.db) return toast("Saving isn't available in this view.");
@@ -765,7 +769,7 @@ async function bulkRun(job){
   job = {...job, total: job.total ?? job.ids.length};
   const savedBefore = job.savedBefore || 0;
   // an earlier toast's Undo mustn't be tapped mid-run
-  clearTimeout(toastT); $("#toastRoot").innerHTML = "";
+  clearToast(); bulkLeft = null;
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="bulkTitle" aria-busy="true" tabindex="-1">
     <h2 id="bulkTitle">${esc(job.title)}</h2>
     <p class="lead" id="bulkProg" role="status" aria-live="polite">${esc(B.progressText(savedBefore, job.total, job.words))}</p>
@@ -773,7 +777,7 @@ async function bulkRun(job){
   </div></div>`;
   lockPage();
   $("#modalRoot .mcard").focus();
-  const res = await B.run(job.ids, job.save, {onProgress: n => { const p = $("#bulkProg"); if(p) p.textContent = B.progressText(savedBefore + n, job.total, job.words); }});
+  const res = await B.run(job.ids, job.save, {concurrency:job.concurrency, onProgress: n => { const p = $("#bulkProg"); if(p) p.textContent = B.progressText(savedBefore + n, job.total, job.words); }});
   if(job.after){ try{ await job.after(res.saved); }catch(e){ console.error(e); } }
   const done = [...before, ...res.saved], again = B.retryJob(job, res);
   if(!again){ leave(); return job.finish(done); }
@@ -784,8 +788,14 @@ async function bulkRun(job){
   if(S.pick && !job.keepPick) S.pick = new Set(again.left);
   S.pickConfirm = false; S.kb = null; renderMain();
   job.partial?.(done, again.left.length);
+  const toForm = !done.length && !!job.form;
+  bulkLeft = () => {
+    closeModal();
+    if(toForm){ $("#modalRoot").append(job.form); job.back?.(); }
+    else job.left?.(done, again.left);
+  };
   const close = $("#bulkClose"), retry = $("#bulkAgain");
-  if(close) close.hidden = false;
+  if(close){ close.hidden = false; close.textContent = toForm ? "Back" : "Close"; }
   if(retry){ retry.hidden = false; retry.textContent = `Try the ${again.left.length} again`; retry.onclick = () => void bulkRun({...again.job, done}); retry.focus(); }
 }
 /* Watch: the same buy and sell prices for every selected card (the touch screen way to watch several) */
@@ -907,7 +917,7 @@ function quickSellModal(ids){
   read(); setTimeout(()=> card.querySelector("[data-qsamt]")?.focus(), 30);
 }
 async function doQuickSell(card, bundleOpts){
-  const go = $("#qs_go"); if(go.disabled) return; go.disabled = true;
+  if($("#qs_go").disabled) return;
   const cur = $("#qs_cur").value, date = $("#qs_date").value || today(), where = window.BinderWhere.read($("#qs_where"), $("#qs_where_custom"));
   const rowsIn = [...card.querySelectorAll("[data-qs]")];
   const bundle = bundleOpts ? {id:rid(), total:Math.round(bundleOpts.total*100)/100, currency:cur, count:rowsIn.length, split:bundleOpts.split} : null;
@@ -922,33 +932,46 @@ async function doQuickSell(card, bundleOpts){
     const sale = window.BinderSales.record({amount, currency:cur, soldCAD, cost:cb.cost, basis:cb.basis, date, where, at, priceId:pid, from:{binderId:c.binderId||null, page:c.page||null, slot:c.slot||null}, bundle});
     jobs.push({c, sale, ops:{add:[price], fields:{status:"sold", binderId:null, page:null, slot:null, sale, updatedAt:nowISO()}}});
   });
-  if(!jobs.length || (bundle && jobs.length!==rowsIn.length)){ go.disabled=false; return; }
-  const res = await Promise.allSettled(jobs.map(j => S.db.doc("cards/"+j.c.id).prices(j.ops)));
-  const ok = jobs.filter((_,i)=>res[i].status==="fulfilled"), failed = jobs.length-ok.length;
-  if(failed){ const err = res.find(r=>r.status==="rejected")?.reason; console.error(err); if(!ok.length){ go.disabled=false; writeErr(err); return; } }
-  closeModal(); if(S.pick) endPick(); if(ok.some(j=>j.c.id===S.sel)) closeDrawer();
-  const prof = ok.reduce((t,j)=>t+(j.sale.profit??0),0), anyProf = ok.some(j=>j.sale.profit!=null);
-  const what = bundle ? `Sold ${ok.length} cards together for ${money(toCAD({amount:bundle.total, currency:cur}))}` : ok.length===1 ? `Sold ${ok[0].c.name||"card"} for ${money(ok[0].sale.soldCAD)}` : `Sold ${ok.length} cards`;
-  toast(`${what}${anyProf?` · profit ${signed(prof)}`:""}${failed?`. ${failed} didn't save.`:""}`);
-  render();
+  if(!jobs.length || (bundle && jobs.length!==rowsIn.length)) return;
+  const byId = new Map(jobs.map(j => [j.c.id, j]));
+  return bulkRun({title:`Quick sell ${jobs.length} card${jobs.length===1?"":"s"}`, ids:[...byId.keys()],
+    words:{doing:"Selling", did:"Sold", not:"didn't save"}, form:$("#modalRoot").firstElementChild,
+    save: id => S.db.doc("cards/"+id).prices(byId.get(id).ops),
+    after: saved => { if(saved.includes(S.sel)) closeDrawer(); },
+    finish: saved => {
+      const ok = saved.map(id => byId.get(id));
+      const prof = ok.reduce((t,j)=>t+(j.sale.profit??0),0), anyProf = ok.some(j=>j.sale.profit!=null);
+      const what = bundle ? `Sold ${ok.length} cards together for ${money(toCAD({amount:bundle.total, currency:cur}))}` : ok.length===1 ? `Sold ${ok[0].c.name||"card"} for ${money(ok[0].sale.soldCAD)}` : `Sold ${ok.length} cards`;
+      toast(`${what}${anyProf?` · profit ${signed(prof)}`:""}`);
+      render();
+    },
+    left: () => render()});
 }
-/* a bundle's cards all go back, one after another so each finds its old pocket or the next free one */
-async function undoBundle(bid){
-  const ids = S.cards.filter(c => c.sale?.bundle?.id===bid).map(c=>c.id);
-  let ok = 0;
-  for(const id of ids) if(await undoSale(id, true)) ok++;
-  toast(ok===ids.length ? `The ${ok} cards from the bundle are back` : `${ok} of ${ids.length} cards are back. Try Undo again for the rest.`);
+/* Sales put back, one card after another so each finds its old pocket or the next free one (a bundle: all its cards) */
+function undoSales(ids, bundle){
+  if(!ids.length) return;
+  return bulkRun({title:`Undo the sale of ${ids.length} card${ids.length===1?"":"s"}`, ids, keepPick:true, concurrency:1,
+    words:{doing:"Putting back", did:"Put back", not:"weren't put back"},
+    save: async id => {
+      const c = S.cards.find(x=>x.id===id);
+      if(!c) throw Object.assign(new Error("That card was deleted"), {code:"not_found"});
+      if(!c.sale) return; // already back
+      // the pocket is worked out here, so trying again looks again
+      const f = c.sale.from || {};
+      let loc = {binderId:null, page:null, slot:null};
+      if(f.binderId && binderById(f.binderId)){ loc = f.page && f.slot && fitsIn(f.binderId, f.page, f.slot, c) ? {binderId:f.binderId, page:f.page, slot:f.slot} : {binderId:f.binderId, ...firstFree(f.binderId)}; }
+      // An older sale may not name its price entry: then only the card comes back.
+      await S.db.doc("cards/"+id).prices({remove:c.sale.priceId ? [c.sale.priceId] : [], fields:{...loc, status:"binder", sale:null, updatedAt:nowISO()}});
+    },
+    finish: saved => {
+      if(bundle) toast(`The ${saved.length} cards from the bundle are back`);
+      else{ const c = S.cards.find(x=>x.id===saved[0]); if(c) toast(c.binderId ? `${c.name||"Card"} is back in ${locText(c)}` : `${c.name||"Card"} is back under Not in a binder`); }
+      render();
+    },
+    left: () => render()});
 }
-async function undoSale(id, quiet){
-  const c = S.cards.find(x=>x.id===id); if(!c || !c.sale) return false;
-  const f = c.sale.from || {};
-  let loc = {binderId:null, page:null, slot:null};
-  if(f.binderId && binderById(f.binderId)){ loc = f.page && f.slot && fitsIn(f.binderId, f.page, f.slot, c) ? {binderId:f.binderId, page:f.page, slot:f.slot} : {binderId:f.binderId, ...firstFree(f.binderId)}; }
-  // An older sale may not name its price entry: then only the card comes back.
-  if(!(await changePrices(id, {remove:c.sale.priceId ? [c.sale.priceId] : []}, {...loc, status:"binder", sale:null}))) return false;
-  if(!quiet) toast(loc.binderId ? `${c.name||"Card"} is back in ${locText(loc)}` : `${c.name||"Card"} is back under Not in a binder`);
-  return true;
-}
+function undoBundle(bid){ return undoSales(S.cards.filter(c => c.sale?.bundle?.id===bid).map(c=>c.id), true); }
+function undoSale(id){ return undoSales(S.cards.filter(c => c.id===id && c.sale).map(c=>c.id), false); }
 
 /* ---------- bulk buy ----------
    Cards bought together (16 at a card show): each typed by name and number, matched to its
@@ -977,7 +1000,7 @@ const bbNames = () => [...new Set(ledgerCards().filter(c => held(c) && c.placeho
 /* Closes the dialog; after a purchase is recorded, its Undo stays on in a toast. */
 function bbClose(){
   const done = BB?.done?.ok; BB = null; closeModal();
-  if(done?.length) toast(`${done.length} card${done.length===1?"":"s"} bought`, {label:"Undo", run:()=>void bulkBuyUndo(null, done)});
+  if(done?.length) toast(`${done.length} card${done.length===1?"":"s"} bought`, {label:"Undo", run:()=>void bulkBuyUndo(done)});
 }
 /* Before an unfinished bulk buy would be thrown away: true when nothing is typed, or the person says so. */
 const bbDiscardOk = () => !bbTyped() || confirm("Discard this bulk buy? Nothing you entered is saved yet.");
@@ -985,7 +1008,7 @@ function bulkBuyModal(){
   if(!S.db) return toast("Saving isn't available in this view.");
   if(!canEdit()) return toast("You have view-only access.");
   // starts on the binder or case you're in; All binders and cases from anywhere else
-  BB = {rows:[bbRow()], tax:"", res:[], done:null, busy:false, scope:curBinder()?.id || ""};
+  BB = {rows:[bbRow()], tax:"", res:[], done:null, scope:curBinder()?.id || ""};
   $("#modalRoot").innerHTML = `<div class="modal"><div class="mcard bb-card" id="bb_card" role="dialog" aria-modal="true" aria-labelledby="bbTitle">
     <h2 id="bbTitle">Bulk buy</h2>
     <div id="bb_body">
@@ -1019,10 +1042,8 @@ function bulkBuyModal(){
   card.addEventListener("click", e => {
     const t = e.target;
     const rm = t.closest("[data-bbdel]"); if(rm){ const i = BB.rows.findIndex(r=>r.key===rm.dataset.bbdel); if(i>=0){ BB.rows.splice(i,1); bbRows(); bbRefresh(); } return; }
-    if(t.closest("#bb_cancel")){ if(!BB?.busy && bbDiscardOk()){ BB = null; closeModal(); } return; }
-    if(t.closest("#bb_go")) return void bulkBuySave();
-    if(t.closest("#bb_undo")) return void bulkBuyUndo(t.closest("#bb_undo"));
-    if(t.closest("#bb_close")) bbClose();
+    if(t.closest("#bb_cancel")){ if(bbDiscardOk()){ BB = null; closeModal(); } return; }
+    if(t.closest("#bb_go")) void bulkBuySave();
   });
   card.addEventListener("keydown", e => {
     if(e.key!=="Enter" || !e.target.matches("input")) return;
@@ -1093,21 +1114,18 @@ function bbRefresh(){
   $("#bb_total").innerHTML = fill + flagged + choose + incomplete === 0 ? `<span class="hint">Start with the first card's name and number.</span>`
     : `<span>Subtotal <b>${esc(money(sub,cur))}</b></span><span>Tax <b>${esc(money(tax,cur))}</b>${rate}</span><span>Total <b>${esc(money(sub+tax,cur))}</b></span>${flagged?`<span class="warn-text">${flagged} flagged: not entered</span>`:""}${why.length?`<span class="warn-text">To record it, ${why.join(", ")}</span>`:""}`;
   const go = $("#bb_go");
-  go.disabled = BB.busy || !fill || why.length > 0;
-  go.textContent = BB.busy ? "Recording…" : fill ? `Record ${fill} card${fill===1?"":"s"}` : "Record purchase";
+  go.disabled = !fill || why.length > 0;
+  go.textContent = fill ? `Record ${fill} card${fill===1?"":"s"}` : "Record purchase";
 }
 /* Several printings fit (a reverse holo, a Poké Ball pattern, or the same number in two sets): pick one. */
 function bbPicker(m, r, picked){
   const label = p => [p.card.set || p.card.setCode, p.card.number, p.card.variant || "Regular", p.card.language && p.card.language!=="English" ? p.card.language : "", locShort(p.card) + (p.free>1?` (${p.free} free)`:"")].filter(Boolean).join(" · ");
   return `<label class="bb-pick${picked?" picked":""}"><span class="hint">${picked ? "Which one" : `${m.printings.length} placeholders fit. Which one did you buy?`}</span><select data-bbpick aria-label="Which ${esc(r.name)} you bought">${picked?"":`<option value="">Pick one…</option>`}${m.printings.map(p=>`<option value="${esc(p.key)}" ${p.key===m.pick?"selected":""}>${esc(label(p))}</option>`).join("")}</select></label>`;
 }
-async function bulkBuySave(){
-  if(!BB || BB.busy) return;
+function bulkBuySave(){
+  if(!BB || BB.done) return;
   bbRefresh();
-  const go = $("#bb_go"); if(go.disabled) return;
-  BB.busy = true; go.disabled = true; go.textContent = "Recording…";
-  const form = [$("#bb_list"), $("#bb_card .bb-opts"), $("#bb_card .bb-scope")]; // nothing changes while it's being recorded
-  form.forEach(el => { el.inert = true; });
+  if($("#bb_go").disabled) return;
   const cur = $("#bb_cur").value, date = $("#bb_date").value || today(), where = window.BinderWhere.read($("#bb_where"), $("#bb_where_custom"));
   const {count, tax, buy, flagged} = window.BinderBulkBuy.plan(BB.rows, BB.res, BB.tax);
   const jobs = [];
@@ -1117,34 +1135,51 @@ async function bulkBuySave(){
     const price = {id:rid(), at:nowISO(), type:"paid", amount:b.cost, currency:cur, date, where, note};
     jobs.push({c, price, ops:{add:[price], fields:{placeholder:false, updatedAt:nowISO()}}});
   }
-  const res = await Promise.allSettled(jobs.map(j => S.db.doc("cards/"+j.c.id).prices(j.ops)));
-  const ok = jobs.filter((_,i)=>res[i].status==="fulfilled"), failed = jobs.filter((_,i)=>res[i].status==="rejected");
-  BB.busy = false; form.forEach(el => { el.inert = false; });
-  if(!ok.length){ writeErr(res.find(x=>x.status==="rejected")?.reason); bbRefresh(); return; }
-  BB.done = {ok:ok.map(j=>({id:j.c.id, priceId:j.price.id})), failed:failed.map(j=>j.c.name||"Card")};
-  const paid = ok.reduce((t,j)=>t+j.price.amount,0);
-  const what = `${ok.length} card${ok.length===1?"":"s"} bought for ${money(paid,cur)}: ${ok.length===1?"its placeholder is":"their placeholders are"} owned now`;
-  if(!flagged.length && !failed.length){
-    const done = BB.done.ok; BB = null; closeModal();
-    toast(what, {label:"Undo", run:()=>void bulkBuyUndo(null, done)});
-    return render();
-  }
-  $("#bb_body").innerHTML = `<p class="lead"><b>${esc(what)}.</b></p>
-    ${failed.length?`<p class="bb-flag">${failed.length} didn't save: ${esc(BB.done.failed.join(", "))}. Try them again in a new bulk buy.</p>`:""}
-    ${flagged.length?`<p>${flagged.length===1?"This card wasn't":`These ${flagged.length} cards weren't`} entered.${flagged.some(f=>f.reason==="elsewhere")?" A card whose placeholder is somewhere else can be filled by another bulk buy with that binder (or All binders and cases) under Look in.":""}${flagged.some(f=>f.reason!=="elsewhere")?" A card with no placeholder to fill can be added with <i>+ Add card</i> if you're keeping it.":""}</p>
-    <ul class="bb-flagged">${flagged.map(f=>`<li><b>${esc(f.name)}</b> <span class="mono">${esc(f.number)}</span>${f.price!=null?` · <span class="mono">${esc(money(f.price,cur))}</span>`:""}<span class="hint">${esc(bbFlag(f, true))}</span></li>`).join("")}</ul>`:""}`;
-  $("#bb_foot").innerHTML = `<button class="btn" type="button" id="bb_undo">Undo</button><button class="btn primary" type="button" id="bb_close">Done</button>`;
-  render();
+  const byId = new Map(jobs.map(j => [j.c.id, j]));
+  /* after the run: the toast with Undo, or what wasn't entered or didn't save, in the dialog */
+  const bbResult = (savedIds, leftIds) => {
+    const ok = savedIds.map(id => byId.get(id)), failed = leftIds.map(id => byId.get(id).c.name||"Card");
+    const done = ok.map(j=>({id:j.c.id, priceId:j.price.id}));
+    const paid = ok.reduce((t,j)=>t+j.price.amount,0);
+    const what = `${ok.length} card${ok.length===1?"":"s"} bought for ${money(paid,cur)}: ${ok.length===1?"its placeholder is":"their placeholders are"} owned now`;
+    if(!flagged.length && !failed.length){
+      BB = null;
+      toast(what, {label:"Undo", run:()=>void bulkBuyUndo(done)});
+      return render();
+    }
+    BB.done = {ok:done};
+    $("#modalRoot").innerHTML = `<div class="modal"><div class="mcard bb-card" id="bb_card" role="dialog" aria-modal="true" aria-labelledby="bbTitle">
+      <h2 id="bbTitle">Bulk buy</h2>
+      <div id="bb_body"><p class="lead"><b>${esc(what)}.</b></p>
+      ${failed.length?`<p class="bb-flag">${failed.length} didn't save: ${esc(failed.join(", "))}. Try them again in a new bulk buy.</p>`:""}
+      ${flagged.length?`<p>${flagged.length===1?"This card wasn't":`These ${flagged.length} cards weren't`} entered.${flagged.some(f=>f.reason==="elsewhere")?" A card whose placeholder is somewhere else can be filled by another bulk buy with that binder (or All binders and cases) under Look in.":""}${flagged.some(f=>f.reason!=="elsewhere")?" A card with no placeholder to fill can be added with <i>+ Add card</i> if you're keeping it.":""}</p>
+      <ul class="bb-flagged">${flagged.map(f=>`<li><b>${esc(f.name)}</b> <span class="mono">${esc(f.number)}</span>${f.price!=null?` · <span class="mono">${esc(money(f.price,cur))}</span>`:""}<span class="hint">${esc(bbFlag(f, true))}</span></li>`).join("")}</ul>`:""}</div>
+      <div class="mfoot" id="bb_foot"><button class="btn" type="button" id="bb_undo">Undo</button><button class="btn primary" type="button" id="bb_close">Done</button></div>
+    </div></div>`;
+    $("#bb_undo").onclick = () => { const bought = BB.done.ok; BB = null; void bulkBuyUndo(bought); };
+    $("#bb_close").onclick = () => bbClose();
+    render();
+  };
+  // BB stays while it saves, so "Back" finds the rows and leaving the page still asks
+  return bulkRun({title:`Bulk buy: ${jobs.length} card${jobs.length===1?"":"s"}`, ids:[...byId.keys()], keepPick:true,
+    words:{doing:"Recording", did:"Recorded", not:"didn't save"}, form:$("#modalRoot").firstElementChild,
+    back: bbRefresh,
+    save: id => S.db.doc("cards/"+id).prices(byId.get(id).ops),
+    finish: saved => bbResult(saved, []),
+    left: bbResult});
 }
 /* Puts the cards back as placeholders and takes their bulk-buy price off. */
-async function bulkBuyUndo(btn, list){
-  const done = list || BB?.done?.ok; if(!done?.length) return;
-  if(btn) btn.disabled = true;
-  const res = await Promise.allSettled(done.map(d => { const c = S.cards.find(x=>x.id===d.id); return c ? S.db.doc("cards/"+c.id).prices({remove:[d.priceId], fields:{placeholder:true, updatedAt:nowISO()}}) : Promise.reject(new Error("gone")); }));
-  const ok = res.filter(r=>r.status==="fulfilled").length;
-  if(btn){ BB = null; closeModal(); }
-  toast(ok===done.length ? `Undone: ${ok} card${ok===1?" is a placeholder":"s are placeholders"} again` : `${ok} of ${done.length} undone. Switch the rest back to Placeholder by hand.`);
-  render();
+function bulkBuyUndo(list){
+  if(!list?.length) return;
+  const byId = new Map(list.map(d => [d.id, d]));
+  return bulkRun({title:`Undo the bulk buy of ${list.length} card${list.length===1?"":"s"}`, ids:[...byId.keys()], keepPick:true,
+    words:{doing:"Putting back", did:"Put back", not:"weren't put back"},
+    save: async id => {
+      if(!S.cards.some(x=>x.id===id)) throw Object.assign(new Error("That card was deleted"), {code:"not_found"});
+      await S.db.doc("cards/"+id).prices({remove:[byId.get(id).priceId], fields:{placeholder:true, updatedAt:nowISO()}});
+    },
+    finish: saved => { toast(`Undone: ${saved.length} card${saved.length===1?" is a placeholder":"s are placeholders"} again`); render(); },
+    left: saved => { toast(`${saved.length} of ${list.length} undone. Switch the rest back to Placeholder by hand.`); render(); }});
 }
 
 /* ---------- trade evaluator ----------
@@ -3782,7 +3817,13 @@ function settingsModal(){
     };
   };
 }
-function closeModal(){ $("#modalRoot").innerHTML=""; lockPage(); }
+function closeModal(){ $("#modalRoot").innerHTML=""; bulkLeft = null; lockPage(); }
+/* the Close button, the backdrop and Escape */
+function leaveModal(){
+  if(modalBusy()) return;
+  const left = bulkLeft; bulkLeft = null;
+  if(left) left(); else closeModal();
+}
 /* a dialog that is saving (a counter running) can't be closed until it's done */
 const modalBusy = () => !!document.querySelector("#modalRoot [aria-busy='true']");
 /* while a dialog is saving, nothing behind it can be reached, by keyboard either */
@@ -4227,6 +4268,8 @@ async function ciRun(){
   if(!S.db) return toast("Saving isn't available in this view.");
   const rows = CI.res.rows.filter(r=>!r.errors.length); if(!rows.length) return;
   CI.busy = true;
+  clearToast();
+  const dlg = $("#ci_card"); dlg.setAttribute("aria-busy", "true"); dlg.tabIndex = -1; lockPage(); dlg.focus();
   ["ci_create","ci_taken","ci_pockets","ci_file","ci_go","ci_close"].forEach(id => { const el = $("#"+id); if(el) el.disabled = true; });
   const prog = t => { const p = $("#ci_prog"); if(p) p.textContent = t; };
   const B = window.BinderBulk, E = window.BinderImportErrors;
@@ -4272,6 +4315,7 @@ async function ciRun(){
   const oldImgs = rows.filter(r=>r.saved && r.put.oldImg && r.put.doc.imageId!==r.put.oldImg).map(r=>r.put.oldImg).filter(img=>!S.cards.some(c=>c.imageId===img));
   if(oldImgs.length){ prog("Removing old photos…"); await dropImages(oldImgs); }
   CI.busy = false;
+  $("#ci_card")?.removeAttribute("aria-busy"); lockPage();
   if(stop) CI.stop = E.stopText(stop);
   const failed = rows.filter(r=>r.failed).length, first = rows.find(r=>r.saved);
   if(first){ const bid = bidOf(first); if(bid){ S.binderId = bid; S.page = first.page || 1; S.view = "pages"; } else { S.binderId = "__loose"; S.view = "list"; } persistNav(); }
@@ -4280,6 +4324,7 @@ async function ciRun(){
   CI.done = true; CI.filter = failed ? "issues" : "all";
   prog(failed ? `Saved ${done} of ${rows.length}. ${failed} didn't save.` : `Saved ${done} card${done===1?"":"s"}.`);
   ciRenderRes(); render();
+  $("#ci_close")?.focus();
   if(!$("#ci_card")) toast(CI.stop || (failed ? `Imported ${done}. ${failed} didn't save.` : `Imported ${done} card${done===1?"":"s"}`));
 }
 /* Closes the import dialog, going to the sign-in page if the session ended while it was open. */
@@ -4502,7 +4547,7 @@ document.addEventListener("click", e => {
   const sr = t.closest("[data-sale]"); if(sr){ return openCard(sr.dataset.sale); }
   const cd = t.closest("[data-card]"); if(cd && !t.closest(".drawer")){ return openCard(cd.dataset.card); }
   if(t.closest("[data-close]")){ if(discardOk()) closeDrawer(); return; }
-  if(t.matches("[data-mclose]") || t.closest("button[data-mclose]")){ if(!modalBusy()) closeModal(); return; }
+  if(t.matches("[data-mclose]") || t.closest("button[data-mclose]")){ leaveModal(); return; }
   // drawer actions
   if(t.closest("#bigImg img, #bigImg [data-lbopen]")) return openViewer(S.sel);
   if(t.closest("#btnDel")){ S.confirm="delete"; $("#delZone").innerHTML=delZone(); return; }
@@ -4608,7 +4653,7 @@ document.addEventListener("keydown", e => {
   const k = window.BinderKeys.shortcut(e);
   if(window.BinderKeys.allowed(k, keyCtx(e.target)) && keyShortcut(k, e)) return;
   if(LB.open){ if(e.key==="Escape"){ e.preventDefault(); closeViewer(); } else if(e.key==="ArrowLeft"||e.key==="ArrowRight"){ e.preventDefault(); lbGo(LB.i+(e.key==="ArrowLeft"?-1:1)); } else if(e.key==="Home"||e.key==="End"){ e.preventDefault(); lbGo(e.key==="Home"?0:LB.list.length-1); } return; }
-  if(e.key==="Escape"){ if($("#modalRoot").innerHTML){ if($("#bb_card")){ if(!BB?.busy && bbDiscardOk()) bbClose(); } else if((!CI?.busy || !$("#ci_card")) && !modalBusy()){ if($("#ci_card")) ciClose(); else closeModal(); } } else if(S.sel){ if(discardOk()) closeDrawer(); } else if(TB.open){ if(TB.pop) tbPopClose(true); else if(TB.colsOpen || TB.sortOpen){ TB.colsOpen = TB.sortOpen = false; tbPanes(); } else closeTable(); } else if(S.pick) endPick(); else if(S.swap){ S.swap = null; renderMain(); } else if(PV.open) closePricing(); else if(SV.open) closeSelling(); } });
+  if(e.key==="Escape"){ if($("#modalRoot").innerHTML){ if($("#bb_card")){ if(bbDiscardOk()) bbClose(); } else if((!CI?.busy || !$("#ci_card")) && !modalBusy()){ if($("#ci_card")) ciClose(); else leaveModal(); } } else if(S.sel){ if(discardOk()) closeDrawer(); } else if(TB.open){ if(TB.pop) tbPopClose(true); else if(TB.colsOpen || TB.sortOpen){ TB.colsOpen = TB.sortOpen = false; tbPanes(); } else closeTable(); } else if(S.pick) endPick(); else if(S.swap){ S.swap = null; renderMain(); } else if(PV.open) closePricing(); else if(SV.open) closeSelling(); } });
 /* a number key picks that pocket (two digits within PAUSE ms on 12- and 16-pocket pages); PK is the digit waiting for a second one */
 const PK = {pending:null, timer:0};
 function pocketCancel(){ clearTimeout(PK.timer); PK.timer = 0; PK.pending = null; }

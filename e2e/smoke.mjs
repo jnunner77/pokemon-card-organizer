@@ -503,28 +503,42 @@ try {
   await page.locator('#btnCsvImport').click();
   const rows = Array.from({ length: 130 }, (_, i) => `Import card ${i + 1},${i + 1}/130`);
   await page.locator('#ci_file').setInputFiles({ name: 'many.csv', mimeType: 'text/csv', buffer: Buffer.from(['Name,Number', ...rows].join('\n')) });
+  const appInert = () => page.evaluate(() => document.querySelector('.app').inert);
   await page.getByRole('button', { name: 'Import 130 cards' }).click();
+  // the import locks the page behind it, by keyboard too
+  await page.locator('#ci_card[aria-busy="true"]').waitFor();
+  await page.keyboard.press('Escape');
+  if (!(await page.locator('#ci_card').isVisible())) fail('Escape closed the import while it was saving');
+  if (!(await appInert())) fail('the page behind the import is not inert');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+  if (await page.evaluate(() => !!document.activeElement?.closest('.app'))) fail('Tab reached the page behind the import');
   await page.getByText('Imported 130 cards').waitFor({ timeout: 90000 });
+  if (await appInert()) fail('the page stayed inert after the import');
   const saved = Object.values((await (await page.request.get(new URL('api/data', BASE).href)).json()).cards).filter((c) => c.name.startsWith('Import card ')).length;
   if (saved !== 130) fail(`the import saved ${saved} of 130 rows`);
 
   // Actions on many selected cards: a counter that can't be closed, a few cards at a time, then it closes itself.
   const cardsNow = async () => Object.values((await (await page.request.get(new URL('api/data', BASE).href)).json()).cards);
   const imported = async () => (await cardsNow()).filter((c) => c.name.startsWith('Import card '));
-  await page.reload();
-  await page.locator('#vList').click();
-  await page.locator('[data-scope="all"]').click();
-  await page.locator('#q').fill('Import card');
-  await page.getByText('130 shown').waitFor();
-  const first = page.locator('#main [data-card]').first();
-  await first.waitFor();
-  const box = await first.boundingBox();
-  await page.mouse.move(box.x + 20, box.y + 10);
-  await page.mouse.down();
-  await page.waitForTimeout(700);
-  await page.mouse.up();
-  await page.locator('[data-pickall="all"]').click();
-  await page.getByText('130 selected').waitFor();
+  const hold = async (on, locator, dy = 10) => {
+    await locator.waitFor();
+    const box = await locator.boundingBox();
+    await on.mouse.move(box.x + 20, box.y + dy);
+    await on.mouse.down();
+    await on.waitForTimeout(700);
+    await on.mouse.up();
+  };
+  const selectImported = async () => {
+    await page.reload();
+    await page.locator('#vList').click();
+    await page.locator('[data-scope="all"]').click();
+    await page.locator('#q').fill('Import card');
+    await page.getByText('130 shown').waitFor();
+    await hold(page, page.locator('#main [data-card]').first());
+    await page.locator('[data-pickall="all"]').click();
+    await page.getByText('130 selected').waitFor();
+  };
+  await selectImported();
   await page.locator('#pickStatus').click();
   await page.locator('[data-setstatus="grading"]').click();
   await page.locator('#stAskYes').click();
@@ -532,7 +546,6 @@ try {
   await counter.filter({ hasText: /Saving \d+ of 130/ }).waitFor();
   await page.keyboard.press('Escape');
   if (!(await counter.isVisible())) fail('Escape closed the counter while cards were saving');
-  const appInert = () => page.evaluate(() => document.querySelector('.app').inert);
   if (!(await appInert())) fail('the page behind the counter is not inert');
   for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
@@ -545,12 +558,27 @@ try {
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.getByText('Undone: 130 cards are as they were').waitFor({ timeout: 90000 });
   if ((await imported()).some((c) => c.status !== 'binder')) fail('Undo left cards out for grading');
-  const again = await page.locator('#main [data-card]').first().boundingBox();
-  await page.mouse.move(again.x + 20, again.y + 10);
-  await page.mouse.down();
-  await page.waitForTimeout(700);
-  await page.mouse.up();
-  await page.locator('[data-pickall="all"]').click();
+  // Quick sell them as one bundle, then undo it from Sales: the same counter and lock.
+  await selectImported();
+  await page.locator('#pickSell').click();
+  await page.locator('[data-qsmode="bundle"]').click();
+  await page.locator('#qs_split').selectOption('even');
+  await page.locator('#qs_btotal').fill('130');
+  await page.locator('#qs_go').click();
+  await counter.filter({ hasText: /Selling \d+ of 130/ }).waitFor();
+  await page.keyboard.press('Escape');
+  if (!(await counter.isVisible())) fail('Escape closed the counter while cards were selling');
+  if (!(await appInert())) fail('the page behind Quick sell is not inert');
+  await counter.waitFor({ state: 'detached', timeout: 120000 });
+  await page.getByText(/^Sold 130 cards together for \$130\.00/).waitFor();
+  if ((await imported()).filter((c) => c.status === 'sold' && c.sale?.bundle).length !== 130) fail('not every card was sold');
+  await page.getByRole('tab', { name: /Sales/ }).click();
+  await page.locator('[data-unbundle]').first().click();
+  await counter.filter({ hasText: /Putting back \d+ of 130/ }).waitFor();
+  if (!(await appInert())) fail('the page behind the bundle Undo is not inert');
+  await page.getByText('The 130 cards from the bundle are back').waitFor({ timeout: 120000 });
+  if ((await imported()).some((c) => c.status === 'sold' || c.sale)) fail('the bundle Undo left cards sold');
+  await selectImported();
   await page.locator('#pickDel').click();
   await page.locator('#pickDelYes').click();
   await page.getByText('Deleted 130 cards').waitFor({ timeout: 90000 });
@@ -570,6 +598,52 @@ try {
   await p.getByText(/^Made 1 copy of 1 card/).waitFor();
   const bulkOverflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (bulkOverflow > 1) fail(`phone selection scrolls sideways by ${bulkOverflow}px`);
+
+  // Bulk buy on a phone, with a card the server refuses. Its own page: the refusal is logged with console.error.
+  const bb = await phone.newPage();
+  bb.on('pageerror', (e) => errors.push(e.message));
+  const bought = [1, 2, 3].map((n) => ({ id: `e2e-bb${n}`, name: `Bulk mon ${n}`, number: `${n}/99` }));
+  for (const [i, c] of bought.entries()) {
+    const put = await page.request.put(new URL(`api/docs/cards/${c.id}`, BASE).href, { data: { binderId: 'e2e-trade', page: 2, slot: i + 1, name: c.name, number: c.number, placeholder: true } });
+    if (!put.ok()) fail(`adding a placeholder: ${put.status()}`);
+  }
+  const boughtCards = async () => (await cardsNow()).filter((c) => c.name.startsWith('Bulk mon'));
+  const refuse = (route) => route.fulfill({ status: 400, json: { code: 'invalid_argument', error: 'Refused for the test' } });
+  const sideways = () => bb.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const fillRows = async (list) => {
+    await bb.locator('#btnBulkBuy').click();
+    await bb.locator('#bb_scope').selectOption('');
+    for (const [i, c] of list.entries()) {
+      await bb.locator('[data-bbf="name"]').nth(i).fill(c.name);
+      await bb.locator('[data-bbf="number"]').nth(i).fill(c.number);
+      await bb.locator('[data-bbf="price"]').nth(i).fill('2');
+    }
+    await bb.locator('#bb_go').click();
+  };
+  await bb.goto(BASE);
+  await bb.locator('[data-card]').first().waitFor();
+  // all refused: Back returns to the form as typed
+  await bb.route('**/api/cards/e2e-bb*/prices', refuse);
+  await fillRows(bought);
+  await bb.getByRole('button', { name: 'Back', exact: true }).click();
+  if ((await bb.locator('[data-bbf="name"]').first().inputValue()) !== 'Bulk mon 1') fail('Back lost the typed rows');
+  if ((await bb.locator('[data-bbf="price"]').nth(2).inputValue()) !== '2') fail('Back lost a typed price');
+  if (await bb.evaluate(() => document.querySelector('.app').inert)) fail('the page stayed inert after Back');
+  bb.once('dialog', (d) => d.accept());
+  await bb.locator('#bb_cancel').click();
+  await bb.unroute('**/api/cards/e2e-bb*/prices');
+  // one refused: the counter says so, and Try again finishes it
+  await bb.route('**/api/cards/e2e-bb2/prices', refuse);
+  await fillRows(bought);
+  await bb.locator('#bulkProg', { hasText: "Recorded 2 of 3. 1 didn't save: Refused for the test" }).waitFor();
+  if ((await sideways()) > 1) fail('the phone Bulk buy counter scrolls sideways');
+  await bb.unroute('**/api/cards/e2e-bb2/prices');
+  await bb.getByRole('button', { name: 'Try the 1 again' }).tap();
+  await bb.getByText(/^3 cards bought for/).waitFor();
+  if ((await boughtCards()).some((c) => c.placeholder)) fail('Bulk buy left a placeholder');
+  await bb.getByRole('button', { name: 'Undo' }).tap();
+  await bb.getByText('Undone: 3 cards are placeholders again').waitFor();
+  if ((await boughtCards()).some((c) => !c.placeholder || c.prices?.length)) fail('the Bulk buy Undo did not restore the placeholders');
 
   if (errors.length) fail(`page errors:\n${errors.join('\n')}`);
   console.log('Binder smoke test passed');
