@@ -7,7 +7,7 @@ import type { AccountDeps } from './deps.ts';
 
 // What Administration → People shows: never a password hash or a token's secret.
 
-export type PersonView = Omit<Person, 'passwordHash'> & {
+export type PersonView = Omit<Person, 'passwordHash' | 'credentialRevision'> & {
   readonly hasPassword: boolean;
   readonly sessions: number;
   readonly lockedUntil: string | null;
@@ -16,7 +16,7 @@ export type PersonView = Omit<Person, 'passwordHash'> & {
 export type TokenView = Omit<ApiToken, 'hash'> & { readonly user: string; readonly expired: boolean };
 
 export async function viewOf(deps: Pick<AccountDeps, 'sessions' | 'failures' | 'clock'>, person: Person, sessions?: readonly Session[]): Promise<PersonView> {
-  const { passwordHash, ...rest } = person;
+  const { passwordHash, credentialRevision, ...rest } = person;
   const all = sessions ?? (await deps.sessions.list());
   return { ...rest, hasPassword: !!passwordHash, sessions: all.filter((s) => s.userId === person.id).length, lockedUntil: lockedUntil(await deps.failures.get(person.username), deps.clock.now()) };
 }

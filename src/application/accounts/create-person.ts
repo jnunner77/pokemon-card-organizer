@@ -40,7 +40,7 @@ export class CreatePerson {
     if (!strong.ok) return strong;
     const passwordHash = await d.hasher.hash(input.password);
     const at = d.clock.now().toISOString();
-    const added = await d.accounts.change((draft) => addPerson(draft, { id: d.secrets.id(), username: username.value, name: name.value, role: input.role, active: true, passwordHash, passwordSetAt: at, mustChange: input.mustChange, createdAt: at, lastSignInAt: null }));
+    const added = await d.accounts.change((draft) => addPerson(draft, { id: d.secrets.id(), username: username.value, name: name.value, role: input.role, active: true, passwordHash, passwordSetAt: at, mustChange: input.mustChange, credentialRevision: 0, createdAt: at, lastSignInAt: null }));
     if (!added.ok) return added;
     const u = added.value;
     d.adminLog.info(`${input.actor} added ${u.username} (${u.role})`, { by: input.actor, user: u.username, role: u.role });

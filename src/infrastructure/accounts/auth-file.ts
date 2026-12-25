@@ -15,7 +15,7 @@ import { writePrivate } from '../private-file.ts';
 
 interface AuthFile {
   settings?: Partial<SignInSettings>;
-  users?: Person[];
+  users?: (Omit<Person, 'credentialRevision'> & { credentialRevision?: number })[];
   tokens?: ApiToken[];
 }
 
@@ -35,7 +35,7 @@ export class FileAccountStore implements AccountStore {
       },
       { keep: true },
     );
-    this.#book = { settings: { ...DEFAULT_SIGN_IN_SETTINGS, ...raw?.settings }, users: raw?.users ?? [], tokens: raw?.tokens ?? [] };
+    this.#book = { settings: { ...DEFAULT_SIGN_IN_SETTINGS, ...raw?.settings }, users: (raw?.users ?? []).map((u) => ({ ...u, credentialRevision: u.credentialRevision ?? 0 })), tokens: raw?.tokens ?? [] };
   }
 
   async read(): Promise<AccountBook> {

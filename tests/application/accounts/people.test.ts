@@ -9,6 +9,7 @@ describe('administering people', () => {
     const misty = await t.add('Misty', 'viewer');
     assert.equal(misty.username, 'misty');
     assert.equal('passwordHash' in misty, false);
+    assert.equal('credentialRevision' in misty, false);
     assert.equal(misty.hasPassword, true);
     const again = await t.use.createPerson.execute({ actor: 'admin', username: 'misty', name: 'M', role: 'viewer', password: 'a good password', mustChange: true });
     assert.deepEqual(again, { ok: false, error: { code: 'USERNAME_TAKEN', username: 'misty' } });
@@ -32,6 +33,23 @@ describe('administering people', () => {
     assert.deepEqual(await t.use.deletePerson.execute({ actor: 'admin', id: admin.id }), { ok: false, error: { code: 'LAST_ADMIN' } });
     assert.deepEqual(await t.use.updatePerson.execute({ actor: 'admin', id: 'nobody', name: 'x' }), { ok: false, error: { code: 'PERSON_NOT_FOUND' } });
     assert.deepEqual(await t.use.updatePerson.execute({ actor: 'admin', id: tracey.id, name: ' ' }), { ok: false, error: { code: 'NAME_MISSING' } });
+  });
+
+  it('keeps old sessions ended when an account is turned back on, even if ending them could not be saved', async () => {
+    const t = setUpAccounts();
+    await t.withAdmin();
+    const tracey = await t.add('tracey', 'editor');
+    const token = await t.signIn('tracey', 'a good password');
+    const remove = t.sessions.remove.bind(t.sessions);
+    t.sessions.remove = async () => {
+      throw new Error('disk full');
+    };
+    await assert.rejects(t.use.updatePerson.execute({ actor: 'admin', id: tracey.id, active: false }), /disk full/);
+    t.sessions.remove = remove;
+    assert.equal((await t.use.updatePerson.execute({ actor: 'admin', id: tracey.id, active: true })).ok, true);
+    assert.equal((await t.use.identify.execute({ sessionToken: token })).identity, null);
+    const fresh = await t.signIn('tracey', 'a good password');
+    assert.equal((await t.use.identify.execute({ sessionToken: fresh })).identity?.name, 'tracey');
   });
 
   it('a new password from an administrator lifts a lock and signs the person out', async () => {

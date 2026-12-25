@@ -160,7 +160,7 @@ describe('who is calling', () => {
     const ash = await t.add('ash', 'editor');
     const other = await t.signIn('ash', 'a good password');
     const before = await t.signIn('ash', 'a good password');
-    t.clock.at += 1000;
+    // No time passes: the reset is in the same millisecond the sessions started.
     const remove = t.sessions.remove.bind(t.sessions);
     t.sessions.remove = async () => {
       throw new Error('disk full');
@@ -170,9 +170,7 @@ describe('who is calling', () => {
     t.sessions.remove = remove;
     assert.equal((await t.use.identify.execute({ sessionToken: before })).identity, null);
     // Their own new password, the same way.
-    t.clock.at += 1000;
     const mine = await t.signIn('ash', 'reset by admin 4');
-    t.clock.at += 1000;
     t.sessions.remove = async () => {
       throw new Error('disk full');
     };
@@ -183,6 +181,17 @@ describe('who is calling', () => {
     // Signing in with the new password works, and stays signed in.
     const fresh = await t.signIn('ash', 'my own password 3');
     assert.equal((await t.use.identify.execute({ sessionToken: fresh })).identity?.name, 'ash');
+  });
+
+  it('keeps you signed in after changing your own password, within the same millisecond', async () => {
+    const t = setUpAccounts();
+    await t.withAdmin();
+    await t.add('ash', 'editor');
+    const before = await t.signIn('ash', 'a good password');
+    const done = await t.use.changeOwnPassword.execute({ username: 'ash', currentPassword: 'a good password', newPassword: 'my own password 3', ...t.where });
+    assert.ok(done.ok);
+    assert.equal((await t.use.identify.execute({ sessionToken: done.value.token })).identity?.name, 'ash');
+    assert.equal((await t.use.identify.execute({ sessionToken: before })).identity, null);
   });
 
   it('saves when a session was last used now and then, not on every request', async () => {

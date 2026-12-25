@@ -13,7 +13,7 @@ export interface Where {
 export async function startSession(deps: Pick<AccountDeps, 'sessions' | 'secrets' | 'clock'>, person: Person, where: Where): Promise<string> {
   const token = deps.secrets.sessionToken();
   const at = deps.clock.now().getTime();
-  await deps.sessions.add({ id: deps.secrets.id(), hash: deps.secrets.digest(token), userId: person.id, createdAt: at, lastSeen: at, ip: where.ip, agent: where.agent.slice(0, MAX_AGENT) });
+  await deps.sessions.add({ id: deps.secrets.id(), hash: deps.secrets.digest(token), userId: person.id, credentialRevision: person.credentialRevision, createdAt: at, lastSeen: at, ip: where.ip, agent: where.agent.slice(0, MAX_AGENT) });
   return token;
 }
 
