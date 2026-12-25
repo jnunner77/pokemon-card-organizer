@@ -24,7 +24,10 @@ Every morning (after 5:00 in your time zone, catching up if the server was off) 
    pattern matches only the same ball (*Poke Ball* is PriceCharting's *[Ball]*, never *[Master
    Ball]*), and a stamp only the same stamp. A card linked to another printing's or ball's product
    before this was checked is matched again. A card
-   PriceCharting had no certain match for is searched again a week later.
+   PriceCharting had no certain match for is searched again a week later. One priced from
+   TCGplayer that was missed because its Variant names a stamp every copy has (*30th Anniversary*
+   on 30th Celebration cards), before such stamps were matched to the plain product, is searched
+   at the next price update instead, once.
 2. **Logs today's market price** in CAD, worked out from PriceCharting's ungraded price (recent
    eBay sales), TCGplayer's market price (recent TCGplayer sales), converted at the Bank of Canada's daily
    US$ to CA$ rate. PriceCharting and TCGplayer are the only price sources: Cardmarket was dropped
