@@ -4,7 +4,7 @@
 // It creates a binder and cards, prices, moves and sells one, finds it with Find ("/" opens Any card; it switches to Your cards), checks live
 // updates between two tabs, the Pricing and Selling views, open trades as tabs (kept on the server), a backup download, a display case (the
 // card moved in and back out), editing in the Table, the phone layout, and a guest from the QR
-// code looking through the cards listed for sale on a phone.
+// code looking through the cards listed for sale on a phone, and a large CSV import.
 import { chromium } from 'playwright';
 
 const BASE = process.env.BASE_URL || 'http://localhost:4100/';
@@ -397,6 +397,16 @@ try {
   await g.getByRole('button', { name: 'See the cards' }).click();
   await g.locator('.gcard').first().waitFor();
   if ((await g.locator('#gWho').textContent()) !== 'Looking as a guest') fail('a guest with no details is not shown as a guest');
+
+  // A CSV import of more rows than the server takes at once: it slows down and saves every one.
+  await page.goto(BASE);
+  await page.locator('#btnCsvImport').click();
+  const rows = Array.from({ length: 130 }, (_, i) => `Import card ${i + 1},${i + 1}/130`);
+  await page.locator('#ci_file').setInputFiles({ name: 'many.csv', mimeType: 'text/csv', buffer: Buffer.from(['Name,Number', ...rows].join('\n')) });
+  await page.getByRole('button', { name: 'Import 130 cards' }).click();
+  await page.getByText('Imported 130 cards').waitFor({ timeout: 90000 });
+  const saved = Object.values((await (await page.request.get(new URL('api/data', BASE).href)).json()).cards).filter((c) => c.name.startsWith('Import card ')).length;
+  if (saved !== 130) fail(`the import saved ${saved} of 130 rows`);
 
   if (errors.length) fail(`page errors:\n${errors.join('\n')}`);
   console.log('Binder smoke test passed');

@@ -19,8 +19,11 @@
   /** Errors carry a `code` the page already understands (quota_exceeded, invalid_argument…). */
   const fail = (code, message) => Object.assign(new Error(message || code), { code });
 
-  /** Signed out (the session ended or the password changed): go to the sign-in page. */
+  /** Signed out (the session ended or the password changed): go to the sign-in page, unless the page
+      cancels "binder:signedout" to finish something first (a running CSV import), and goes there itself. */
   function signIn() {
+    if (typeof CustomEvent === "function" && typeof window.dispatchEvent === "function"
+      && window.dispatchEvent(new CustomEvent("binder:signedout", { cancelable: true })) === false) return;
     location.assign("login.html");
   }
 
