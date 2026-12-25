@@ -369,7 +369,7 @@ try {
   await g.locator('#lbCap').getByText('Pikachu').waitFor();
   await g.locator('#lbCap').getByText('Show binder · Page 1 · Pocket 5').waitFor();
   await g.getByRole('button', { name: 'Close full screen' }).click();
-  // Filters: narrow by price (nothing matches), clear from the empty state, then by set.
+  // Filters: narrow by price (nothing matches), clear from the empty state, then filter again and clear from the panel.
   await g.locator('#gQuery').fill('');
   await g.locator('#gFiltBtn').click();
   await g.locator('#gfPMin').fill('10');
@@ -384,6 +384,9 @@ try {
   if (await g.locator('[data-gff="year"]').isVisible()) fail('the Released filter shows with fewer than two years');
   const priceSize = await g.locator('#gfPMin').evaluate(el => getComputedStyle(el).fontSize);
   if (priceSize !== '16px') fail(`phone price filter is ${priceSize}, not 16px (iOS zooms in below that)`);
+  // The price filter goes by what the guest sees: $5, though the market value is $4.20.
+  await g.locator('#gfPMin').fill('5');
+  await g.locator('#gCount').filter({ hasText: '1 of 1 card match' }).waitFor();
   await g.locator('#gFilters [data-gclear]').click();
   await g.locator('#gFiltBtn').filter({ hasText: /^Filters$/ }).waitFor();
   await g.locator('#gFiltBtn').click();
