@@ -432,8 +432,15 @@ try {
   await counter.filter({ hasText: /Saving \d+ of 130/ }).waitFor();
   await page.keyboard.press('Escape');
   if (!(await counter.isVisible())) fail('Escape closed the counter while cards were saving');
+  const appInert = () => page.evaluate(() => document.querySelector('.app').inert);
+  if (!(await appInert())) fail('the page behind the counter is not inert');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  if (!(await page.locator('#bulkTitle').isVisible())) fail('the keyboard replaced the counter while cards were saving');
+  if (await page.evaluate(() => !!document.activeElement?.closest('.app'))) fail('Tab reached the page behind the counter');
   await counter.waitFor({ state: 'detached', timeout: 90000 });
   await page.getByText('130 cards out for grading').waitFor();
+  if (await appInert()) fail('the page stayed inert after the cards were saved');
   if ((await imported()).filter((c) => c.status === 'grading').length !== 130) fail('not every card went out for grading');
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.getByText('Undone: 130 cards are as they were').waitFor({ timeout: 90000 });

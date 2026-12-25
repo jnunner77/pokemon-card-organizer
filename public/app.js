@@ -721,11 +721,15 @@ async function guestPriceRun(job){
   const GP = window.BinderGuestPrice, B = window.BinderBulk, card = $("#modalRoot .mcard"), prog = $("#gpProg");
   const off = (sel, on) => { const el = $(sel); if(el) el.disabled = on; };
   S.gpBusy = true; if(card) card.setAttribute("aria-busy", "true");
+  lockPage();
   for(const sel of ["#gp_price", "#gp_list", "#gpSave", "#gpClear", "#gpCancel"]) off(sel, true);
+  // the button that had the focus is disabled now; the dialog itself keeps it
+  if(card){ card.tabIndex = -1; card.focus(); }
   if(prog){ prog.hidden = false; prog.textContent = B.progressText(job.savedBefore || 0, job.total); }
   const res = await B.run(job.ids, id => S.db.doc("cards/"+id).update({guestPrice: job.prices ? job.prices[id] : job.r.guestPrice, ...(job.change.includes(id) ? {status:"listed"} : {}), updatedAt: nowISO()}),
     { onProgress: (n, t) => { const p = $("#gpProg"); if(p) p.textContent = B.progressText((job.savedBefore || 0) + n, job.total); } });
   S.gpBusy = false; $("#modalRoot .mcard")?.removeAttribute("aria-busy");
+  lockPage();
   const again = B.retryJob(job, res);
   if(!again){
     S.gp = S.gpJob = null; S.gpEach = null; closeModal(); if(S.pick) endPick();
@@ -736,7 +740,7 @@ async function guestPriceRun(job){
   S.gp = again.left; S.gpJob = again.job;
   if(S.pick){ S.pick = new Set(again.left); renderMain(); }
   const p = $("#gpProg"); if(p){ p.hidden = false; p.textContent = again.text; }
-  const save = $("#gpSave"); if(save){ save.textContent = `Try the ${again.left.length} again`; save.disabled = false; }
+  const save = $("#gpSave"); if(save){ save.textContent = `Try the ${again.left.length} again`; save.disabled = false; save.focus(); }
   $("#gpClear")?.setAttribute("hidden", "");
   const cancel = $("#gpCancel"); if(cancel){ cancel.textContent = "Close"; cancel.disabled = false; }
 }
@@ -761,6 +765,7 @@ async function bulkRun(job){
     <p class="lead" id="bulkProg" role="status" aria-live="polite">${esc(B.progressText(savedBefore, job.total, job.words))}</p>
     <div class="mfoot"><button class="btn" type="button" id="bulkClose" data-mclose hidden>Close</button><button class="btn primary" type="button" id="bulkAgain" hidden></button></div>
   </div></div>`;
+  lockPage();
   $("#modalRoot .mcard").focus();
   const res = await B.run(job.ids, job.save, {onProgress: n => { const p = $("#bulkProg"); if(p) p.textContent = B.progressText(savedBefore + n, job.total, job.words); }});
   if(job.after){ try{ await job.after(res.saved); }catch(e){ console.error(e); } }
@@ -768,6 +773,7 @@ async function bulkRun(job){
   if(!again){ leave(); return job.finish(done); }
   console.error(again.error);
   $("#modalRoot .mcard")?.removeAttribute("aria-busy");
+  lockPage();
   const p = $("#bulkProg"); if(p) p.textContent = again.text;
   if(S.pick && !job.keepPick) S.pick = new Set(again.left);
   S.pickConfirm = false; S.kb = null; renderMain();
@@ -3770,9 +3776,11 @@ function settingsModal(){
     };
   };
 }
-function closeModal(){ $("#modalRoot").innerHTML=""; }
+function closeModal(){ $("#modalRoot").innerHTML=""; lockPage(); }
 /* a dialog that is saving (a counter running) can't be closed until it's done */
 const modalBusy = () => !!document.querySelector("#modalRoot [aria-busy='true']");
+/* while a dialog is saving, nothing behind it can be reached, by keyboard either */
+function lockPage(){ const on = modalBusy(); document.querySelectorAll(".app,#tableRoot,#drawerRoot,#findRoot,#scanRoot,#lbRoot").forEach(el => { el.inert = on; }); }
 
 /* ---------- page-photo import ---------- */
 function solve(A,b){ const n=b.length; A=A.map((r,i)=>[...r,b[i]]);
