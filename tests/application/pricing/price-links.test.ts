@@ -65,6 +65,18 @@ describe('choosing a product for a card', () => {
     assert.equal(t.published.length, 1);
   });
 
+  it('keeps a card on the watchlist in no binder watched', async () => {
+    const t = setUp();
+    t.ledger.seed('cards', 'c1', { ...lapras, watchlist: true, placeholder: true, binderId: null, watch: { buy: 20 } });
+    const r = await t.choose.execute({ cardId: 'c1', choice: { source: 'pricecharting', id: '100', title: 'Lapras' } });
+    assert.ok(r.ok);
+    const saved = t.ledger.tables.cards.get('c1');
+    assert.equal(saved?.['watchlist'], true);
+    assert.equal(saved?.['placeholder'], true);
+    assert.deepEqual(saved?.['watch'], { buy: 20 });
+    assert.equal(pricing(t.ledger, 'c1')['id'], '100');
+  });
+
   it('turns pricing off without pricing it', async () => {
     const t = setUp();
     t.ledger.seed('cards', 'c1', lapras);
