@@ -211,8 +211,8 @@
 
   // The filters panel: its markup is in guest.html, so a live update only swaps the <select>
   // options (and only when they changed) and never replaces a field being typed in.
-  const SELECTS = { set: "gfSet", yFrom: "gfYFrom", yTo: "gfYTo", rarity: "gfRarity", variant: "gfVariant", language: "gfLanguage", shape: "gfShape", artist: "gfArtist" };
-  const ANY = { set: "Any set", yFrom: "From any", yTo: "Any", rarity: "Any rarity", variant: "Any variant", language: "Any language", shape: "Any condition or grade", artist: "Any illustrator" };
+  const SELECTS = { set: "gfSet", type: "gfType", category: "gfCategory", yFrom: "gfYFrom", yTo: "gfYTo", rarity: "gfRarity", variant: "gfVariant", language: "gfLanguage", shape: "gfShape", artist: "gfArtist" };
+  const ANY = { set: "Any set", type: "Any type", category: "Any category", yFrom: "From any", yTo: "Any", rarity: "Any rarity", variant: "Any variant", language: "Any language", shape: "Any condition or grade", artist: "Any illustrator" };
   function renderFilters() {
     const n = GF.count(G.filt), ch = GF.choices(G.cards, G.filt);
     const btn = $("gFiltBtn");
@@ -227,9 +227,11 @@
       if (sel.value !== G.filt[k]) sel.value = G.filt[k];
     }
     const vis = GF.visible(ch, G.filt);
-    for (const k of [...GF.FIELDS, "year", "price"]) document.querySelector(`[data-gff="${k}"]`).hidden = !vis[k];
+    for (const k of [...GF.FIELDS, "year", "price", "hp"]) document.querySelector(`[data-gff="${k}"]`).hidden = !vis[k];
     if (document.activeElement !== $("gfPMin")) $("gfPMin").value = G.filt.pMin;
     if (document.activeElement !== $("gfPMax")) $("gfPMax").value = G.filt.pMax;
+    if (document.activeElement !== $("gfHMin")) $("gfHMin").value = G.filt.hMin;
+    if (document.activeElement !== $("gfHMax")) $("gfHMax").value = G.filt.hMax;
     document.querySelectorAll("#gFilters [data-gclear]").forEach(b => { b.disabled = !n; });
   }
   // A change event right after the input events says nothing new: drawing the list again then
@@ -238,14 +240,14 @@
   $("gFiltBtn").addEventListener("click", () => { G.filtOpen = !G.filtOpen; store.set("filtersOpen", G.filtOpen); render(); });
   const readFilters = () => {
     const f = { ...GF.EMPTY };
-    for (const [k, id] of Object.entries({ ...SELECTS, pMin: "gfPMin", pMax: "gfPMax" })) f[k] = $(id).value;
+    for (const [k, id] of Object.entries({ ...SELECTS, pMin: "gfPMin", pMax: "gfPMax", hMin: "gfHMin", hMax: "gfHMax" })) f[k] = $(id).value;
     setFilters(f);
   };
   $("gFilters").addEventListener("change", readFilters);
   $("gFilters").addEventListener("input", readFilters);
   document.addEventListener("click", e => {
     if (!e.target.closest("[data-gclear]")) return;
-    $("gfPMin").value = ""; $("gfPMax").value = "";
+    $("gfPMin").value = ""; $("gfPMax").value = ""; $("gfHMin").value = ""; $("gfHMax").value = "";
     setFilters({ ...GF.EMPTY });
   });
   const GB = window.GuestBinder;

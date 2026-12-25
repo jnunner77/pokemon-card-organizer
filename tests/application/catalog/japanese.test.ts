@@ -30,7 +30,7 @@ const CONTENTS = new Map<number, TcgGroupContents>([
   }],
   [3, { products: [{ productId: 333, groupId: 3, name: 'Pikachu - 001/SV-P', extendedData: num('001/SV-P', 'Promo') }], prices: [] }],
 ]);
-const TCGDEX_JA = new Map<string, unknown>([['/cards/SV2a-025', { id: 'SV2a-025', localId: '025', name: 'Pikachu', illustrator: ' Atsuko Nishida ', set: { id: 'SV2a', name: '151' } }]]);
+const TCGDEX_JA = new Map<string, unknown>([['/cards/SV2a-025', { id: 'SV2a-025', localId: '025', name: 'Pikachu', illustrator: ' Atsuko Nishida ', category: 'Pokemon', types: ['Lightning'], hp: 60, set: { id: 'SV2a', name: '151' } }]]);
 
 const japanese = () => setUp({ japanese: { groups: GROUPS, contents: CONTENTS, answers: TCGDEX_JA } });
 type T = ReturnType<typeof japanese>;
@@ -225,6 +225,7 @@ describe('filling in a Japanese card', () => {
     assert.equal(await new FillCardDetails(t.deps).execute({ cardId: 'a' }), 'filled');
     matches(cardOf(t.ledger, 'a'), {
       set: 'Pokemon Card 151', setCode: 'SV2a', rarity: 'Common', artist: 'Atsuko Nishida', released: '2023-06-16',
+      category: 'Pokémon', types: ['Lightning'], hp: 60,
       details: { result: 'filled', id: 'ja-2-223', setId: 'ja-2' },
     });
   });

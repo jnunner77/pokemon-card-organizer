@@ -24,6 +24,7 @@ describe('looking up a card by name and number', () => {
         rarity: 'Common',
         artist: 'kodama',
         released: '2024-03-22',
+        facts: { category: 'Pokémon', types: ['Lightning'], hp: 70 },
         thumb: 'https://assets.tcgdex.net/en/sv/sv05/051/low.webp',
       },
     ]);

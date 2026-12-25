@@ -1,4 +1,5 @@
 import { DETAILS_VERSION } from '../cards/attention.ts';
+import { type CardFacts, factsOf, NO_FACTS } from './card-facts.ts';
 import { isoDate, norm, similarity } from './names.ts';
 import { chooseVariant, featuresOf } from './printings.ts';
 import { mapRarity } from './rarity.ts';
@@ -32,6 +33,8 @@ export interface MasterSetCard {
   readonly variant: string;
   readonly artist: string | null;
   readonly released: string | null;
+  /** Category, types and HP; null when unknown (a card only TCGplayer lists). */
+  readonly facts: CardFacts | null;
   readonly thumb: string | null;
   /** A promo printing of the card (a store or event stamp, a Cosmos holo from a blister, a metal card), left out of a set's master set unless asked for. */
   readonly extra: boolean;
@@ -187,6 +190,7 @@ export function entriesOf(full: readonly TcgdexCard[], sets: ReadonlyMap<string,
         variant,
         artist: c.illustrator?.trim() || null,
         released: isoDate(s?.releaseDate),
+        facts: factsOf(c),
         thumb: thumbOf(c),
         extra: isExtra(v, vs),
         order,
@@ -380,6 +384,7 @@ export function tcgplayerPrintings(o: TcgplayerPrintings, pair: GroupPair, data:
         variant,
         artist: card?.illustrator?.trim() || null,
         released: isoDate(info?.releaseDate),
+        facts: card ? factsOf(card) : null,
         thumb: tcgImage(m.p.productId, 200),
         extra: PROMO_WORDS.test(m.bracket),
         order: 100 + o.added + added.length,
@@ -434,6 +439,7 @@ export function placeholderCards(entries: readonly MasterSetCard[], o: { readonl
       page: Math.floor(i / o.pockets) + 1,
       slot: (i % o.pockets) + 1,
       released: e.released,
+      ...(e.facts ?? NO_FACTS),
       details,
       ...(e.tcgplayerId
         ? { pricing: { source: 'tcgplayer', id: e.tcgplayerId, url: `https://www.tcgplayer.com/product/${e.tcgplayerId}`, title: e.variant ? `${e.name} [${e.variant}]` : e.name, set: e.set, linkedBy: 'auto', linkedAt: o.now } }

@@ -1,6 +1,7 @@
-import { DETAILS_VERSION } from '../cards/attention.ts';
+import { DETAILS_VERSION, MATCH_RULES_VERSION } from '../cards/attention.ts';
 import { isSealed } from '../cards/sealed.ts';
 import { type Fields, isRecord } from '../ledger/document.ts';
+import { type CardFacts, factsOf, NO_FACTS } from './card-facts.ts';
 import { catalogLanguage, isBlank, isoDate, norm, ownNumber, searchWord, setLabel, setSize, similarity, withoutBrackets } from './names.ts';
 import { mapRarity } from './rarity.ts';
 import { isPocketSet, isSubSet, officialCount, releasedOf, setCodeOf, setOfCard, type TcgdexBrief, type TcgdexCard, type TcgdexSet, type TcgdexSetBrief, thumbOf } from './tcgdex.ts';
@@ -8,7 +9,8 @@ import { isPocketSet, isSubSet, officialCount, releasedOf, setCodeOf, setOfCard,
 // A card's details from TCGdex: given its name and number, its set, official set code, rarity,
 // illustrator and the set's release date (for sorting a binder by release). They fill in what a
 // person didn't type when adding a card, and the blanks on cards already in the ledger. Only
-// empty fields are ever filled: what the person typed always wins.
+// empty fields are ever filled: what the person typed always wins. The card's category, types and HP
+// (card-facts.ts) aren't typed by anyone: they follow the matched card and change when it does.
 
 /** The card fields a lookup fills when they're empty. */
 export const DETAIL_FIELDS = ['set', 'setCode', 'rarity', 'artist', 'released'] as const;
@@ -34,6 +36,8 @@ export interface DetailsMatch {
   readonly artist: string | null;
   /** When the card's set came out, YYYY-MM-DD. */
   readonly released: string | null;
+  /** Category, types and HP; null when unknown. */
+  readonly facts: CardFacts | null;
   /** Small picture for choosing between matches. */
   readonly thumb: string | null;
 }
@@ -105,6 +109,7 @@ export function matchOf(c: TcgdexCard, s: TcgdexSet | null): DetailsMatch {
     rarity: mapRarity(c.rarity),
     artist: c.illustrator?.trim() || null,
     released: releasedOf(s),
+    facts: factsOf(c),
     thumb: thumbOf(c),
   };
 }
@@ -258,7 +263,8 @@ const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : nu
 /** The TCGdex card the last lookup matched, whether the person chose it, and with which checks. */
 export function lastMatch(card: Fields): { readonly id: string | null; readonly chosen: boolean; readonly current: boolean } {
   const d = lastLookup(card);
-  return { id: text(d?.['id']), chosen: !!d?.['chosen'], current: d?.['v'] === DETAILS_VERSION };
+  const v = d?.['v'];
+  return { id: text(d?.['id']), chosen: !!d?.['chosen'], current: typeof v === 'number' && v >= MATCH_RULES_VERSION };
 }
 
 /** The fields the last lookup filled. */
@@ -285,7 +291,8 @@ export function outdated(card: Fields): boolean {
 export function wantsDetails(card: Fields | undefined, now: Date, force = false): boolean {
   if (!card || isSealed(card) || isBlank(card['name']) || isBlank(card['number']) || catalogLanguage(card['language']) === null) return false;
   if (outdated(card)) return true;
-  if (!DETAIL_FIELDS.some((f) => isBlank(card[f]))) return false;
+  // A blank category means the card's facts haven't been found; blank types or HP are normal for a Trainer.
+  if (![...DETAIL_FIELDS, 'category'].some((f) => isBlank(card[f]))) return false;
   const checkedAt = text(lastLookup(card)?.['checkedAt']);
   if (force || !checkedAt) return true;
   return now.getTime() - Date.parse(checkedAt) > RECHECK_MS;
@@ -342,7 +349,11 @@ export function lookupRecord(card: Fields, found: LookupFound, checkedAt: string
         ...(f.parentSet ? { parentSet: f.parentSet } : {}),
         ...(chosen ? { chosen: true } : {}),
       };
-      return { patch: { ...patch, details }, result };
+      // Unknown facts (a Japanese card TCGdex didn't answer for) keep what the card has, unless the
+      // match is now another card.
+      const previous = lastMatch(card).id;
+      const facts = m.facts ?? (previous && previous !== m.id ? NO_FACTS : null);
+      return { patch: { ...patch, ...facts, details }, result };
     }
     case 'several':
       return { patch: { details: { ...base, result: 'several', options: found.options.map(option) } }, result: 'several' };
@@ -365,7 +376,7 @@ export function lookupRecord(card: Fields, found: LookupFound, checkedAt: string
  */
 export function formerCardForgotten(card: Fields): Record<string, unknown> {
   const link = card['pricing'];
-  const reset: Record<string, unknown> = { details: null, released: null };
+  const reset: Record<string, unknown> = { details: null, released: null, ...NO_FACTS };
   if (!isRecord(link)) return reset;
   const pair = link['pair'];
   if (link['linkedBy'] !== 'user') return { ...reset, pricing: null, officialImageId: null };

@@ -160,8 +160,8 @@ No site's pages are read: every price comes from an API.
   only blank fields are filled, so prices and pictures you entered stay. A Japanese card is only
   ever matched to Japanese products (on TCGplayer and on PriceCharting's *Pokemon Japanese …*
   sets), and an English card (or one with no language) never is, even when the numbers agree.
-  **Japanese cards also get their details** (set, set code, rarity, illustrator and release date)
-  filled in like English ones, and can be looked up by their English name alone ("Pikachu"; a
+  **Japanese cards also get their details** (set, set code, rarity, illustrator and release date,
+  plus category, Pokémon type and HP from TCGdex's Japanese catalog) filled in like English ones, and can be looked up by their English name alone ("Pikachu"; a
   number like 25/165 or a set code like SV2a narrows it): the *Add card* form does it when the
   card's Language is Japanese, and *Find a card* → **Any card** and the Trade dealer's side have an
   **English / Japanese** choice (kept in the browser). A Japanese card is never given an English
@@ -202,8 +202,8 @@ cards** does it now, for every card, all at once or one kind:
 - **Pictures:** downloads a picture for each card without an official one, or with TCGdex's smaller
   one (TCGplayer's product picture replaces it). It logs no price, and doesn't count as the day's
   price update.
-- **Details:** looks every card with a blank set, set code, rarity, illustrator or release date up
-  again in TCGdex. What you typed is never replaced.
+- **Details:** looks every card with a blank set, set code, rarity, illustrator, release date or
+  category up again in TCGdex. What you typed is never replaced.
 
 Each button says how many cards it covers, shows its progress while it runs (with *Stop the
 update*), and Settings says how the last picture update went (*4 pictured · 1 still without a
@@ -225,6 +225,9 @@ Adding a card only needs its **name and number**:
 - *Settings → Update all cards → Details* does the same for cards already in the
   ledger (illustrators, for instance), and the daily price run fills blanks too. Cards looked up
   are asked about again after a week, in case TCGdex has added them.
+- A lookup also saves the card's **category** (Pokémon, Trainer or Energy), a Pokémon's **types**
+  and its **HP** from TCGdex. Nobody types these, so they follow the matched card and change if the
+  match does. After an update that adds them, cards already looked up are looked up once more.
 - What TCGdex leaves blank for a card it found (a rarity or release date) is filled at the next
   price update from TCGplayer's own catalog and the card's PriceCharting product. Older rarity
   names are put in the binder's words ("Rare Ultra" becomes Ultra Rare). Again, nothing you typed
@@ -1158,8 +1161,9 @@ own phone, without an account:
    condition or grade, illustrator, release year and **market value rounded up to the dollar**, or
    the price you set for guests (shown to the cent, like $2.50).
    They can search like *Find a card* (name, set, set code, number or illustrator), sort by price,
-   name or set date, and open **Filters** to narrow the cards by set, release year, price, rarity,
-   variant, language, condition or grade and illustrator (each choice shows how many cards have it; a
+   name or set date, and open **Filters** to narrow the cards by set, Pokémon type, category
+   (Pokémon, Trainer or Energy), release year, price, HP, rarity,
+   variant, language, condition or grade and illustrator (a card of two types shows under either; each choice shows how many cards have it; a
    choice you picked stays listed, with 0, if its last card sells while you look; filters combine
    with the search and the sort, and **Clear filters** starts over). The price filter goes by the
    price the guest sees. They tap a card to flip through them all full screen (swipe, or the arrow

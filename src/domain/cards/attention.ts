@@ -9,8 +9,15 @@ import { isSealed } from './sealed.ts';
  * Which checks a card details lookup made. Bumped when lookups record something new, so cards
  * looked up before are looked up again once. 3: reprint sub-sets and the card's own set preferred,
  * TCG Pocket left out (an automatic match from before is looked up again; one the person chose stays).
+ * 4: type, category and HP.
  */
-export const DETAILS_VERSION = 3;
+export const DETAILS_VERSION = 4;
+
+/**
+ * Matches made with this version or later were chosen by today's matching rules, so they are fetched
+ * by their id. Bump it only when the matching rules change.
+ */
+export const MATCH_RULES_VERSION = 3;
 
 /** What a price site says when it has the product but no price for the card's printing. */
 export const NO_PRICE = 'has no price for this printing';
