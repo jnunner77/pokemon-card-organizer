@@ -407,10 +407,12 @@ value (CAD, each copy counted) next to the count, updating as you select and des
 how many selected cards are unpriced and how many aren't counted (placeholders, sold
 or traded cards and watchlist-only cards, as in *Est. value held*).
 
-*Status*, *Owner*, *Watch*, *Placeholder*/*Owned*, *Delete*, *Duplicate* and undoing a status change save a
-few cards at a time behind a counter ("Saving 120 of 312…"), waiting when the server says to. The counter
-can't be closed while it runs, and closes by itself when every card is saved. If some aren't, it says how
-many and why, those cards stay selected, and *Try the 12 again* sends just those (*Price* works the same way).
+*Status*, *Owner*, *Watch*, *Placeholder*/*Owned*, *Delete*, *Duplicate*, undoing a status change, *Quick
+sell*, *Bulk buy* and their *Undo* save a few cards at a time behind a counter ("Saving 120 of 312…"), waiting
+when the server says to. The counter can't be closed while it runs, nothing on the page behind it can be
+reached, and it closes by itself when every card is saved. If some aren't, it says how many and why, those
+cards stay selected, and *Try the 12 again* sends just those (*Price* works the same way). If none of a
+*Quick sell* or *Bulk buy* saved, *Back* returns to what you typed.
 
 In a binder's pages, the selection bar has *Select page* (every card on the page you're looking at, every copy
 of a stacked pocket) and *Select binder* (every card in the binder, on every page); each becomes *Clear page* /
@@ -593,7 +595,8 @@ a card show) against the [placeholders](#placeholders) waiting for them:
    binders, its placeholder is in another binder than the one you're looking in (the row says which),
    already owned (not a placeholder), or every placeholder for it already taken by the rows above. Its price still counts for sharing out the tax, so the other cards only get their own share.
 6. *Record* switches every matched placeholder to owned and logs an **I paid** price of its price plus
-   its tax share (noted *Bulk buy of 16: $10.00 + $1.19 tax*), all at once, with **Undo**. Flagged
+   its tax share (noted *Bulk buy of 16: $10.00 + $1.19 tax*), a few cards at a time behind the counter (with
+   *Try again* for any that don't save), with **Undo**. Flagged
    cards are listed afterwards: one whose placeholder is in another binder can be filled by another
    bulk buy looking there, and one with no placeholder added with *+ Add card* if you're keeping it.
 
@@ -1145,7 +1148,7 @@ when you've rearranged the binder and want to keep the new layout instead.
   put in a binder: the preview says it goes to the Sales tab when the row has a Sold for price,
   and under Not in a binder otherwise. The *Kind*, *Sealed type*, *TCGplayer product* and
   *PriceCharting product* columns carry sealed product (see [Sealed product](#sealed-product)).
-  A large import slows down when the server asks it to. A row the server refuses shows the
+  A large import slows down when the server asks it to, and the page behind is locked while it saves. A row the server refuses shows the
   server's reason (also in the rows-to-fix file) while the other rows still import. A view-only or
   signed-out account, a blocked network or a server that can't save stops the import and says so.
 - **Full backups** with photos: *Settings → Download full backup* / *Restore from backup*.

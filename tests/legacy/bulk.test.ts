@@ -187,6 +187,29 @@ describe('saving many cards', () => {
     expect(r.failed.map((f) => [f.id, f.error?.code])).toEqual([['a', 'forbidden'], ['b', 'forbidden']]);
   });
 
+  it('with one at a time, starts a card only after the one before has settled, retries included', async () => {
+    const k = clock();
+    const log: string[] = [];
+    let flaky = 2;
+    const r = await B.run(ids(3), async (id) => {
+      log.push(`start ${id}`);
+      await new Promise((ok) => setTimeout(ok, 1));
+      log.push(`end ${id}`);
+      if (id === 'c1' && flaky-- > 0) throw problem('unavailable');
+    }, { ...k, concurrency: 1 });
+    expect(r.saved).toEqual(ids(3));
+    expect(log).toEqual(['c1', 'c1', 'c1', 'c2', 'c3'].flatMap((id) => [`start ${id}`, `end ${id}`]));
+  });
+
+  it('keeps the job\'s other fields for trying again', () => {
+    const words = { doing: 'Putting back', did: 'Put back', not: "weren't put back" };
+    const form = {};
+    const job = { ids: ids(2), total: 2, words, form, concurrency: 1 };
+    const again = B.retryJob(job, { saved: ['c1'], failed: [{ id: 'c2', error: problem('invalid_argument') }], stopped: null });
+    expect(again?.job).toEqual({ ...job, ids: ['c2'], savedBefore: 1 });
+    expect((again?.job as typeof job).form).toBe(form);
+  });
+
   it('builds the retry from what was left, and says why', () => {
     const job = { ids: ids(4), total: 4 };
     const boom = problem('invalid_argument');
