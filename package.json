@@ -16,7 +16,7 @@
     "dev": "node --watch src/main.ts",
     "prestart": "node scripts/vendor-ocr.ts",
     "start": "node src/main.ts",
-    "typecheck": "tsc -b && tsc -p tests/legacy",
+    "typecheck": "tsc -b && tsc -p tests/app",
     "test": "node --test \"tests/{shared,domain,application,infrastructure,presentation}/**/*.test.ts\" && vitest run",
     "test:unit": "node --test \"tests/{shared,domain,application,infrastructure,presentation}/**/*.test.ts\"",
     "check": "npm run typecheck && npm test",

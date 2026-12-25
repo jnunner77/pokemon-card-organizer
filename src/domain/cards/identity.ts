@@ -6,7 +6,7 @@ import type { Fields } from '../ledger/document.ts';
 // don't matter (each copy keeps its own). Case, accents and punctuation don't matter, 51 and
 // 051/162 are the same number, a blank set matches any set and a blank language counts as English.
 // public/stack.js (BinderStack.same) mirrors this rule for the page: keep the two in step, and
-// keep tests/domain/cards/identity.test.ts and tests/legacy/stack.test.ts on the same cases.
+// keep tests/domain/cards/identity.test.ts and tests/app/stack.test.ts on the same cases.
 
 /** The card's own number as a printing's identity: no case, spaces or punctuation, no leading zeros ("051/162", "TG-05", "SWSH050" → "51", "tg5", "swsh50"). */
 const numberKey = (v: unknown): string =>

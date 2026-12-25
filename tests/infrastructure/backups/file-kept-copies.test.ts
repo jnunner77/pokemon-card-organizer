@@ -42,7 +42,7 @@ describe('FileKeptCopies', () => {
 });
 
 describe('photos, copies and the ledger together, on disk', () => {
-  // Moved from "keeps a trashed photo while any kept copy refers to it, however old" (tests/legacy/admin.test.ts).
+  // Moved from "keeps a trashed photo while any kept copy refers to it, however old" (tests/app/admin.test.ts).
   it('keeps a trashed photo while any kept copy refers to it, and restoring that copy brings it back', async () => {
     const store = tempStore();
     const files = new PhotoFiles(store.dataDir);

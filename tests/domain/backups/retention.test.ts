@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { checkRetention, isoWeek, retain } from '#domain/backups/retention.ts';
 
 describe('retention', () => {
-  // Moved from the vitest suite (tests/legacy/admin.test.ts) with every assertion kept.
+  // Moved from the vitest suite (tests/app/admin.test.ts) with every assertion kept.
   it('keeps days, then weeks, then months', () => {
     const days: string[] = [];
     for (let t = Date.parse('2025-01-01'); t <= Date.parse('2026-10-03'); t += 86_400_000) days.push(new Date(t).toISOString().slice(0, 10));

@@ -4,7 +4,7 @@
    don't matter, 51 and 051/162 are the same number, a blank set matches any set, and a blank
    language counts as English. This mirrors src/domain/cards/identity.ts (the server applies the
    rule too): keep the two in step, and tests/domain/cards/identity.test.ts and
-   tests/legacy/stack.test.ts on the same cases.
+   tests/app/stack.test.ts on the same cases.
    A plain script: the page uses window.BinderStack, and the tests load it the same way. */
 (function (root) {
   "use strict";

@@ -1,6 +1,5 @@
 {
-  // The vitest suites from before the layers. They move to node:test with the slices they cover
-  // (AB#485 moves the rest).
+  // The suites that drive the whole app over HTTP or load the page's scripts from public/.
   "compilerOptions": {
     "target": "ES2023",
     "lib": ["ES2023"],

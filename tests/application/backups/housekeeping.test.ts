@@ -7,7 +7,7 @@ import { JPEG, photoId, setUp } from './fixtures.ts';
 const DAY = 86_400_000;
 
 describe('Housekeeping', () => {
-  // Moved from "takes the daily copy and applies retention" (tests/legacy/admin.test.ts).
+  // Moved from "takes the daily copy and applies retention" (tests/app/admin.test.ts).
   it('takes the daily copy and applies retention', async () => {
     const { deps, copies, settings, prune, logged, setNow } = setUp();
     copies.ledgerFile = '{"cards":{}}';
@@ -29,7 +29,7 @@ describe('Housekeeping', () => {
     assert.equal((await housekeeping.execute()).dailyCopy, false);
   });
 
-  // Moved from "keeps a trashed photo while any kept copy refers to it, however old" (tests/legacy/admin.test.ts).
+  // Moved from "keeps a trashed photo while any kept copy refers to it, however old" (tests/app/admin.test.ts).
   it('keeps a trashed photo while the ledger or any kept copy refers to it, however old', async () => {
     const { deps, photos, copies, ledger, prune, logged, setNow } = setUp();
     const [kept, loose] = [photoId(1) as PhotoId, photoId(2) as PhotoId];
