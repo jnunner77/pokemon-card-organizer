@@ -47,7 +47,7 @@ export interface CardDatabase {
 
 /** TCGplayer's own catalog (tcgcsv.com): its Pokémon sets and their products, downloaded at most once a day. */
 export interface TcgplayerCatalog {
-  /** Someone asked now: try it even if a price update found it failing. */
+  /** Someone asked now: try it even if a price update found it failing, and ask again for a list of sets that came back empty. */
   reset(): void;
   groupList(): Promise<readonly TcgGroup[]>;
   group(groupId: number): Promise<TcgGroupContents>;

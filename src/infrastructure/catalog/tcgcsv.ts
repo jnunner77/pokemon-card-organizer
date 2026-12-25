@@ -9,7 +9,8 @@ import { type Fetcher, get, SourceError } from '../http/get.ts';
 // and sealed products) and their prices by printing ("Normal", "Holofoil", "Reverse
 // Holofoil"…). Only the sets asked for are downloaded, each at most once a day, one at a time
 // and a quarter second apart, and after failing three times in a row it isn't asked again until
-// reset().
+// reset(). The one exception to once a day: an empty list of sets is a bad answer, forgotten on
+// reset() and asked for again.
 
 /** tcgcsv.com's Pokémon categories: English cards' catalog and the Japanese one. */
 const TCGCSV_ENGLISH = 3;
@@ -33,6 +34,8 @@ export class TcgCsvClient implements TcgplayerCatalog {
   readonly #base: string;
   #day = '';
   #groups: Promise<readonly TcgGroup[]> | null = null;
+  /** Today's list of sets came back empty, a bad answer, so reset() forgets it. */
+  #listedNone = false;
   readonly #sets = new Map<number, Promise<TcgGroupContents>>();
   #last = 0;
   #queue: Promise<unknown> = Promise.resolve();
@@ -47,18 +50,28 @@ export class TcgCsvClient implements TcgplayerCatalog {
     this.#base = `https://tcgcsv.com/tcgplayer/${o.category ?? TCGCSV_ENGLISH}`;
   }
 
-  /** Start of an update, or someone asking now: ask again even if it kept failing. */
+  /** Start of an update, or someone asking now: ask again even if it kept failing, or listed no sets. */
   reset(): void {
     this.#streak = 0;
+    if (this.#listedNone) {
+      this.#groups = null;
+      this.#listedNone = false;
+    }
   }
 
-  /** Today's list of Pokémon sets; a failed download is tried again next time. */
+  /** Today's list of Pokémon sets; a failed download is tried again next time, an empty list after reset(). */
   groupList(): Promise<readonly TcgGroup[]> {
     this.#fresh();
-    this.#groups ??= this.#json<TcgGroup>('/groups').catch((err: unknown) => {
-      this.#groups = null;
-      throw err;
-    });
+    this.#groups ??= this.#json<TcgGroup>('/groups').then(
+      (groups) => {
+        this.#listedNone = groups.length === 0;
+        return groups;
+      },
+      (err: unknown) => {
+        this.#groups = null;
+        throw err;
+      },
+    );
     return this.#groups;
   }
 
@@ -91,6 +104,7 @@ export class TcgCsvClient implements TcgplayerCatalog {
     if (day !== this.#day) {
       this.#day = day;
       this.#groups = null;
+      this.#listedNone = false;
       this.#sets.clear();
     }
   }
