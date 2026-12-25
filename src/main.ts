@@ -10,15 +10,16 @@ import { LocalEventBus } from '#infrastructure/local-event-bus.ts';
 import { Logger } from '#infrastructure/logging/logger.ts';
 import { Store } from '#infrastructure/json-store/store.ts';
 import { PhotoFiles } from '#infrastructure/photos/photo-files.ts';
-import { Catalog } from '../server/pricing/catalog.ts';
+import { TcgplayerProducts } from '#application/pricing/tcgplayer-products.ts';
+import { TcgCsvClient, TCGCSV_JAPANESE } from '#infrastructure/catalog/tcgcsv.ts';
+import { PriceCharting } from '#infrastructure/pricing/pricecharting.ts';
+import { TcgdexPrices } from '#infrastructure/pricing/tcgdex-prices.ts';
 import { CARD_READER_MODEL_IDS, cardReaderModelFrom } from '#domain/catalog/card-reader-models.ts';
 import { dailyLimitFrom } from '#domain/catalog/photo-reads.ts';
 import { AnthropicApi } from '#infrastructure/catalog/anthropic.ts';
 import { JsonReadCounter } from '#infrastructure/catalog/read-counter-file.ts';
-import { PriceCharting } from '../server/pricing/pricecharting.ts';
 import { PriceUpdater } from '../server/pricing/updater.ts';
 import { Security } from '../server/security.ts';
-import { TCGCSV_JAPANESE, TcgCsv } from '../server/pricing/tcgcsv.ts';
 import { every } from '../server/recover.ts';
 import { createAccounts, createAlerts, createApp, createBackups, createCardLookups, createGuests, createLedgerUpkeep } from './compose.ts';
 
@@ -79,7 +80,7 @@ if (!tidy.ok) log.error('app', `Taking sold cards out of their binders failed: $
 // CARD_LOOKUPS=off: no TCGdex lookups (card details, Any card, master sets) at all.
 const cardDatabase = env['CARD_LOOKUPS'] === 'off' ? undefined : new TcgdexCardDatabase();
 // TCGplayer prices and pictures from TCGdex.
-const catalog = cardDatabase ? new Catalog() : undefined;
+const catalog = cardDatabase ? new TcgdexPrices() : undefined;
 // PriceCharting's API, with the token administrators enter under Administration → Prices.
 const pcToken = new FileSecret(secretsDir, 'pricecharting-token');
 // PRICECHARTING_DAILY_LIMIT: most PriceCharting calls a day (2000 by default); the count is kept across restarts.
@@ -100,9 +101,9 @@ const cardReaderModel = orStop('CARD_READER_MODEL', () => {
   return r.value;
 });
 // TCGplayer's own catalog from tcgcsv.com (free, no key), for what TCGdex lacks.
-const tcgcsv = catalog ? new TcgCsv() : undefined;
+const tcgcsv = catalog ? new TcgCsvClient() : undefined;
 // Its Japanese catalog (category 85), for Japanese cards' prices and pictures.
-const tcgcsvJapanese = catalog ? new TcgCsv({ category: TCGCSV_JAPANESE }) : undefined;
+const tcgcsvJapanese = catalog ? new TcgCsvClient({ category: TCGCSV_JAPANESE }) : undefined;
 // Card details, new cards filling themselves in (details, then price and picture), Any card and
 // master sets. The price update is made next: it fills cards' details with these too.
 const cardLookups = cardDatabase ? createCardLookups({ store, database: cardDatabase, tcgcsv, tcgcsvJapanese, japaneseIndex: new JapaneseIndexFile(dataDir), sealedIndex: (language) => new SealedIndexFile(dataDir, language), updater: () => updater, log, events }) : undefined;
@@ -110,7 +111,7 @@ const cardLookups = cardDatabase ? createCardLookups({ store, database: cardData
 // enter under Administration → Alerts (a file of its own in SECRETS_DIR).
 const alerts = createAlerts({ store, config, password: new FileSecret(secretsDir, 'gmail-app-password'), log, events });
 const checkWatches = () => alerts.checkWatches.execute().catch((err: unknown) => log.error('pricing', `Checking the price watches failed: ${err instanceof Error ? err.message : String(err)}`));
-const updater = new PriceUpdater({ store, assets, log, config, details: cardLookups?.fillCard, catalog, tcgcsv, tcgcsvJapanese, pricecharting, timeZone: env['TZ'] || 'America/Vancouver', afterPrices: checkWatches });
+const updater = new PriceUpdater({ store, assets, log, config, details: cardLookups?.fillCard, catalog, tcgcsv: tcgcsv && new TcgplayerProducts(tcgcsv), tcgcsvJapanese: tcgcsvJapanese && new TcgplayerProducts(tcgcsvJapanese), pricecharting, timeZone: env['TZ'] || 'America/Vancouver', afterPrices: checkWatches });
 updater.noteToken();
 // An update the saved status says is running stopped with the server: say so (a red banner) and let it start again.
 updater.recover();

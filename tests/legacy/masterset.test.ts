@@ -10,9 +10,11 @@ import type { CardDatabase, TcgplayerCatalog } from '../../src/application/catal
 import { DETAILS_VERSION } from '../../src/domain/cards/attention.ts';
 import { groupOf, isExtra, placeholderCards, subGroupsOf, tcgVariant, variantText } from '../../src/domain/catalog/master-sets.ts';
 import { TcgdexCardDatabase as CardDetails } from '../../src/infrastructure/catalog/tcgdex.ts';
-import { type TcgdexCard, chooseVariant } from '../../server/pricing/catalog.ts';
-import { type Fetcher, retryPolicy } from '../../server/pricing/sources.ts';
-import { TcgCsv, type TcgGroup } from '../../server/pricing/tcgcsv.ts';
+import type { TcgdexCard } from '../../src/domain/catalog/tcgdex.ts';
+import { chooseVariant } from '../../src/domain/catalog/printings.ts';
+import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
+import { TcgCsv } from './support/tcgcsv.ts';
+import type { TcgGroup } from '../../src/domain/catalog/tcgplayer.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
 
 retryPolicy.baseMs = 1;

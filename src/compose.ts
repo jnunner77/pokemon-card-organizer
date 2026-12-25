@@ -8,6 +8,7 @@ import type { Mailer } from '#application/alerts/ports.ts';
 import { ReadAlertSettings } from '#application/alerts/read-alert-settings.ts';
 import { RemoveAlertSettings } from '#application/alerts/remove-alert-settings.ts';
 import { SaveAlertSettings } from '#application/alerts/save-alert-settings.ts';
+import { NoToken, SourceRefused } from '#application/pricing/errors.ts';
 import { SendTestAlert } from '#application/alerts/send-test-alert.ts';
 import { AdminOverview } from '#application/admin/admin-overview.ts';
 import { ChangeCardReaderModel } from '#application/admin/change-card-reader-model.ts';
@@ -132,6 +133,7 @@ import { SmtpMailer } from '#infrastructure/alerts/smtp-mailer.ts';
 import { TcgdexCardDatabase } from '#infrastructure/catalog/tcgdex.ts';
 import { MemoryAlertHistory } from '#infrastructure/memory/alerts.ts';
 import { MemoryJapaneseIndexStore, MemorySealedIndexStore } from '#infrastructure/memory/catalog.ts';
+import type { PriceCharting } from '#infrastructure/pricing/pricecharting.ts';
 import { NodeDiskUsage, NodeRuntime } from '#infrastructure/admin/node-server.ts';
 import { FileOffsiteRecord, FileStatusFile } from '#infrastructure/admin/status-files.ts';
 import { ScryptHasher } from '#infrastructure/accounts/scrypt-hasher.ts';
@@ -179,8 +181,6 @@ import { ledgerRoutes } from '#presentation/ledger/routes.ts';
 import { photoRoutes } from '#presentation/photos/routes.ts';
 import { type AppOptions, createExpressApp, type LayeredContext, type LayeredRoutes } from '../server/app.ts';
 import { TodaysPrices } from '../server/pricing/any-card.ts';
-import { NoToken, type PriceCharting } from '../server/pricing/pricecharting.ts';
-import { Refused } from '../server/pricing/sources.ts';
 import type { PriceUpdater } from '../server/pricing/updater.ts';
 import type { Security } from '../server/security.ts';
 
@@ -534,7 +534,7 @@ const priceChartingAccount = (api: PriceCharting): PriceChartingAccount => ({
       await api.check(token);
       return { outcome: 'accepted' };
     } catch (error) {
-      if (error instanceof Refused || error instanceof NoToken) return { outcome: 'refused' };
+      if (error instanceof SourceRefused || error instanceof NoToken) return { outcome: 'refused' };
       return { outcome: 'failed', message: error instanceof Error ? error.message : String(error) };
     }
   },

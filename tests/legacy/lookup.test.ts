@@ -10,10 +10,11 @@ import { ShowAnyCard } from '../../src/application/catalog/show-any-card.ts';
 import { printingsOf, variantText } from '../../src/domain/catalog/any-card.ts';
 import { TcgdexCardDatabase as CardDetails } from '../../src/infrastructure/catalog/tcgdex.ts';
 import { TodaysPrices } from '../../server/pricing/any-card.ts';
-import { type TcgdexCard, chooseVariant } from '../../server/pricing/catalog.ts';
-import { parseProduct } from '../../server/pricing/pricecharting.ts';
-import { type Fetcher, retryPolicy } from '../../server/pricing/sources.ts';
-import type { TcgCsvCard } from '../../server/pricing/tcgcsv.ts';
+import type { TcgdexCard } from '../../src/domain/catalog/tcgdex.ts';
+import { chooseVariant } from '../../src/domain/catalog/printings.ts';
+import { parseProduct } from '../../src/infrastructure/pricing/pricecharting-product.ts';
+import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
+import type { TcgplayerCard as TcgCsvCard } from '../../src/domain/pricing/tcgplayer-products.ts';
 import type { PriceUpdater } from '../../server/pricing/updater.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
 

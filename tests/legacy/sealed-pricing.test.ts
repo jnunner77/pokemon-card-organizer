@@ -5,14 +5,18 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PhotoFiles as Assets } from '../../src/infrastructure/photos/photo-files.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
-import { blend } from '../../server/blend.ts';
-import { PriceCharting, parseProduct, sealedCandidates } from '../../server/pricing/pricecharting.ts';
-import { type Fetcher, retryPolicy } from '../../server/pricing/sources.ts';
-import { TCGCSV_JAPANESE, TcgCsv } from '../../server/pricing/tcgcsv.ts';
+import { PagePriceBlend } from '../../src/infrastructure/pricing/page-price-blend.ts';
+import { PriceCharting } from '../../src/infrastructure/pricing/pricecharting.ts';
+import { parseProduct } from '../../src/infrastructure/pricing/pricecharting-product.ts';
+import { sealedCandidates } from '../../src/domain/pricing/pricecharting.ts';
+import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
+import { TCGCSV_JAPANESE } from '../../src/infrastructure/catalog/tcgcsv.ts';
+import { TcgCsv } from './support/tcgcsv.ts';
 import { NO_TOKEN, PriceUpdater } from '../../server/pricing/updater.ts';
 
 retryPolicy.baseMs = 1;
 
+const blend = () => new PagePriceBlend();
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('a box image')]);
 
 /** tcgcsv.com with an English and a Japanese set, each with a booster box (and the English one a card). */

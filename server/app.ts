@@ -23,7 +23,7 @@ import type { Routes } from '#presentation/http/router.ts';
 import type { StreamGate } from '#presentation/http/streams.ts';
 import { z } from 'zod';
 import { quietLogger } from '#infrastructure/logging/logger.ts';
-import type { PriceCharting } from './pricing/pricecharting.ts';
+import type { PriceCharting } from '#infrastructure/pricing/pricecharting.ts';
 import type { PriceUpdater, RunProblem, RunSummary } from './pricing/updater.ts';
 import { InvalidDoc, idSchema } from './schema.ts';
 import { HttpError, MUTATING, type Security } from './security.ts';

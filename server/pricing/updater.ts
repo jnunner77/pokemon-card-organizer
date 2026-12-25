@@ -9,25 +9,31 @@ import type { DetailsStatus } from '#domain/catalog/details.ts';
 import { catalogLanguage, japaneseProductOf, matchLanguage } from '#domain/catalog/japanese.ts';
 import type { ServerLog as Logger } from '#application/logging.ts';
 import { quietLogger } from '#infrastructure/logging/logger.ts';
-import { type BlendSettings, type PricePreference, blend } from '../blend.ts';
 import { safely } from '../recover.ts';
 import type { Doc } from '../schema.ts';
 import type { Store } from '#infrastructure/json-store/store.ts';
-import { SiteOut } from '#application/pricing/errors.ts';
-import type { CardOutcome } from '#application/pricing/ports.ts';
 import { pricesDisagree } from '#domain/pricing/disagreement.ts';
 import { catalogProduct, isLinked, keptPair, namesEveryCopyStamp, notOnPriceCharting, pairLinked, type PriceLink, type PricePair, productOf, matchedProducts, relinked, tcgplayerProduct } from '#domain/pricing/links.ts';
 import { otherSite, SITE_NAME as SOURCE_NAME, PRICE_SITES } from '#domain/pricing/products.ts';
-import { Catalog, type CatalogQuote } from './catalog.ts';
-import { catalogMismatch, chooseMatch, detailsFromProduct, norm, otherBall, otherPrinting, languageOf, searchQuery, variantFromProduct, type CardForMatch, type MatchResult } from './match.ts';
-import { type PcProduct, type PriceCharting, type PriceGuide, gradedPrice, oldAddress, pcUrl, quoteOf, sealedCandidates } from './pricecharting.ts';
-import { type TcgCsv, type TcgCsvCard, type TcgCsvQuote } from './tcgcsv.ts';
-import { type Candidate, type Fetcher, ProductGone, type Quote, Refused, type Source, SourceError, get, exchangeRates, tcgImage } from './sources.ts';
+import { ProductGone, SiteOut, SourceRefused } from '#application/pricing/errors.ts';
+import type { CardDatabasePrices, CardOutcome, ExchangeRates, PriceChartingPrices, PriceGuideLookup, TcgplayerPrices } from '#application/pricing/ports.ts';
+import type { PriceMethod as BlendSettings } from '#domain/admin/settings.ts';
+import { tcgImage } from '#domain/catalog/tcgplayer.ts';
+import type { CatalogQuote } from '#domain/pricing/catalog-quote.ts';
+import { type CardForMatch, catalogMismatch, chooseMatch, detailsFromProduct, languageOf, type MatchResult, otherBall, otherPrinting, searchQuery, variantFromProduct } from '#domain/pricing/matching.ts';
+import { norm } from '#domain/catalog/names.ts';
+import { gradedPrice, oldAddress, pcUrl, type PcProduct, quoteOf, sealedCandidates } from '#domain/pricing/pricecharting.ts';
+import type { PriceBlend, PricePreference } from '#domain/pricing/price-method.ts';
+import type { Candidate, PriceSite as Source, Quote } from '#domain/pricing/products.ts';
+import type { TcgplayerCard as TcgCsvCard, TcgplayerQuote as TcgCsvQuote } from '#domain/pricing/tcgplayer-products.ts';
+import { type Fetcher, get, SourceError } from '#infrastructure/http/get.ts';
+import { BankOfCanada } from '#infrastructure/pricing/bank-of-canada.ts';
+import { PagePriceBlend } from '#infrastructure/pricing/page-price-blend.ts';
 import { NO_PRICE } from '#domain/cards/attention.ts';
 
 // The daily price and image update. For every card still in the collection it finds the card's
-// product on PriceCharting (through its API, pricecharting.ts) and the TCGplayer product the card
-// databases name for it (catalog.ts), logs the highest of PriceCharting's ungraded price,
+// product on PriceCharting (through its API) and the TCGplayer product the card
+// databases name for it (TCGdex), logs the highest of PriceCharting's ungraded price,
 // TCGplayer's market price in Canadian dollars (a graded card: PriceCharting's
 // price for its grade), keeps the last month of those automatic entries (and one a week before
 // that, for the Pricing view's longer date ranges), and downloads the card's high-resolution
@@ -87,17 +93,21 @@ export interface UpdaterOptions {
   breakerAfter?: number | undefined;
   /** Fills cards' empty set, set code, rarity, illustrator and release date before pricing them (src/application/catalog). */
   details?: Pick<FillCardDetails, 'execute'> | undefined;
-  /** TCGplayer prices and pictures from TCGdex (catalog.ts). */
-  catalog?: Catalog | undefined;
-  /** TCGplayer's own catalog (tcgcsv.ts), for what TCGdex doesn't have. */
-  tcgcsv?: TcgCsv | undefined;
+  /** TCGplayer prices and pictures from TCGdex (TCGdex). */
+  catalog?: CardDatabasePrices | undefined;
+  /** TCGplayer's own catalog (tcgcsv.com), for what TCGdex doesn't have. */
+  tcgcsv?: TcgplayerPrices | undefined;
   /**
    * The same for Japanese cards: tcgcsv.com's Japanese catalog (category 85). Without it,
    * Japanese cards get nothing from TCGplayer's catalog.
    */
-  tcgcsvJapanese?: TcgCsv | undefined;
-  /** PriceCharting's API (pricecharting.ts); without it, or without its token, PriceCharting isn't asked. */
-  pricecharting?: PriceCharting | undefined;
+  tcgcsvJapanese?: TcgplayerPrices | undefined;
+  /** PriceCharting's API; without it, or without its token, PriceCharting isn't asked. */
+  pricecharting?: PriceChartingPrices | undefined;
+  /** The exchange rate; the Bank of Canada's when not given. */
+  rates?: ExchangeRates | undefined;
+  /** How the sources' prices become the day's; public/blend.js when not given. */
+  blend?: PriceBlend | undefined;
   /** How long a run may go without finishing a card before it's flagged as stalled. */
   stallMs?: number | undefined;
   /** Called after a price update finishes (not a picture update): the price watches are checked then. */
@@ -125,6 +135,7 @@ export interface RebuildSummary {
  * has no US$ price to take the rate from.
  */
 export function repriced<E extends { amount: number; usd?: number | null; where?: string; quotes?: Partial<Record<PriceSource, number>> | null; note?: string }>(
+  blend: PriceBlend,
   e: E,
   quotes: Partial<Record<PriceSource, number>>,
   method: BlendSettings,
@@ -132,7 +143,7 @@ export function repriced<E extends { amount: number; usd?: number | null; where?
   prefer: PricePreference | null = null,
 ): E | null {
   const rate = Number(e.usd) > 0 ? e.amount / Number(e.usd) : null;
-  const p = blend().price(quotes, method, prefer);
+  const p = blend.price(quotes, method, prefer);
   if (!p || !rate) return null;
   return { ...e, quotes, usd: p.usd, where: p.where, amount: round2(p.usd * rate), note: `Daily update · ${p.summary} at ${rate.toFixed(4)} (${why})` };
 }
@@ -245,7 +256,7 @@ const PAIR_RETRY_MS = 7 * 86_400_000;
 const label = (c: Card) => [c.name || 'Unnamed card', c.setCode || c.set, c.number].filter(Boolean).join(' ');
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-6);
 const round2 = (n: number) => Math.round(n * 100) / 100;
-/** The card's TCGdex id as kept on its link (catalog.ts). */
+/** The card's TCGdex id as kept on its link (TCGdex). */
 const catalogOf = (q: CatalogQuote) => ({ tcgdexId: q.tcgdexId });
 const blank = (v: unknown) => v == null || String(v).trim() === '';
 export class PriceUpdater {
@@ -263,14 +274,16 @@ export class PriceUpdater {
   private readonly config?: Config;
   private readonly breakerAfter: number;
   private readonly details?: Pick<FillCardDetails, 'execute'>;
-  private readonly catalog?: Catalog;
-  private readonly tcgcsv?: TcgCsv;
-  private readonly tcgcsvJapanese?: TcgCsv;
-  private readonly pc?: PriceCharting;
+  private readonly catalog?: CardDatabasePrices;
+  private readonly tcgcsv?: TcgplayerPrices;
+  private readonly tcgcsvJapanese?: TcgplayerPrices;
+  private readonly pc?: PriceChartingPrices;
+  private readonly rates: ExchangeRates;
+  private readonly blend: PriceBlend;
   private readonly afterPrices?: () => unknown;
   /** During a run: each site's failures in a row, and the sites left alone for the rest of it (with why). */
   /** `force`: databases are asked again even about cards they were asked about this week (a manual run). */
-  private run: { streak: Record<Source, number>; tripped: Map<Source, string>; scope: RunScope; force: boolean; guide: PriceGuide | null } | null = null;
+  private run: { streak: Record<Source, number>; tripped: Map<Source, string>; scope: RunScope; force: boolean; guide: PriceGuideLookup | null } | null = null;
   /** Which run is current: a stopped run's loop sees this change and ends without writing anything. */
   private gen = 0;
   private readonly stallMs: number;
@@ -306,6 +319,8 @@ export class PriceUpdater {
     this.tcgcsv = o.tcgcsv;
     this.tcgcsvJapanese = o.tcgcsvJapanese;
     this.pc = o.pricecharting;
+    this.rates = o.rates ?? new BankOfCanada(this.fetcher);
+    this.blend = o.blend ?? new PagePriceBlend();
     this.stallMs = o.stallMs ?? 10 * 60_000;
     if (o.afterPrices) this.afterPrices = o.afterPrices;
   }
@@ -334,9 +349,9 @@ export class PriceUpdater {
     return this.run?.tripped.get(src) ?? null;
   }
 
-  /** How a card's daily price is worked out (blend.ts), as administrators set it. */
+  /** How a card's daily price is worked out (public/blend.js), as administrators set it. */
   priceMethod(): BlendSettings {
-    return blend().settings(this.config?.get().priceMethod ?? null);
+    return this.blend.settings(this.config?.get().priceMethod ?? null);
   }
 
   /**
@@ -463,7 +478,7 @@ export class PriceUpdater {
     this.catalog?.reset();
     this.tcgcsv?.reset();
     this.tcgcsvJapanese?.reset();
-    const run = (this.run = { streak: { pricecharting: 0, tcgplayer: 0 }, tripped: new Map<Source, string>(), scope, force, guide: null as PriceGuide | null });
+    const run = (this.run = { streak: { pricecharting: 0, tcgplayer: 0 }, tripped: new Map<Source, string>(), scope, force, guide: null as PriceGuideLookup | null });
     // PriceCharting's whole price guide in one call, instead of one call per card.
     if (scope !== 'pictures' && this.pc?.ready && !this.siteOut('pricecharting')) {
       this.step = "downloading PriceCharting's price guide";
@@ -770,7 +785,7 @@ export class PriceUpdater {
       if (run) run.streak[src] = 0;
       return result;
     } catch (err) {
-      if (err instanceof Refused) {
+      if (err instanceof SourceRefused) {
         const why = `${err.message} TCGplayer gave prices meanwhile.`;
         if (run) run.tripped.set(src, why);
         this.log.warn('pricing', `${err.message}${run ? ' Not asking it again during this update.' : ''}`, { source: src });
@@ -797,7 +812,7 @@ export class PriceUpdater {
   private async rate(): Promise<{ rate: number; rateDate: string | null }> {
     const main = this.store.get('settings', 'main') ?? {};
     try {
-      const { rate, date } = await exchangeRates(this.fetcher);
+      const { rate, date } = await this.rates.usdToCad();
       this.store.set('settings', 'main', { ...main, usdToCad: rate, usdToCadDate: date, usdToCadSource: 'Bank of Canada' });
       return { rate, rateDate: date };
     } catch (err) {
@@ -810,7 +825,7 @@ export class PriceUpdater {
 
   /**
    * Find the card's products if needed, then log today's price (the highest of its sources) and
-   * refresh its image. A card the card databases know (catalog.ts) is priced from them even while
+   * refresh its image. A card the card databases know (TCGdex) is priced from them even while
    * it has no product on either site.
    */
   async updateCard(id: string, rate?: number, rematched = false): Promise<CardOutcome> {
@@ -871,7 +886,7 @@ export class PriceUpdater {
     const pair = link && pairLinked(link.pair) && link.pair.source !== link.source ? link.pair : null;
 
     // Both sites at once: the main product gives details too, the pair only its price. TCGplayer's
-    // price is the card databases' price for the product they name (catalog.ts).
+    // price is the card databases' price for the product they name (TCGdex).
     const fromCatalog = (l: { id: string; linkedBy?: 'auto' | 'user' | null }) => !!cat?.tcgplayer && (cat.tcgplayer.productId ? cat.tcgplayer.productId === l.id : l.linkedBy !== 'user');
     const quote = (l: { source: Source; id: string; linkedBy?: 'auto' | 'user' | null }): Promise<Quote> => {
       if (l.source === 'pricecharting') {
@@ -915,7 +930,7 @@ export class PriceUpdater {
     const ownTcg = link?.source === 'tcgplayer' ? link : pair?.source === 'tcgplayer' ? pair : null;
     const tcgOff = link?.pair?.source === 'tcgplayer' && !!link.pair.off;
     if (cat?.tcgplayer && quotes.tcgplayer == null && !tcgOff && (!ownTcg || fromCatalog(ownTcg))) quotes.tcgplayer = cat.tcgplayer.usd;
-    // Else TCGplayer's own catalog's price for the card's product (tcgcsv.ts).
+    // Else TCGplayer's own catalog's price for the card's product (tcgcsv.com).
     const tcgOffAny = tcgOff || (card.pricing?.pair?.source === 'tcgplayer' && !!card.pricing.pair.off);
     if (tcq?.usd != null && quotes.tcgplayer == null && !tcgOffAny && (!ownTcg || ownTcg.id === tcq.productId)) quotes.tcgplayer = tcq.usd;
     // PriceCharting knows every set and variant; the card databases (TCGplayer's
@@ -945,9 +960,9 @@ export class PriceUpdater {
     }
     const graded = isGraded(card) ? gradedPrice(pcQuote?.grades, card.grader, card.grade) : null;
     if (graded) quotes = { pricecharting: graded.usd };
-    // The day's price, by the chosen method (blend.ts): a blend of the sources by default, leaving
+    // The day's price, by the chosen method (public/blend.js): a blend of the sources by default, leaving
     // out one too far from PriceCharting's price. A graded card: PriceCharting's price for its grade.
-    const picked = graded ? null : blend().price(quotes, this.priceMethod(), preferOf(card));
+    const picked = graded ? null : this.blend.price(quotes, this.priceMethod(), preferOf(card));
     const best: { usd: number; where: string; summary: string } | null = graded
       ? { usd: graded.usd, where: SOURCE_NAME.pricecharting, summary: '' }
       : picked && { usd: picked.usd, where: picked.where, summary: picked.summary };
@@ -1113,7 +1128,7 @@ export class PriceUpdater {
     const quotes: Partial<Record<PriceSource, number>> = {};
     if (tcgUsd != null) quotes.tcgplayer = tcgUsd;
     if (pcUsd != null) quotes.pricecharting = pcUsd;
-    const picked = blend().price(quotes, this.priceMethod());
+    const picked = this.blend.price(quotes, this.priceMethod());
     const fx = rate ?? (Number(this.store.get('settings', 'main')?.usdToCad) || 1.37);
     const date = this.today();
     const cutoff = this.today(new Date(Date.parse(`${date}T12:00:00Z`) - this.keepDays * 86_400_000));
@@ -1325,7 +1340,7 @@ export class PriceUpdater {
   }
 
   /**
-   * What TCGplayer's own catalog (tcgcsv.ts) says about an English or Japanese card (each in its
+   * What TCGplayer's own catalog (tcgcsv.com) says about an English or Japanese card (each in its
    * own catalog; other languages aren't priced), when the card databases left something for it to
    * fill: a TCGplayer price, a picture, or a blank rarity or release date.
    * Null when it isn't certain which product the card is, or tcgcsv.com didn't answer.
@@ -1389,7 +1404,7 @@ export class PriceUpdater {
 
   /**
    * Find the card's product on its other site: TCGplayer's is the one the card databases name
-   * (catalog.ts); PriceCharting's is searched for when it has never been looked for, or wasn't
+   * (TCGdex); PriceCharting's is searched for when it has never been looked for, or wasn't
    * found a week ago (at once, the first time, when it wasn't matched because of a stamp every
    * copy has). A PriceCharting product found for a card matched on TCGplayer becomes its
    * main product (details come from PriceCharting); TCGplayer's becomes the pair.
@@ -1519,7 +1534,7 @@ export class PriceUpdater {
   }
 
   /**
-   * TCGplayer's own catalog (tcgcsv.ts) for a looked-up card's printing the card databases have no
+   * TCGplayer's own catalog (tcgcsv.com) for a looked-up card's printing the card databases have no
    * TCGplayer price for, as the daily update asks it (tcgcsvQuote); null when it isn't found. Throws
    * when tcgcsv.com doesn't answer, so the card view can say so.
    */
@@ -1550,7 +1565,7 @@ export class PriceUpdater {
   rebuildPrices(apply: boolean, beforeApply?: () => string | null): RebuildSummary {
     if (apply && this.running) throw new SourceError('A price update is running. Try again when it has finished.');
     const method = this.priceMethod();
-    const name = blend().METHODS[method.method];
+    const name = this.blend.names[method.method];
     const out: RebuildSummary = { method: method.method, cards: 0, prices: 0, valueBefore: 0, valueAfter: 0, biggest: [], copy: null };
     const patches: { id: string; patch: Doc }[] = [];
     const latest = (list: PriceEntry[]) => list.filter((e) => e.auto && e.date).sort((a, b) => (a.date! < b.date! ? 1 : a.date! > b.date! ? -1 : 0))[0];
@@ -1567,7 +1582,7 @@ export class PriceUpdater {
         let quotes = e.quotes && typeof e.quotes === 'object' ? e.quotes : null;
         if (!e.auto || e.grade || !quotes || !Object.values(quotes).some((v) => typeof v === 'number' && v > 0)) return e;
         if (mismatch && quotes.pricecharting != null) quotes = { pricecharting: quotes.pricecharting };
-        const again = repriced(e, quotes, method, `rebuilt: ${name}${mismatch && Object.keys(e.quotes!).length > 1 ? `; TCGplayer left out: ${mismatch}` : ''}`, preferOf(c));
+        const again = repriced(this.blend, e, quotes, method, `rebuilt: ${name}${mismatch && Object.keys(e.quotes!).length > 1 ? `; TCGplayer left out: ${mismatch}` : ''}`, preferOf(c));
         if (!again || Math.abs(again.amount - e.amount) < 0.005) return e;
         changed++;
         return again;
@@ -1634,7 +1649,7 @@ export class PriceUpdater {
         // PriceCharting set this entry, or was part of its blend: worked out again from the day's
         // other prices, at the same rate (a graded price was PriceCharting's alone, so it goes).
         if (e.grade) return [];
-        const again = repriced(e, rest, method, "PriceCharting's price removed", preferOf(c));
+        const again = repriced(this.blend, e, rest, method, "PriceCharting's price removed", preferOf(c));
         return again ? [again] : [];
       });
       if (changed) {
