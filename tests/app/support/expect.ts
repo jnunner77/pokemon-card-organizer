@@ -1,5 +1,4 @@
-// The vitest matchers the app suites use, on top of node:assert. Kept so the suites' assertions
-// read as they did when they ran on vitest.
+// The `expect` matchers the app suites use, on top of node:assert.
 //
 // The page scripts run in `vm` contexts, so their values come from another realm, where
 // `instanceof Date` (and Map, Error…) is false: kinds are told apart by their toString tag.
@@ -32,7 +31,7 @@ class Asymmetric {
   }
 }
 
-/** Deep equality as vitest's toEqual: properties set to undefined count as missing. */
+/** Deep equality for toEqual: properties set to undefined count as missing. */
 export function equals(a: unknown, b: unknown): boolean {
   if (b instanceof Asymmetric) return b.matches(a);
   if (Object.is(a, b)) return true;
@@ -57,7 +56,7 @@ export function equals(a: unknown, b: unknown): boolean {
   return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && equals(a[k], b[k]));
 }
 
-/** Whether `actual` has everything `expected` has, as vitest's toMatchObject. */
+/** Whether `actual` has everything `expected` has, for toMatchObject. */
 function matchesObject(actual: unknown, expected: unknown): boolean {
   if (expected instanceof Asymmetric) return expected.matches(actual);
   if (Array.isArray(expected)) {
@@ -128,7 +127,7 @@ export interface Matchers {
   toHaveBeenCalledWith(...args: unknown[]): void;
 }
 
-/** Fail on a value of the wrong kind for a matcher, negated or not (as vitest does). */
+/** Fail on a value of the wrong kind for a matcher, negated or not. */
 function requireKind<T>(actual: unknown, matcher: string, kind: string, fits: (value: unknown) => value is T): T {
   if (!fits(actual)) throw new TypeError(`${matcher} needs ${kind}, got ${show(actual)}`);
   return actual;

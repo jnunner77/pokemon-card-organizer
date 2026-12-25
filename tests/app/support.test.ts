@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { equals, expect } from './support/expect.ts';
 import request from './support/request.ts';
 
-// The helpers stand in for vitest and supertest; a lenient one would hide real failures.
+// Every app suite asserts through these helpers; a lenient one would hide real failures.
 
 const fails = (check: () => void, pattern: RegExp = /expected/) => assert.throws(check, pattern);
 const failsLater = (check: () => PromiseLike<unknown>, pattern: RegExp = /expected/) => assert.rejects(async () => check(), pattern);

@@ -1,4 +1,4 @@
-// A small HTTP client for the app suites, in the style of supertest:
+// A small HTTP client for the app suites:
 // `await request(app).post('/api/x').set('X-User', 'Ann').send({ … }).expect(200)`.
 
 import http from 'node:http';
@@ -11,8 +11,7 @@ interface TestResponse {
   readonly headers: http.IncomingHttpHeaders;
   /**
    * Parsed JSON for JSON answers, the bytes for images, else an empty object. A deliberate
-   * exception to the no-`any` rule in CLAUDE.md: tests read arbitrary answers, as they did through
-   * supertest's `any`.
+   * exception to the no-`any` rule in CLAUDE.md: tests read arbitrary answers.
    */
   readonly body: any;
   readonly text: string;
@@ -223,7 +222,7 @@ class Client {
   }
 }
 
-/** `request(app)` for one-off requests; given an agent, the agent itself (supertest allowed both). */
+/** `request(app)` for one-off requests; given an agent, the agent itself. */
 function request(target: Target | Client): Client {
   return target instanceof Client ? target : new Client(serverOf(target));
 }
