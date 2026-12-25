@@ -6,11 +6,12 @@ import { type HttpError, Security } from '../../server/security.ts';
 
 // public/bulk.js is a plain browser script; load it the way the page does.
 type Failure = { id: string; error: (Error & { code?: string }) | null };
+type Words = { doing: string; did: string; not: string };
 interface BinderBulk {
-  retryJob(job: { ids: string[]; total: number; savedBefore?: number }, result: { saved: string[]; failed: Failure[]; stopped: Error | null }): { job: { ids: string[]; total: number; savedBefore?: number }; left: string[]; error: Error | null; text: string } | null;
+  retryJob(job: { ids: string[]; total: number; savedBefore?: number; words?: Words }, result: { saved: string[]; failed: Failure[]; stopped: Error | null }): { job: { ids: string[]; total: number; savedBefore?: number }; left: string[]; error: Error | null; text: string } | null;
   run(ids: string[], save: (id: string) => Promise<unknown>, opts?: Record<string, unknown>): Promise<{ saved: string[]; failed: Failure[]; stopped: (Error & { code?: string }) | null }>;
-  progressText(settled: number, total: number): string;
-  partialText(saved: number, total: number, failed: number, error?: { message?: string } | null): string;
+  progressText(settled: number, total: number, words?: Words): string;
+  partialText(saved: number, total: number, failed: number, error?: { message?: string } | null, words?: Words): string;
 }
 const sandbox = { window: {} as { BinderBulk: BinderBulk } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/bulk.js'), 'utf8'), sandbox);
@@ -151,6 +152,15 @@ describe('saving many cards', () => {
     expect(B.progressText(120, 312)).toBe('Saving 120 of 312…');
     expect(B.partialText(300, 312, 12, { message: 'Couldn\'t reach the server' })).toBe('Saved 300 of 312. 12 didn\'t save: Couldn\'t reach the server');
     expect(B.partialText(300, 312, 12, null)).toBe('Saved 300 of 312. 12 didn\'t save.');
+  });
+
+  it('uses the words of the action that was run', () => {
+    const words = { doing: 'Deleting', did: 'Deleted', not: "couldn't be deleted" };
+    expect(B.progressText(3, 5, words)).toBe('Deleting 3 of 5…');
+    expect(B.partialText(3, 5, 2, null, words)).toBe("Deleted 3 of 5. 2 couldn't be deleted.");
+    const boom = problem('invalid_argument');
+    const again = B.retryJob({ ids: ids(2), total: 2, words }, { saved: ['c1'], failed: [{ id: 'c2', error: boom }], stopped: null });
+    expect(again?.text).toBe("Deleted 1 of 2. 1 couldn't be deleted: invalid_argument happened");
   });
 
   it('keeps starts apart by the spacing even when several cards wait on the same slot', async () => {

@@ -508,6 +508,69 @@ try {
   const saved = Object.values((await (await page.request.get(new URL('api/data', BASE).href)).json()).cards).filter((c) => c.name.startsWith('Import card ')).length;
   if (saved !== 130) fail(`the import saved ${saved} of 130 rows`);
 
+  // Actions on many selected cards: a counter that can't be closed, a few cards at a time, then it closes itself.
+  const cardsNow = async () => Object.values((await (await page.request.get(new URL('api/data', BASE).href)).json()).cards);
+  const imported = async () => (await cardsNow()).filter((c) => c.name.startsWith('Import card '));
+  await page.reload();
+  await page.locator('#vList').click();
+  await page.locator('[data-scope="all"]').click();
+  await page.locator('#q').fill('Import card');
+  await page.getByText('130 shown').waitFor();
+  const first = page.locator('#main [data-card]').first();
+  await first.waitFor();
+  const box = await first.boundingBox();
+  await page.mouse.move(box.x + 20, box.y + 10);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await page.locator('[data-pickall="all"]').click();
+  await page.getByText('130 selected').waitFor();
+  await page.locator('#pickStatus').click();
+  await page.locator('[data-setstatus="grading"]').click();
+  await page.locator('#stAskYes').click();
+  const counter = page.locator('#bulkProg');
+  await counter.filter({ hasText: /Saving \d+ of 130/ }).waitFor();
+  await page.keyboard.press('Escape');
+  if (!(await counter.isVisible())) fail('Escape closed the counter while cards were saving');
+  const appInert = () => page.evaluate(() => document.querySelector('.app').inert);
+  if (!(await appInert())) fail('the page behind the counter is not inert');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  if (!(await page.locator('#bulkTitle').isVisible())) fail('the keyboard replaced the counter while cards were saving');
+  if (await page.evaluate(() => !!document.activeElement?.closest('.app'))) fail('Tab reached the page behind the counter');
+  await counter.waitFor({ state: 'detached', timeout: 90000 });
+  await page.getByText('130 cards out for grading').waitFor();
+  if (await appInert()) fail('the page stayed inert after the cards were saved');
+  if ((await imported()).filter((c) => c.status === 'grading').length !== 130) fail('not every card went out for grading');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByText('Undone: 130 cards are as they were').waitFor({ timeout: 90000 });
+  if ((await imported()).some((c) => c.status !== 'binder')) fail('Undo left cards out for grading');
+  const again = await page.locator('#main [data-card]').first().boundingBox();
+  await page.mouse.move(again.x + 20, again.y + 10);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await page.locator('[data-pickall="all"]').click();
+  await page.locator('#pickDel').click();
+  await page.locator('#pickDelYes').click();
+  await page.getByText('Deleted 130 cards').waitFor({ timeout: 90000 });
+  if ((await imported()).length) fail('Delete left cards behind');
+
+  // The counter on a phone, with no sideways scrolling.
+  await p.goto(BASE);
+  await p.locator('[data-card]').first().waitFor();
+  await p.locator('#main [data-card]').first().scrollIntoViewIfNeeded();
+  const held = await p.locator('#main [data-card]').first().boundingBox();
+  await p.mouse.move(held.x + 20, held.y + 20);
+  await p.mouse.down();
+  await p.waitForTimeout(700);
+  await p.mouse.up();
+  await p.locator('#pickDup').tap();
+  await p.locator('#dupGo').tap();
+  await p.getByText(/^Made 1 copy of 1 card/).waitFor();
+  const bulkOverflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (bulkOverflow > 1) fail(`phone selection scrolls sideways by ${bulkOverflow}px`);
+
   if (errors.length) fail(`page errors:\n${errors.join('\n')}`);
   console.log('Binder smoke test passed');
 } finally {

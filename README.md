@@ -407,6 +407,11 @@ value (CAD, each copy counted) next to the count, updating as you select and des
 how many selected cards are unpriced and how many aren't counted (placeholders, sold
 or traded cards and watchlist-only cards, as in *Est. value held*).
 
+*Status*, *Owner*, *Watch*, *Placeholder*/*Owned*, *Delete*, *Duplicate* and undoing a status change save a
+few cards at a time behind a counter ("Saving 120 of 312…"), waiting when the server says to. The counter
+can't be closed while it runs, and closes by itself when every card is saved. If some aren't, it says how
+many and why, those cards stay selected, and *Try the 12 again* sends just those (*Price* works the same way).
+
 In a binder's pages, the selection bar has *Select page* (every card on the page you're looking at, every copy
 of a stacked pocket) and *Select binder* (every card in the binder, on every page); each becomes *Clear page* /
 *Clear binder* once everything it covers is selected. The selection stays as you flip or swipe to other pages,
