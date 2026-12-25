@@ -1,4 +1,4 @@
-/* Saving many cards one request each (the Price dialog): a few at a time, slowing down instead of
+/* Saving many cards one request each (the Price dialog and the selection's actions): a few at a time, slowing down instead of
    failing when the server says to wait, and stopping when saving isn't possible at all.
    A plain script: the page uses window.BinderBulk, and the tests load it the same way. */
 (function (root) {
@@ -64,12 +64,14 @@
     const left = result.failed.map(f => f.id), error = result.stopped || result.failed[0].error;
     /* counts run across the rounds: job.total is every card chosen, savedBefore those saved in earlier rounds */
     const savedBefore = (job.savedBefore || 0) + result.saved.length, total = job.total ?? job.ids.length;
-    return { job: { ...job, ids: left, savedBefore }, left, error, text: partialText(savedBefore, total, left.length, error) };
+    return { job: { ...job, ids: left, savedBefore }, left, error, text: partialText(savedBefore, total, left.length, error, job.words) };
   }
 
-  const progressText = (settled, total) => `Saving ${settled} of ${total}…`;
-  const partialText = (saved, total, failed, error) =>
-    `Saved ${saved} of ${total}. ${failed} didn't save${error && error.message ? `: ${error.message}` : "."}`;
+  /* what the counter and the failure line call the action; deleting, say, passes its own */
+  const WORDS = { doing: "Saving", did: "Saved", not: "didn't save" };
+  const progressText = (settled, total, words = WORDS) => `${words.doing} ${settled} of ${total}…`;
+  const partialText = (saved, total, failed, error, words = WORDS) =>
+    `${words.did} ${saved} of ${total}. ${failed} ${words.not}${error && error.message ? `: ${error.message}` : "."}`;
 
   root.BinderBulk = { run, retryJob, progressText, partialText };
 })(typeof window !== "undefined" ? window : globalThis);

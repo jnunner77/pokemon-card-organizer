@@ -323,13 +323,14 @@ const nSellable = () => S.pick ? [...S.pick].filter(id => { const c = S.cards.fi
 /* the selection's placeholder button: mark them all, or all owned when every one is a placeholder */
 const pickedCards = () => S.pick ? [...S.pick].map(id=>S.cards.find(c=>c.id===id)).filter(Boolean) : [];
 const pickAllPh = () => { const l = pickedCards(); return l.length>0 && l.every(c=>c.placeholder); };
-async function placeholderPicked(){
+function placeholderPicked(){
   const l = pickedCards(), on = !pickAllPh(); if(!l.length) return;
   // Owned on a card from the watchlist is "I got it": it's the person's now, no longer watched to buy.
-  const res = await Promise.allSettled(l.map(c => S.db.doc("cards/"+c.id).update({...(!on && W.onWatchlist(c) ? W.gotIt(c) : {placeholder:on}), updatedAt:nowISO()})));
-  const ok = res.filter(r=>r.status==="fulfilled").length;
-  toast(ok===l.length ? (on ? `${ok} card${ok===1?" is a placeholder":"s are placeholders"}: not counted in your totals` : `${ok} card${ok===1?"":"s"} counted in your totals now`) : `${ok} of ${l.length} saved. Try the rest again.`);
-  endPick();
+  // Worked out now: what's picked, and whether it's all placeholders, changes as cards save.
+  const patches = new Map(l.map(c => [c.id, !on && W.onWatchlist(c) ? W.gotIt(c) : {placeholder:on}]));
+  return bulkRun({title:`${on ? "Placeholder" : "Owned"}: ${l.length} card${l.length===1?"":"s"}`, ids:[...patches.keys()],
+    save: id => S.db.doc("cards/"+id).update({...patches.get(id), updatedAt:nowISO()}),
+    finish: done => toast(on ? `${done.length} card${done.length===1?" is a placeholder":"s are placeholders"}: not counted in your totals` : `${done.length} card${done.length===1?"":"s"} counted in your totals now`)});
 }
 /* set the owner of every selected card at once */
 function ownerModal(ids = [...(S.pick||[])]){
@@ -342,14 +343,11 @@ function ownerModal(ids = [...(S.pick||[])]){
     <div class="mfoot"><button class="btn" type="button" data-mclose>Cancel</button></div>
   </div></div>`;
   const OW = window.BinderOwner;
-  async function save(p){
-    const owner = p.owner, todo = p.change.map(id=>l.find(c=>c.id===id)).filter(Boolean);
-    document.querySelectorAll("[data-setowner],#ownAskYes,#ownAskNo").forEach(x=>x.disabled=true);
-    const res = await Promise.allSettled(todo.map(c => S.db.doc("cards/"+c.id).update({owner, updatedAt:nowISO()})));
-    const ok = res.filter(r=>r.status==="fulfilled").length, who = owner || "not set";
-    closeModal();
-    toast(ok===todo.length ? `${l.length} card${l.length===1?"":"s"}: owner ${who}` : `${ok} of ${todo.length} saved. Try the rest again.`);
-    if(S.pick) endPick();
+  function save(p){
+    const owner = p.owner, who = owner || "not set", n = `${l.length} card${l.length===1?"":"s"}`;
+    return bulkRun({title:`Owner of ${n}`, ids:p.change,
+      save: id => S.db.doc("cards/"+id).update({owner, updatedAt:nowISO()}),
+      finish: () => toast(`${n}: owner ${who}`)});
   }
   $(".ownerpick").onclick = e => {
     const b = e.target.closest("[data-setowner]"); if(!b) return;
@@ -395,20 +393,19 @@ function statusModal(ids){
     $("#stAskNo").onclick = () => { zone.innerHTML = ""; hide.forEach(x=>x.hidden = false); };
     $("#stAskYes").focus();
   };
-  async function save(p){
+  function save(p){
     const was = new Map(l.map(c=>[c.id, ST.statusOf(c)]));
-    document.querySelectorAll("[data-setstatus],#stAskYes,#stAskNo").forEach(x=>x.disabled=true);
-    const res = await Promise.allSettled(p.change.map(id => S.db.doc("cards/"+id).update({status:p.status, updatedAt:nowISO()})));
-    const done = p.change.filter((_,i)=>res[i].status==="fulfilled"), failed = p.change.length-done.length;
-    closeModal(); if(S.pick) endPick();
-    if(failed && !done.length){ console.error(res.find(r=>r.status==="rejected")?.reason); return writeErr(res.find(r=>r.status==="rejected")?.reason); }
-    toast(ST.summary(p, done.length) + (failed ? ` ${failed} didn't save. Try them again.` : ""), done.length ? {label:"Undo", run:()=>void undoStatus(done, was)} : null);
+    const say = done => toast(ST.summary(p, done.length), done.length ? {label:"Undo", run:()=>void undoStatus(done, was)} : null);
+    return bulkRun({title:`Status of ${p.change.length} card${p.change.length===1?"":"s"}`, ids:p.change,
+      save: id => S.db.doc("cards/"+id).update({status:p.status, updatedAt:nowISO()}),
+      finish: say, partial: done => { if(done.length) say(done); }});
   }
 }
-async function undoStatus(ids, was){
-  const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).update({status:was.get(id)||"binder", updatedAt:nowISO()})));
-  const ok = res.filter(r=>r.status==="fulfilled").length;
-  toast(ok===ids.length ? `Undone: ${ok} card${ok===1?" is":"s are"} as ${ok===1?"it was":"they were"}` : `${ok} of ${ids.length} undone. Change the rest back by hand.`);
+function undoStatus(ids, was){
+  return bulkRun({title:`Undo the status of ${ids.length} card${ids.length===1?"":"s"}`, ids, keepPick:true,
+    words:{doing:"Putting back", did:"Put back", not:"weren't put back"},
+    save: id => S.db.doc("cards/"+id).update({status:was.get(id)||"binder", updatedAt:nowISO()}),
+    finish: done => toast(`Undone: ${done.length} card${done.length===1?" is":"s are"} as ${done.length===1?"it was":"they were"}`)});
 }
 /* pressing and holding a card's status badge changes its status straight away */
 /* the selected cards as units that move together: a pocket's copies of one card are one */
@@ -743,6 +740,42 @@ async function guestPriceRun(job){
   $("#gpClear")?.setAttribute("hidden", "");
   const cancel = $("#gpCancel"); if(cancel){ cancel.textContent = "Close"; cancel.disabled = false; }
 }
+/* One request per card for an action on many cards (public/bulk.js): a counter in a dialog that can't be
+   closed until it's done. All saved: it closes and finish gets the ids. Otherwise it stays, with the cards
+   left still selected, to try just those again.
+   job: {title, ids, save(id), finish(savedIds), words?, partial?(savedIds, leftCount), after?(savedIds), keepPick?} */
+async function bulkRun(job){
+  const B = window.BinderBulk;
+  if(!S.db) return toast("Saving isn't available in this view.");
+  if(modalBusy()) return toast("Wait until the cards being saved are done.");
+  const before = job.done || [];
+  const leave = () => { closeModal(); if(S.pick && !job.keepPick) endPick(); };
+  if(!job.ids.length){ leave(); return job.finish(before); }
+  // counts run across the rounds of trying again (retryJob)
+  job = {...job, total: job.total ?? job.ids.length};
+  const savedBefore = job.savedBefore || 0;
+  // an earlier toast's Undo mustn't be tapped mid-run
+  clearTimeout(toastT); $("#toastRoot").innerHTML = "";
+  $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="bulkTitle" aria-busy="true" tabindex="-1">
+    <h2 id="bulkTitle">${esc(job.title)}</h2>
+    <p class="lead" id="bulkProg" role="status" aria-live="polite">${esc(B.progressText(savedBefore, job.total, job.words))}</p>
+    <div class="mfoot"><button class="btn" type="button" id="bulkClose" data-mclose hidden>Close</button><button class="btn primary" type="button" id="bulkAgain" hidden></button></div>
+  </div></div>`;
+  $("#modalRoot .mcard").focus();
+  const res = await B.run(job.ids, job.save, {onProgress: n => { const p = $("#bulkProg"); if(p) p.textContent = B.progressText(savedBefore + n, job.total, job.words); }});
+  if(job.after){ try{ await job.after(res.saved); }catch(e){ console.error(e); } }
+  const done = [...before, ...res.saved], again = B.retryJob(job, res);
+  if(!again){ leave(); return job.finish(done); }
+  console.error(again.error);
+  $("#modalRoot .mcard")?.removeAttribute("aria-busy");
+  const p = $("#bulkProg"); if(p) p.textContent = again.text;
+  if(S.pick && !job.keepPick) S.pick = new Set(again.left);
+  S.pickConfirm = false; S.kb = null; renderMain();
+  job.partial?.(done, again.left.length);
+  const close = $("#bulkClose"), retry = $("#bulkAgain");
+  if(close) close.hidden = false;
+  if(retry){ retry.hidden = false; retry.textContent = `Try the ${again.left.length} again`; retry.onclick = () => void bulkRun({...again.job, done}); retry.focus(); }
+}
 /* Watch: the same buy and sell prices for every selected card (the touch screen way to watch several) */
 function watchModal(ids){
   const l = ids.map(id => S.cards.find(c => c.id===id)).filter(Boolean); if(!l.length) return;
@@ -763,14 +796,14 @@ function watchModal(ids){
   </div></div>`;
   setTimeout(() => $("#wm_buy")?.focus(), 30);
 }
-async function watchPicked(stop){
+function watchPicked(stop){
   const ids = S.wm || []; if(!ids.length) return closeModal();
   const r = stop ? {watch:null} : W.fromInputs($("#wm_buy")?.value, $("#wm_sell")?.disabled ? "" : $("#wm_sell")?.value);
   if(r.error) return toast(r.error);
-  const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).update({watch:r.watch, updatedAt:nowISO()})));
-  const ok = res.filter(x => x.status==="fulfilled").length;
-  S.wm = null; closeModal(); if(S.pick) endPick();
-  toast(ok===ids.length ? (r.watch ? `Watching ${ok} card${ok===1?"":"s"}: ${watchWords(r.watch)}` : `Stopped watching ${ok} card${ok===1?"":"s"}`) : `${ok} of ${ids.length} saved. Try the rest again.`);
+  const n = k => `${k} card${k===1?"":"s"}`;
+  return bulkRun({title:`${r.watch ? "Watch" : "Stop watching"} ${n(ids.length)}`, ids,
+    save: id => S.db.doc("cards/"+id).update({watch:r.watch, updatedAt:nowISO()}),
+    finish: done => { S.wm = null; toast(r.watch ? `Watching ${n(done.length)}: ${watchWords(r.watch)}` : `Stopped watching ${n(done.length)}`); }});
 }
 /* "an email at $5.00 or less, or $20.00 or more" */
 const watchWords = w => "an email at " + [w.buy!=null && `${money(w.buy)} or less`, w.sell!=null && `${money(w.sell)} or more`].filter(Boolean).join(", or ");
@@ -2669,18 +2702,13 @@ function dupData(c, loc){
   const keep = (Array.isArray(pr)?pr:[]).filter(p => p.type==="comp" || p.type==="market").map(p => ({...p, id:rid()}));
   return {...rest, binderId:loc.binderId, page:loc.page, slot:loc.slot, status:"binder", prices:keep, createdAt:nowISO(), updatedAt:nowISO()};
 }
-async function duplicateCards(ids, times = 1, o = {}){
-  if(!S.db){ toast("Saving isn't available in this view."); return []; }
+/* the copies to make, each with its id and pocket fixed up front, so trying again makes no extra ones */
+function duplicateJobs(ids, times = 1, o = {}){
   const src = ids.map(id => S.cards.find(c=>c.id===id)).filter(Boolean)
     .sort((a,b)=> SORTS.loc(a) < SORTS.loc(b) ? -1 : SORTS.loc(a) > SORTS.loc(b) ? 1 : 0);
   const binder = id => { const b = binderById(id); return b ? {pockets: isCase(b) ? null : pocketsOf(b)} : null; };
   const spots = window.BinderDuplicate.plan(src, times, binder, cardAt, maxPage, o);
-  const jobs = spots.map(loc => { const c = src.find(x=>x.id===loc.id); return {nid:rid(), data:dupData(c, loc), name:c.name}; });
-  const res = await Promise.allSettled(jobs.map(j => S.db.collection("cards").doc(j.nid).set(j.data)));
-  const ok = jobs.filter((_,i)=>res[i].status==="fulfilled"), failed = jobs.length-ok.length;
-  if(failed){ const err = res.find(r=>r.status==="rejected")?.reason; console.error(err);
-    toast(ok.length ? `Made ${ok.length} cop${ok.length===1?"y":"ies"}. ${failed} couldn't be made.` : (err?.code==="conflict" ? err.message : err?.code==="invalid_argument"||err?.code==="not_granted" ? "Nothing was copied. You may only have view access." : err?.code==="quota_exceeded" ? "The ledger is full. Delete some cards to add more." : "Couldn't duplicate. Check your connection and try again.")); }
-  return ok;
+  return spots.map(loc => { const c = src.find(x=>x.id===loc.id); return {nid:rid(), data:dupData(c, loc), name:c.name}; });
 }
 /* "How many copies?" before duplicating: 1 unless changed (Enter makes them). A card in a binder pocket
    can have its copies go in that pocket or in the next empty ones (here: start on the first). */
@@ -2706,15 +2734,16 @@ function dupModal(ids, done, here){
   const label = () => { const k = window.BinderDuplicate.count(input.value, n); go.disabled = !k; go.textContent = k ? `Make ${k*n} cop${k*n===1?"y":"ies"}` : "Duplicate"; };
   input.oninput = label; label(); input.select();
   for(const r of document.querySelectorAll("#dupWhere input")) r.onchange = () => { where = r.value; $("#dupHint").textContent = hint(); };
-  $("#dupForm").onsubmit = async e => {
+  $("#dupForm").onsubmit = e => {
     e.preventDefault();
     const k = window.BinderDuplicate.count(input.value, n);
     if(!k){ $("#dupHint").innerHTML = `<span class="autoerr">Choose 1 to ${most} copies.</span>`; return input.focus(); }
-    go.disabled = true; go.textContent = "Copying…";
     if(inPocket && !here) store.set("dupWhere", where);
-    const ok = await duplicateCards(ids, k, {here: inPocket && where==="here"});
-    closeModal();
-    done(ok, k);
+    const jobs = duplicateJobs(ids, k, {here: inPocket && where==="here"}), byId = new Map(jobs.map(j => [j.nid, j]));
+    void bulkRun({title:`Make ${jobs.length} cop${jobs.length===1?"y":"ies"}`, ids:[...byId.keys()], keepPick:true,
+      words:{doing:"Copying", did:"Made", not:"couldn't be made"},
+      save: nid => S.db.collection("cards").doc(nid).set(byId.get(nid).data),
+      finish: saved => done(jobs.filter(j => saved.includes(j.nid)), k)});
   };
 }
 function duplicateCard(here){
@@ -2750,22 +2779,18 @@ async function dropPhotos(gone){
   if(!S.assets) return;
   const goneIds = gone.map(c=>c.id);
   const left = S.cards.filter(c=>!goneIds.includes(c.id));
-  const imgs = [...new Set(gone.filter(c=>c.imageId).map(c=>c.imageId))].filter(img=>!left.some(c=>c.imageId===img));
-  for(const img of imgs){ try{ await delAsset(img); }catch(e){} }
-  for(const c of gone) if(c.officialImageId){ try{ await delAsset(c.officialImageId); }catch(e){} }
+  const imgs = gone.map(c=>c.imageId).filter(img=>img && !left.some(c=>c.imageId===img));
+  await dropImages([...imgs, ...gone.map(c=>c.officialImageId)]);
 }
-async function deletePicked(){
+function deletePicked(){
   const ids = [...(S.pick||[])]; if(!ids.length) return;
-  if(!S.db){ toast("Saving isn't available in this view."); return; }
   const gone = S.cards.filter(c=>ids.includes(c.id));
-  const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).delete()));
-  const okIds = ids.filter((_,i)=>res[i].status==="fulfilled"), failed = ids.length-okIds.length;
-  await dropPhotos(gone.filter(c=>okIds.includes(c.id)));
-  if(failed){ const err = res.find(r=>r.status==="rejected")?.reason; console.error(err);
-    S.pick = new Set(ids.filter(id=>!okIds.includes(id))); S.pickConfirm=false; S.kb=null; renderMain();
-    toast(okIds.length ? `Deleted ${okIds.length}. ${failed} couldn't be deleted.` : (err?.code==="invalid_argument"||err?.code==="not_granted" ? "Those cards weren't deleted. You may only have view access." : "Couldn't delete. Check your connection and try again."));
-    return; }
-  toast(`Deleted ${okIds.length} card${okIds.length===1?"":"s"}`); endPick();
+  return bulkRun({title:`Delete ${ids.length} card${ids.length===1?"":"s"}`, ids,
+    words:{doing:"Deleting", did:"Deleted", not:"couldn't be deleted"},
+    // already gone (deleted from another screen) is what was asked for
+    save: id => S.db.doc("cards/"+id).delete().catch(e => { if(e?.code!=="not_found") throw e; }),
+    after: saved => dropPhotos(gone.filter(c=>saved.includes(c.id))),
+    finish: done => toast(`Deleted ${done.length} card${done.length===1?"":"s"}`)});
 }
 async function decodeImage(file){
   if(window.createImageBitmap){
