@@ -70,6 +70,19 @@ describe('the price update’s routes', () => {
     assert.deepEqual(await result(bad), [400, { error: "The request body isn't valid JSON", code: 'invalid_argument' }]);
   });
 
+  it('take a body only when it says it’s JSON', async () => {
+    const { base, asked } = await setUp();
+    const send = (path: string, role: string, type: string, body: string) => fetch(`${base}${path}`, as(role, { method: 'POST', headers: { 'Content-Type': type }, body }));
+    for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'application/problem+json']) {
+      assert.equal((await send('/pricing/run', 'editor', type, '{"scope":"pictures","force":true}')).status, 202, type);
+      assert.equal((await send('/admin/pricing/rebuild', 'admin', type, '{"apply":true}')).status, 200, type);
+      assert.deepEqual(asked.splice(0), [{ actor: 'justin', scope: 'all', force: false }, { actor: 'justin', apply: false }], type);
+    }
+    assert.equal((await send('/pricing/run', 'editor', 'Application/JSON; charset=utf-8', '{"scope":"prices"}')).status, 202);
+    assert.equal((await send('/admin/pricing/rebuild', 'admin', 'application/json; charset=utf-8', '{"apply":true}')).status, 200);
+    assert.deepEqual(asked, [{ actor: 'justin', scope: 'prices', force: false }, { actor: 'justin', apply: true }]);
+  });
+
   it('say when automatic prices are off', async () => {
     const { base } = await setUp({ off: true });
     const off = [503, { error: 'Automatic pricing is turned off on this server', code: 'unavailable' }];
