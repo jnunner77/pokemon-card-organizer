@@ -3,7 +3,7 @@ import { withoutStamps } from '../catalog/printings.ts';
 import { tcgImage } from '../catalog/tcgplayer.ts';
 import type { Fields } from '../ledger/document.ts';
 import type { CatalogQuote } from './catalog-quote.ts';
-import type { CardForMatch, MatchResult } from './matching.ts';
+import { type CardForMatch, type MatchResult, otherBall, otherPrinting } from './matching.ts';
 import type { PricePreference } from './price-method.ts';
 import { type Candidate, PRICE_SITES, type PriceSite } from './products.ts';
 import type { TcgplayerQuote } from './tcgplayer-products.ts';
@@ -128,4 +128,35 @@ export function matchedProducts(
   if (pc?.match) return { ...pc, pair: tg ? { ...productOf(tg), linkedBy: 'auto', linkedAt: at, checkedAt: at } : undefined };
   if (tg) return { match: tg, candidates: [tg], pair: pc ? notOnPriceCharting(card, cat, at) : undefined };
   return { match: null, candidates: (pc?.candidates ?? []).slice(0, 8) };
+}
+
+/** A card's `pricing` with no product: what a dropped link is changed to (matched again). */
+export const UNLINKED = { source: 'none', id: null, url: null, title: null, set: null, linkedBy: null, candidates: null, error: null } as const;
+
+/** Which of a card's two links is meant. */
+export type Linked = 'main' | 'pair';
+
+type AnyLink = { readonly source?: string | null | undefined; readonly id?: string | null | undefined; readonly title?: string | null | undefined; readonly linkedBy?: string | null | undefined } | null | undefined;
+
+/**
+ * The link to a card automatically linked to the PriceCharting product of another plain printing or
+ * ball (a Holo card to "[Reverse Holo]" or a Poké Ball card to "[Master Ball]", as matching once
+ * allowed, or a card whose Variant was changed to Reverse Holo after it was matched to the plain
+ * product): it's dropped so the card's own product is found. Products the person chose stay.
+ */
+export function wrongPrinting(card: CardForMatch & { readonly pricing?: PriceLink | null | undefined }): Linked | null {
+  const wrong = (l: AnyLink) => !!l && l.source === 'pricecharting' && !!l.id && l.linkedBy !== 'user' && (otherPrinting(card.variant, l.title) || otherBall(card.variant, l.title));
+  if (!card.pricing) return null;
+  return wrong(card.pricing) ? 'main' : wrong(card.pricing.pair) ? 'pair' : null;
+}
+
+/**
+ * The link of a card of a special variant (a Poké Ball pattern, a stamp, 1st Edition…) automatically
+ * linked to the TCGplayer product of the plain card (as the databases named it before variants were
+ * read): it's dropped so the card's own product is found. Products the person chose stay.
+ */
+export function plainProductLinked(card: { readonly pricing?: PriceLink | null | undefined }, cat: CatalogQuote | null): Linked | null {
+  if (!cat?.special || !card.pricing) return null;
+  const wrong = (l: AnyLink) => !!l && l.source === 'tcgplayer' && !!l.id && l.linkedBy !== 'user' && cat.plainProducts.includes(l.id) && l.id !== cat.tcgplayer?.productId;
+  return wrong(card.pricing) ? 'main' : wrong(card.pricing.pair) ? 'pair' : null;
 }
