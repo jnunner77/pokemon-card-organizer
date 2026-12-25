@@ -185,7 +185,7 @@ describe('retrying the other sites', () => {
 
 describe('the price update and a paused PriceCharting', () => {
   it('doesn’t ask PriceCharting while it’s paused, and says why', async () => {
-    const { PriceUpdater } = await import('../../server/pricing/updater.ts');
+    const { PriceUpdater } = await import('./support/price-updater.ts');
     const { Store } = await import('../../src/infrastructure/json-store/store.ts');
     const { PhotoFiles: Assets } = await import('../../src/infrastructure/photos/photo-files.ts');
     const n = net(() => 429);

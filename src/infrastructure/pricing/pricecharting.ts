@@ -15,7 +15,7 @@ import { parseProduct } from './pricecharting-product.ts';
 // Every call waits its turn behind a guard (pricecharting-guard.ts), and a short cache means
 // nothing is asked twice in a row. The token goes in the request body, never in an address that
 // could be logged. Its terms: the data is for this binder only, and is purged when the
-// subscription ends (server/pricing/updater.ts, purgePriceCharting).
+// subscription ends (application/pricing/purge-pricecharting.ts).
 
 export { PC_RULES } from './pricecharting-guard.ts';
 

@@ -1,3 +1,4 @@
+import type { RebuildError } from '#application/pricing/rebuild-past-prices.ts';
 import type { ChooseProductError } from '#application/pricing/choose-product.ts';
 import type { RefreshPriceError } from '#application/pricing/refresh-price.ts';
 import type { SearchProductsError } from '#application/pricing/search-products.ts';
@@ -36,6 +37,32 @@ export function priceLinkFailure(e: PriceLinkError): Failure {
     case 'SITE_OUT':
     case 'SOURCE_UNAVAILABLE':
       return { status: 502, code: 'upstream_error', message: e.message };
+    default:
+      return assertNever(e);
+  }
+}
+
+export type PriceRunError =
+  | { readonly code: 'PRICES_OFF' }
+  | { readonly code: 'PRICES_UNAVAILABLE' }
+  | { readonly code: 'PRICECHARTING_UNAVAILABLE' }
+  | { readonly code: 'INVALID_RUN_REQUEST' }
+  | RebuildError;
+
+export function priceRunFailure(e: PriceRunError): Failure {
+  switch (e.code) {
+    case 'PRICES_OFF':
+      return { status: 503, code: 'unavailable', message: 'Automatic pricing is turned off on this server' };
+    case 'PRICES_UNAVAILABLE':
+      return badRequest('Automatic prices are not available on this server.');
+    case 'PRICECHARTING_UNAVAILABLE':
+      return badRequest('PriceCharting prices are not available on this server.');
+    case 'INVALID_RUN_REQUEST':
+      return badRequest('Choose what to update: all, prices or pictures.');
+    case 'UPDATE_RUNNING':
+      return { status: 409, code: 'busy', message: 'A price update is running. Try again when it has finished.' };
+    case 'NOT_SAVED':
+      return { status: 409, code: 'busy', message: e.message };
     default:
       return assertNever(e);
   }

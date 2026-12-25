@@ -9,7 +9,7 @@ import type { Candidate } from '../../src/domain/pricing/products.ts';
 import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
 import { TCGCSV_JAPANESE } from '../../src/infrastructure/catalog/tcgcsv.ts';
 import { TcgCsv } from './support/tcgcsv.ts';
-import { PriceUpdater } from '../../server/pricing/updater.ts';
+import { PriceUpdater } from './support/price-updater.ts';
 
 retryPolicy.baseMs = 1;
 

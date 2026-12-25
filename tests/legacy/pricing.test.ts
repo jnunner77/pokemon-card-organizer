@@ -17,7 +17,7 @@ import { gradedPrice, oldAddress } from '../../src/domain/pricing/pricecharting.
 import { parseProduct } from '../../src/infrastructure/pricing/pricecharting-product.ts';
 import { type Candidate, releaseDate } from '../../src/domain/pricing/products.ts';
 import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
-import { PriceUpdater, pricesDisagree, thinAutoPrices } from '../../server/pricing/updater.ts';
+import { PriceUpdater, pricesDisagree, thinAutoPrices } from './support/price-updater.ts';
 import { withPriceLinks } from './support/price-links.ts';
 import { TcgCsv } from './support/tcgcsv.ts';
 import { FileSecret as Secret } from '../../src/infrastructure/admin/file-secret.ts';
@@ -764,7 +764,7 @@ describe('prices and pictures from the card databases', () => {
     // The rebuild leaves them out of past days the same way.
     const day = { id: 'd', date: '2026-10-09', type: 'market', currency: 'CAD', auto: true, usd: 300, amount: 420, where: 'TCGplayer', quotes: { pricecharting: 13, tcgplayer: 300 } };
     store.update('cards', 'c', { prices: [day], details: { source: 'tcgdex', result: 'complete', id: 'sv03.5-131', set: '151', checkedAt: '2026-10-01T00:00:00Z' } });
-    updater(dbNet()).rebuildPrices(true);
+    await updater(dbNet()).rebuildPrices(true);
     expect(store.get('cards', 'c')!.prices).toEqual([expect.objectContaining({ usd: 13, amount: 18.2, where: 'PriceCharting', note: expect.stringMatching(/TCGplayer left out: the card database's card is from 151/) })]);
   });
 
@@ -871,11 +871,11 @@ describe('prices and pictures from the card databases', () => {
     expect((store.get('cards', 'graded')!.prices as object[])[0]).toMatchObject({ where: 'PriceCharting', usd: 120, grade: 'PSA 10' });
   });
 
-  it("re-prices a preferred card's past days at TCGplayer's price when rebuilt", () => {
+  it("re-prices a preferred card's past days at TCGplayer's price when rebuilt", async () => {
     const day = (quotes: Record<string, number>) => ({ id: 'd1', date: '2026-10-09', type: 'market', currency: 'CAD', auto: true, usd: 13.2, amount: 18.84, where: 'PriceCharting', quotes, note: 'x' });
     store.set('cards', 'p', lapras({ pricing: { source: 'none', prefer: 'tcgplayer' }, prices: [day({ pricecharting: 13.2, tcgplayer: 2.12 })] }));
     store.set('cards', 'q', lapras({ pricing: { source: 'none' }, prices: [day({ pricecharting: 13.2, tcgplayer: 2.12 })] }));
-    updater(dbNet()).rebuildPrices(true);
+    await updater(dbNet()).rebuildPrices(true);
     expect((store.get('cards', 'p')!.prices as object[])[0]).toMatchObject({ usd: 2.12, where: 'TCGplayer' });
     expect((store.get('cards', 'q')!.prices as object[])[0]).toMatchObject({ usd: 13.2, where: 'PriceCharting' });
   });
@@ -1279,7 +1279,7 @@ describe('prices and pictures from the card databases', () => {
     store.set('cards', 'tcg', lapras({ pricing: { source: 'tcgplayer', id: '516694', pair: { source: 'pricecharting', id: null, checkedAt: '2026-10-01T00:00:00Z' } }, prices: [day('2026-10-09', 'TCGplayer', 2, { tcgplayer: 2 })] }));
     const before = JSON.stringify(store.get('cards', 'tcg')!.prices);
     let forgotten = false;
-    const out = updater(dbNet()).purgePriceCharting(() => (forgotten = true));
+    const out = await updater(dbNet()).purgePriceCharting(() => (forgotten = true));
     expect(forgotten).toBe(true);
     expect(out).toEqual({ cards: 4, prices: 4, removed: 2, pictures: 1 });
     const pc = store.get('cards', 'pc')!;

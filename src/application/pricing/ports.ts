@@ -67,7 +67,7 @@ export interface ExchangeRates {
   usdToCad(): Promise<{ readonly rate: number; readonly date: string }>;
 }
 
-/** The daily price update (server/pricing/updater.ts until its slice moves, AB#476), as the price links use it. */
+/** The daily price update, as the price links use it. */
 export interface CardPrices {
   /** Price one card and fetch its picture now. */
   updateCard(id: string): Promise<CardOutcome>;

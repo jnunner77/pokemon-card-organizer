@@ -14,7 +14,7 @@ import { Logger } from '../../src/infrastructure/logging/logger.ts';
 import { redact } from '../../src/domain/admin/log.ts';
 import { PriceCharting } from '../../src/infrastructure/pricing/pricecharting.ts';
 import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
-import { PriceUpdater } from '../../server/pricing/updater.ts';
+import { PriceUpdater } from './support/price-updater.ts';
 import type { Request, Response } from 'express';
 import { HttpError, Security } from '../../server/security.ts';
 import { DETAILS_VERSION } from '../../src/domain/cards/attention.ts';
