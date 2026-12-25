@@ -1317,6 +1317,11 @@ AUTH=off npm start              # no sign-in at all (only on your own computer)
 
 `npm start` and `npm run dev` first copy Scan a card's reader (Tesseract.js and its English data, dev dependencies) into `public/vendor/ocr` (not committed; the Docker image does it in a build stage). Without it the binder still starts, and Scan says the reader isn't installed.
 
+The server has no runtime dependencies, only Node's built-in modules: `npm install` is for the
+development tools and the card reader. The guest QR code is drawn by the app's own encoder, and the
+Archivo and JetBrains Mono fonts are in `public/fonts/` with their licences, so the pages need
+nothing from other sites.
+
 To host it for free, see [`deploy/README.md`](deploy/README.md) (recommended: next to Boards on
 the existing free Google Cloud VM, at `binder.nunner.duckdns.org`).
 
@@ -1383,7 +1388,7 @@ no loader).
 
 ### Architecture
 
-The server is moving to an onion architecture, like Boards: the collection's rules in the
+The server is an onion architecture, like Boards: the collection's rules in the
 centre, everything else (the JSON file, HTTP, the price sites) plugged in from outside. Each layer
 in `src/` is its own TypeScript project that may only import the layers inside it, so
 `npm run typecheck` fails if a layer reaches outward, or if the inner three use Node's APIs.
@@ -1439,7 +1444,7 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   PriceCharting's data and price any card today, with ports for the price sources, their failures
   as data and TCGplayer's catalog asked about cards; `open-trades/`: list, save and discard open trades), ports for the clock, the unit of work, events, the server log
   (`logging.ts`, used by every layer above the domain), the photo store, the kept copies, password
-  hashing, random secrets, the account and guest files, the QR code, admin.json, the token file, the
+  hashing, random secrets, the account and guest files, the QR code, the live updates' feed of ledger changes, admin.json, the token file, the
   disk and the daily update, the card database (TCGdex), TCGplayer's catalog, the cards' changes and
   a scheduler for work done in the background, and who may do what (`access.ts`). An outside source
   that doesn't answer rejects with `SourceUnavailable`, which the use cases turn into a `Result` error.
@@ -1449,7 +1454,7 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   to open pages), a unit of work over it (`unit-of-work.ts`: all or nothing, one at a time, and run
   again if the store changed meanwhile), its repositories, the photo files (`photos/`), the kept
   copies (`backups/`), `auth.json` and `sessions.json` with scrypt password hashing (`accounts/`),
-  `guests.json`, the page's condition rules and the QR code (`guests/`), `open-trades.json` (`open-trades/`; written
+  `guests.json`, the page's condition rules and the built-in QR code encoder (`guests/`), `open-trades.json` (`open-trades/`; written
   directly, not through the unit of work, which is for changes to the ledger), `admin.json`, PriceCharting's
   token file, status.txt, offsite.json and the disk (`admin/`), the server log with its daily files
   (`logging/logger.ts`), email through Gmail's SMTP server with Node's own TLS (`alerts/smtp-mailer.ts`), random secrets (`node-secrets.ts`), TCGdex over its API and tcgcsv.com
@@ -1465,7 +1470,8 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   error reports; `alerts/`: Administration → Alerts; `catalog/`: card details, Fill in missing details, Any card and master sets, all
   answering 503 when `CARD_LOOKUPS=off`; `pricing/`: a card's price links, `/api/pricing/search`,
   `/api/pricing/link/:id` and `/api/pricing/refresh/:id`; and the update's: `/api/pricing/run`,
-  `/stop`, `/dismiss` and `/log`, `/api/admin/pricing/rebuild` and `/purge-pricecharting`) on `node:http`, with hand-written checks
+  `/stop`, `/dismiss` and `/log`, `/api/admin/pricing/rebuild` and `/purge-pricecharting`; `live/`:
+  the live updates on `/api/events`; Administration → Security) on `node:http`, with hand-written checks
   of each request and an exhaustive switch from error codes to HTTP statuses; the guest page's live
   updates (`guests/feed.ts`). Open trades (`open-trades/`) are for editors and administrators
   only (view-only people get 403, signed-out visitors and guests 401): `GET /api/open-trades` lists
@@ -1479,13 +1485,12 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   store and the rest it hands over: within `src/`, they are the only files that know the concrete
   classes. `scripts/import-backup.ts` restores through the same use case as the page.
 
-Everything else still runs on the Express code in `server/`, which hands those routes to the layered
-code, and moves into the layers one slice at a time. Express still runs the request pipeline: it
-asks `IdentifyCaller` and `IdentifyGuest` who is calling, decides which pages need signing in, and
-applies the rate limits (not to signed-in administrators).
+Every request goes through the pipeline in `src/presentation/http/pipeline/`: the request log and
+security headers, who is calling (`IdentifyCaller` and `IdentifyGuest`), the rate limits and
+temporary blocks (`security.ts`, not applied to signed-in administrators), which pages need signing
+in (`gate.ts`), the cross-site check, the routes, and the pages and fonts from `public/`
+(`static-files.ts`). `TRUST_PROXY` says how many reverse proxies to believe (`client-address.ts`).
 
-- `server/`: `security.ts` (rate limits and blocks) and `app.ts` (the request pipeline, the live
-  updates, the pages and Administration → Security).
 - `public/`: `admin.html`/`admin.js` (Administration), `login.html`/`login.js` (sign-in),
   `guest.html`/`guest.js` (the guest page).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in
@@ -1494,5 +1499,5 @@ applies the rate limits (not to signed-in administrators).
 
 Tests: `tests/<layer>/` holds the node:test tests for `src/` (the domain without fakes, use cases
 with the in-memory adapters); `tests/legacy/` holds the vitest suites from before the layers,
-which drive the whole app over HTTP and move to node:test as their slices do. TCGdex's and
+which drive the whole app over HTTP and are still to move to node:test. TCGdex's and
 tcgcsv.com's answers recorded in `tests/fixtures/` keep both offline.

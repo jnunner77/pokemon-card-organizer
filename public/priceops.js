@@ -1,4 +1,4 @@
-/* A card's price entries changed one by one (server/priceops.ts): what the page worked out from its
+/* A card's price entries changed one by one (src/domain/cards/price-entries.ts): what the page worked out from its
    copy of the list, sent as the entries to add, change and remove, so the server applies them to
    the list it has now and an entry the daily update or someone else added meanwhile is kept. */
 (function () {
