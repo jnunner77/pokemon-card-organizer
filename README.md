@@ -954,9 +954,10 @@ when you've rearranged the binder and want to keep the new layout instead.
   outline and it has stayed still for about a second, with the outline lighting up and filling as it
   gets there, then a flash. Each capture uses a Claude reading just as a tap does, and a plain,
   contrasting surface under the card helps it see the edges. What was read goes in the *Any card* search box: one match opens that card,
-  several show the list. If a digit was misread, fix it in the box. If no number was read, the box gets
+  several show the list (when they are only a card and its pattern versions, the plain card opens,
+  with *All results* to pick another). If a digit was misread, fix it in the box. If no number was read, the box gets
   what was read and a note asks you to type the number. A photo can't tell holo from reverse holo, so
-  choose the printing before adding. Language marks (EN), regulation marks, rarity letters and
+  check the printing (the regular one is shown first) before adding. Language marks (EN), regulation marks, rarity letters and
   copyright years are ignored, Japanese set codes (SV2a) are read, and the search uses the English or
   Japanese choice beside the box. The camera is asked for its sharpest 4:3 picture, keeps focusing and
   zooms in to 2× where the browser allows it, so hold the card about 15 cm away; the small line under
