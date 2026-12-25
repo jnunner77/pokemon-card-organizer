@@ -10,7 +10,6 @@ import type { IdentifyGuest } from '#application/guests/identify-guest.ts';
 import type { SignedInGuest } from '#application/guests/state.ts';
 import { atLeast, type Role } from '#domain/accounts/role.ts';
 import { SourceUnavailable } from '#application/catalog/ports.ts';
-import { isSealed } from '#domain/cards/sealed.ts';
 import type { OpenTradeNews } from '#application/open-trades/ports.ts';
 import type { ServerLog } from '#application/logging.ts';
 import type { TakeSnapshot } from '#application/backups/take-snapshot.ts';
@@ -25,7 +24,7 @@ import { z } from 'zod';
 import { quietLogger } from '#infrastructure/logging/logger.ts';
 import type { PriceCharting } from '#infrastructure/pricing/pricecharting.ts';
 import type { PriceUpdater, RunProblem, RunSummary } from './pricing/updater.ts';
-import { InvalidDoc, idSchema } from './schema.ts';
+import { InvalidDoc } from './schema.ts';
 import { HttpError, MUTATING, type Security } from './security.ts';
 import { NotFound, SaveFailed, type Store } from '#infrastructure/json-store/store.ts';
 
@@ -66,7 +65,7 @@ export interface AppOptions {
   /** The pages, styles and scripts. Defaults to ./public. */
   publicDir?: string | undefined;
   trustProxy?: boolean | number | string | undefined;
-  /** Daily price and image updates; the pricing routes answer 503 without one. */
+  /** Daily price and image updates; the update's routes answer 503 without one. */
   updater?: PriceUpdater | undefined;
   /** Rate limits and blocks; off when not given. */
   security?: Security | undefined;
@@ -224,7 +223,7 @@ export function createExpressApp(o: AppOptions) {
   // sessions, API tokens and guests under Administration, the ledger itself, sorting binders and
   // moving cards, photos, full backups and the kept copies, Administration's overview, price
   // settings, PriceCharting token, problems and logs, the pages' error reports, card details from
-  // the card database, Find a card → Any card, and master sets. Express still runs the request
+  // the card database, Find a card → Any card, master sets, and a card's price links. Express still runs the request
   // pipeline (it asks the layered code who is calling, and applies the rate limits, heavy ones for
   // backups, restores, Fill in missing details and master sets); the routes check what the caller
   // may do.
@@ -274,12 +273,6 @@ export function createExpressApp(o: AppOptions) {
     if (!updater) throw new HttpError(503, 'Automatic pricing is turned off on this server', 'unavailable');
     return updater;
   };
-  const cardFor = (id: unknown) => {
-    const parsed = idSchema.safeParse(id);
-    const card = parsed.success ? store.get('cards', parsed.data) : undefined;
-    if (!card) throw new HttpError(404, 'No such card', 'not_found');
-    return { id: parsed.data!, card };
-  };
   // Update every card now: everything (the default), only prices, or only pictures. `force` asks the
   // card databases again even about cards they were asked about this week (Update all cards).
   const runBody = z.object({ scope: z.enum(['all', 'prices', 'pictures']).optional(), force: z.boolean().optional() }).strict();
@@ -322,51 +315,6 @@ export function createExpressApp(o: AppOptions) {
           ? [back(st.lastRun.startedAt, minute), ahead(st.lastRun.finishedAt, minute)]
           : [back(nowIso, 60 * minute), nowIso];
     res.json({ from, to, entries: log.between(from, to, { cats: ['pricing', 'app'], limit: 400 }) });
-  });
-  api.get('/pricing/search', need('editor'), heavy, async (req, res) => {
-    const { card } = cardFor(req.query.card);
-    const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 120) : undefined;
-    res.json({ candidates: await needUpdater().search(card, q) });
-  });
-  const linkSchema = z.union([
-    z.object({ source: z.enum(['off', 'auto']) }),
-    // Stop (or start again) using the card's other price site.
-    z.object({ pair: z.enum(['off', 'auto']) }),
-    // Use only TCGplayer's price for the card (or the ledger's method again).
-    z.object({ prefer: z.enum(['tcgplayer', 'method']) }),
-    z.object({ source: z.enum(['pricecharting', 'tcgplayer']), id: z.string().min(1).max(300), url: z.string().max(500).optional(), title: z.string().max(300).optional(), set: z.string().max(200).optional() }),
-  ]);
-  api.post('/pricing/link/:id', need('editor'), json, async (req, res) => {
-    const { id, card } = cardFor(req.params.id);
-    const choice = linkSchema.safeParse(req.body);
-    if (!choice.success) throw new HttpError(400, choice.error.issues[0].message);
-    const c = choice.data;
-    if (isSealed(card)) {
-      if ('prefer' in c) throw new HttpError(400, "A sealed item is priced by the ledger's method; TCGplayer's price alone is only for cards.");
-      // A sealed item keeps its TCGplayer product; only its PriceCharting product can be chosen or dropped.
-      if (card.status === 'sold' || card.status === 'traded') throw new HttpError(400, "A sold or traded item isn't priced, so its PriceCharting product can't be changed.");
-      const sealedLink = card.pricing as { source?: string; id?: string; groupId?: number } | null | undefined;
-      if ('pair' in c && c.pair === 'off') {
-        const done = await needUpdater().linkSealed(id, null);
-        return void res.json({ ...done, card: { id, ...store.get('cards', id) } });
-      }
-      if (!('id' in c) || c.source !== 'pricecharting') throw new HttpError(400, 'A sealed item keeps the TCGplayer product it was added with; only its PriceCharting product can be chosen.');
-      if (!/^\d{1,12}$/.test(c.id)) throw new HttpError(400, 'Not a PriceCharting product id.');
-      if (!(sealedLink?.source === 'tcgplayer' && sealedLink.id && sealedLink.groupId)) throw new HttpError(400, 'Not linked to a TCGplayer product: add it with Add sealed first.');
-      const done = await needUpdater().linkSealed(id, { id: c.id, title: c.title ?? '', set: c.set ?? '' });
-      return void res.json({ ...done, card: { id, ...store.get('cards', id) } });
-    }
-    const linked = card.pricing as { source?: string; id?: string } | null | undefined;
-    if ('pair' in c && !((linked?.source === 'pricecharting' || linked?.source === 'tcgplayer') && linked.id)) throw new HttpError(400, 'Match the card on one price site first.');
-    const outcome = await needUpdater().link(id, 'id' in c ? { source: c.source, id: c.id, url: c.url ?? '', title: c.title ?? '', set: c.set ?? '' } : c);
-    res.json({ outcome, card: { id, ...store.get('cards', id) } });
-  });
-  api.post('/pricing/refresh/:id', need('editor'), async (req, res) => {
-    const { id } = cardFor(req.params.id);
-    const outcome = await needUpdater().updateCard(id);
-    // Update now: the card's new price is checked against its watches straight away.
-    if (outcome === 'updated') needUpdater().pricesChanged();
-    res.json({ outcome, card: { id, ...store.get('cards', id) } });
   });
 
   // ---- administration ------------------------------------------------------------------

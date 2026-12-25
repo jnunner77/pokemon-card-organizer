@@ -11,6 +11,7 @@ import { parseProduct } from '../../src/infrastructure/pricing/pricecharting-pro
 import { sealedCandidates } from '../../src/domain/pricing/pricecharting.ts';
 import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
 import { TCGCSV_JAPANESE } from '../../src/infrastructure/catalog/tcgcsv.ts';
+import { withPriceLinks } from './support/price-links.ts';
 import { TcgCsv } from './support/tcgcsv.ts';
 import { NO_TOKEN, PriceUpdater } from '../../server/pricing/updater.ts';
 
@@ -100,12 +101,12 @@ describe('the daily update for sealed items', () => {
   const updater = (n: ReturnType<typeof net>, o: { token?: string | null; method?: 'blend' | 'highest' | 'pricecharting' } = {}) => {
     const config = new Config(dir);
     if (o.method) config.set({ priceMethod: { method: o.method, weights: { pricecharting: 50, tcgplayer: 50 }, tolerance: 25 } });
-    return new PriceUpdater({
+    return withPriceLinks(new PriceUpdater({
       store, assets, fetcher: n.fetcher, now: () => new Date('2026-10-03T15:00:00Z'), delayMs: 0, timeZone: 'America/Vancouver', config,
       pricecharting: new PriceCharting({ token: () => (o.token === undefined ? 'tok' : o.token), fetcher: n.fetcher, gapMs: 0 }),
       tcgcsv: new TcgCsv({ fetcher: n.fetcher, gapMs: 0 }),
       tcgcsvJapanese: new TcgCsv({ fetcher: n.fetcher, gapMs: 0, category: TCGCSV_JAPANESE }),
-    });
+    }), store);
   };
   const withPc = (id = '7001', extra: Record<string, unknown> = {}) => ({ ...box, pricing: { ...box.pricing, pair: { source: 'pricecharting', id, url: '', title: 'Surging Sparks Booster Box', set: 'Pokemon Surging Sparks', linkedBy: 'user', ...extra } } });
   const pcCalls = (n: ReturnType<typeof net>) => n.urls.filter((u) => u.includes('pricecharting.com'));

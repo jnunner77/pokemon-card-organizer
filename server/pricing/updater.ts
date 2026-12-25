@@ -14,15 +14,15 @@ import type { Doc } from '../schema.ts';
 import type { Store } from '#infrastructure/json-store/store.ts';
 import { pricesDisagree } from '#domain/pricing/disagreement.ts';
 import { catalogProduct, isLinked, keptPair, namesEveryCopyStamp, notOnPriceCharting, pairLinked, type PriceLink, type PricePair, productOf, matchedProducts, relinked, tcgplayerProduct } from '#domain/pricing/links.ts';
-import { otherSite, SITE_NAME as SOURCE_NAME, PRICE_SITES } from '#domain/pricing/products.ts';
+import { otherSite, SITE_NAME as SOURCE_NAME } from '#domain/pricing/products.ts';
 import { ProductGone, SiteOut, SourceRefused } from '#application/pricing/errors.ts';
-import type { CardDatabasePrices, CardOutcome, ExchangeRates, PriceChartingPrices, PriceGuideLookup, TcgplayerPrices } from '#application/pricing/ports.ts';
+import type { CardDatabasePrices, CardOutcome, CardPrices, ExchangeRates, PriceChartingPrices, PriceGuideLookup, TcgplayerPrices } from '#application/pricing/ports.ts';
 import type { PriceMethod as BlendSettings } from '#domain/admin/settings.ts';
 import { tcgImage } from '#domain/catalog/tcgplayer.ts';
 import type { CatalogQuote } from '#domain/pricing/catalog-quote.ts';
-import { type CardForMatch, catalogMismatch, chooseMatch, detailsFromProduct, languageOf, type MatchResult, otherBall, otherPrinting, searchQuery, variantFromProduct } from '#domain/pricing/matching.ts';
+import { type CardForMatch, catalogMismatch, chooseMatch, detailsFromProduct, languageOf, type MatchResult, otherBall, otherPrinting, searchQuery } from '#domain/pricing/matching.ts';
 import { norm } from '#domain/catalog/names.ts';
-import { gradedPrice, oldAddress, pcUrl, type PcProduct, quoteOf, sealedCandidates } from '#domain/pricing/pricecharting.ts';
+import { gradedPrice, oldAddress, type PcProduct, quoteOf } from '#domain/pricing/pricecharting.ts';
 import type { PriceBlend, PricePreference } from '#domain/pricing/price-method.ts';
 import type { Candidate, PriceSite as Source, Quote } from '#domain/pricing/products.ts';
 import type { TcgplayerCard as TcgCsvCard, TcgplayerQuote as TcgCsvQuote } from '#domain/pricing/tcgplayer-products.ts';
@@ -259,7 +259,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 /** The card's TCGdex id as kept on its link (TCGdex). */
 const catalogOf = (q: CatalogQuote) => ({ tcgdexId: q.tcgdexId });
 const blank = (v: unknown) => v == null || String(v).trim() === '';
-export class PriceUpdater {
+export class PriceUpdater implements CardPrices {
   private readonly store: Store;
   private readonly assets: PhotoFiles;
   private readonly fetcher: Fetcher;
@@ -835,7 +835,7 @@ export class PriceUpdater {
     if (card.status === 'sold' || card.status === 'traded') return 'skipped';
     if (isSealed(card)) return this.updateSealed(id, card, rate);
     const checkedAt = this.now().toISOString();
-    const cat = await this.catalogQuote(card);
+    const cat = await this.databaseQuote(card);
     // TCGplayer's own catalog, for a TCGplayer price, product, picture or details the databases lack.
     const tcq = await this.tcgcsvQuote(card, cat);
     const catPriced = (!!cat && !!cat.tcgplayer) || tcq?.usd != null;
@@ -1181,27 +1181,6 @@ export class PriceUpdater {
   }
 
   /**
-   * The person chose a sealed item's PriceCharting product (or stopped using it): every held
-   * sealed item with the same TCGplayer product gets it, sold and traded ones are left alone, and
-   * the item is priced straight away. TCGplayer's product is never changed.
-   */
-  async linkSealed(id: string, choice: { id: string; title: string; set: string } | null): Promise<{ outcome: CardOutcome; items: number }> {
-    const card = this.store.get('cards', id) as Card | undefined;
-    if (!card || !isSealed(card)) throw new SourceError('No such sealed item');
-    if (card.status === 'sold' || card.status === 'traded') throw new SourceError("A sold or traded item isn't priced, so its PriceCharting product can't be changed.");
-    const at = this.now().toISOString();
-    const pair: PricePair | null = choice ? { source: 'pricecharting', id: choice.id, url: pcUrl(choice.id), title: choice.title, set: choice.set, linkedBy: 'user', linkedAt: at, checkedAt: null, error: null } : null;
-    const same = (c: Card) => c.pricing?.source === 'tcgplayer' && c.pricing.id === card.pricing?.id && c.pricing.groupId === card.pricing?.groupId;
-    const targets = (this.store.all().cards as (Card & { id: string })[]).filter((c) => c.id === id || (isSealed(c) && c.status !== 'sold' && c.status !== 'traded' && same(c)));
-    this.store.updateMany(
-      'cards',
-      targets.map((c) => ({ id: c.id, patch: { pricing: { ...(c.pricing ?? { source: 'none' }), pair } } })),
-    );
-    this.log.info('pricing', choice ? `${label(card)}: PriceCharting product ${choice.title || choice.id} chosen for ${targets.length} sealed item${targets.length === 1 ? '' : 's'}` : `${label(card)}: PriceCharting product removed from ${targets.length} sealed item${targets.length === 1 ? '' : 's'}`);
-    return { outcome: await this.updateCard(id), items: targets.length };
-  }
-
-  /**
    * The pictures to try for a card, best first. A PriceCharting or pokemontcg.io picture the card
    * already has (from before pokemontcg.io was dropped) is kept: they're as large. Otherwise the
    * main product's, then the card's TCGplayer product's (717×1000: TCGdex has no pictures of some
@@ -1240,7 +1219,7 @@ export class PriceUpdater {
     if (card.pricing?.source === 'off') return 'off';
     if (card.status === 'sold' || card.status === 'traded') return 'skipped';
     if (isSealed(card)) return this.savePicture(id, card, null, null);
-    const cat = await this.catalogQuote(card);
+    const cat = await this.databaseQuote(card);
     const tcq = await this.tcgcsvQuote(card, cat);
     return this.savePicture(id, card, cat, tcq);
   }
@@ -1372,7 +1351,7 @@ export class PriceUpdater {
   }
 
   /** What the card databases say about the card today, or null when it isn't matched to TCGdex (or they didn't answer). */
-  private async catalogQuote(card: Card): Promise<CatalogQuote | null> {
+  async databaseQuote(card: Card): Promise<CatalogQuote | null> {
     const d = card.details as DetailsStatus | null | undefined;
     const tcgdexId = d?.id;
     // A Japanese match (from TCGplayer's Japanese catalog) isn't a TCGdex English card: TCGdex English isn't asked about it.
@@ -1499,22 +1478,9 @@ export class PriceUpdater {
     return found;
   }
 
-  /** Products the person can choose from: PriceCharting's search, and the TCGplayer product the card databases name. */
-  async search(card: CardForMatch, query?: string): Promise<Candidate[]> {
-    if (isSealed(card as Card)) return this.searchSealed(card as Card, query);
-    const q = query?.trim() || searchQuery(card);
-    const [pc, cat] = await Promise.all([this.ask('pricecharting', () => this.pc!.search(q)).catch(() => [] as Candidate[]), this.catalogQuote(card as Card)]);
-    const ranked = chooseMatch(card, pc, cat?.everyCopyStamps).candidates.concat(pc).filter((c, i, a) => a.findIndex((x) => x.id === c.id) === i);
-    const known = catalogProduct(cat);
-    return [...ranked.slice(0, 12), ...(known ? [known] : [])];
-  }
-
-  /** A sealed item's PriceCharting products: its search's products without a card number, boxes first. No card database is asked. */
-  private async searchSealed(card: Card, query?: string): Promise<Candidate[]> {
-    const pc = this.pc;
-    if (!pc?.ready) throw new SiteOut(NO_TOKEN);
-    const q = query?.trim() || String(card.name ?? '');
-    return sealedCandidates(await this.ask('pricecharting', () => pc.search(q)));
+  /** PriceCharting's products for a search, for the person choosing a card's product (pricing/search). */
+  searchPriceCharting(q: string): Promise<PcProduct[]> {
+    return this.ask('pricecharting', () => this.pc!.search(q));
   }
 
   /**
@@ -1668,52 +1634,6 @@ export class PriceUpdater {
     this.noteToken();
     this.log.info('pricing', `PriceCharting's data purged: ${out.cards} cards, ${out.prices} daily prices (${out.removed} removed), ${out.pictures} pictures`, out);
     return out;
-  }
-
-  /**
-   * The person chose a product (or turned automatic pricing off, or back on, or stopped or
-   * restarted using the card's other site, or chose TCGplayer's price alone, or the method again). Updates the card straight away. A product chosen on
-   * the card's other site becomes its pair; PriceCharting's, when chosen, is always the main one.
-   */
-  async link(id: string, choice: { source: 'off' | 'auto' } | { pair: 'off' | 'auto' } | { prefer: 'tcgplayer' | 'method' } | Pick<Candidate, 'source' | 'id' | 'url' | 'title' | 'set'>): Promise<CardOutcome> {
-    const card = this.store.get('cards', id) as Card | undefined;
-    if (!card) throw new SourceError('No such card');
-    if (isSealed(card)) throw new SourceError('A sealed item keeps the TCGplayer product it was added with. Add it again to change it.');
-    const at = this.now().toISOString();
-    if ('prefer' in choice) {
-      this.patchLink(id, { prefer: choice.prefer === 'tcgplayer' ? 'tcgplayer' : null });
-      return this.updateCard(id);
-    }
-    if ('pair' in choice) {
-      if (!isLinked(card.pricing)) throw new SourceError('Match the card on one site first');
-      this.patchLink(id, { pair: choice.pair === 'off' ? { source: otherSite(card.pricing.source), off: true, checkedAt: at } : null });
-      return this.updateCard(id);
-    }
-    if (choice.source === 'off') {
-      this.patchLink(id, { source: 'off', checkedAt: at, error: null, candidates: null }, true);
-      return 'off';
-    }
-    if (choice.source === 'auto') {
-      this.patchLink(id, { source: 'none', candidates: null, error: null }, true);
-      return this.updateCard(id);
-    }
-    const c = choice as Candidate;
-    const p = card.pricing;
-    const links: Partial<Record<Source, PricePair | null>> = {};
-    if (p?.pair && PRICE_SITES.includes(p.pair.source)) links[p.pair.source] = p.pair;
-    if (isLinked(p)) links[p.source] = productOf(p);
-    const before = links[c.source];
-    links[c.source] = { ...productOf(c), linkedBy: 'user', linkedAt: at };
-    // Correcting a match: the other site's automatic match was for the old product, so it's looked for again.
-    const o = otherSite(c.source);
-    if (pairLinked(before) && before.id !== c.id && links[o] && !keptPair(links[o])) links[o] = null;
-    const mainSite: Source = pairLinked(links.pricecharting) ? 'pricecharting' : c.source;
-    const mainLink = links[mainSite] as PricePair;
-    // The person said this product is their card, so a variant in its title is the card's variant.
-    const variant = variantFromProduct(card, c.title);
-    if (variant) this.log.info('pricing', `${label(card)}: variant ${variant}${String(card.variant ?? '').trim() ? ` (was ${card.variant})` : ''} from ${SOURCE_NAME[c.source]}`);
-    this.store.update('cards', id, { pricing: { imageUrl: p?.imageUrl ?? null, prefer: p?.prefer ?? null, ...productOf(mainLink), candidates: null, error: null, pair: links[otherSite(mainSite)] ?? null }, ...(variant ? { variant } : {}) });
-    return this.updateCard(id);
   }
 
   /** Change the card's link. `replace` starts a fresh link (keeping a pair the person decided on); otherwise fields are merged into it. */

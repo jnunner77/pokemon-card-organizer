@@ -76,9 +76,12 @@ every Agent call; it doesn't plan or write the change itself.
   - `infrastructure/`: adapters that implement the ports, and in-memory ones for tests.
     `presentation/`: `node:http` routes with hand-written parsers, and an exhaustive switch (ending
     in `assertNever`) from error codes to HTTP statuses.
-  - Outside sources (TCGdex, tcgcsv.com, the daily price update until its slice moves) are ports
-    (`src/application/catalog/ports.ts`); an adapter that gets no answer rejects with
-    `SourceUnavailable`, which the use case turns into a `Result` error. Background work (new cards
+  - Outside sources (TCGdex, tcgcsv.com, PriceCharting, the Bank of Canada, the daily price update
+    until its slice moves) are ports (`src/application/catalog/ports.ts` and
+    `src/application/pricing/ports.ts`); an adapter that gets no answer rejects with
+    `SourceUnavailable` (price sources with its subclasses in `application/pricing/errors.ts`), which
+    the use case turns into a `Result` error. `public/blend.js` is loaded only through
+    `PagePriceBlend` (`src/infrastructure/pricing/`). Background work (new cards
     filling themselves in) waits through the `Scheduler` port and stops on shutdown.
   - `src/compose.ts` (wiring the layers) and `src/main.ts` (starting the server) are the only
     places that know the concrete classes.

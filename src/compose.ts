@@ -8,7 +8,14 @@ import type { Mailer } from '#application/alerts/ports.ts';
 import { ReadAlertSettings } from '#application/alerts/read-alert-settings.ts';
 import { RemoveAlertSettings } from '#application/alerts/remove-alert-settings.ts';
 import { SaveAlertSettings } from '#application/alerts/save-alert-settings.ts';
+import { ChooseProduct } from '#application/pricing/choose-product.ts';
+import type { PriceLinkDeps } from '#application/pricing/deps.ts';
 import { NoToken, SourceRefused } from '#application/pricing/errors.ts';
+import { LinkProduct } from '#application/pricing/link-product.ts';
+import { LinkSealedProduct } from '#application/pricing/link-sealed-product.ts';
+import type { CardPrices } from '#application/pricing/ports.ts';
+import { RefreshPrice } from '#application/pricing/refresh-price.ts';
+import { SearchProducts } from '#application/pricing/search-products.ts';
 import { SendTestAlert } from '#application/alerts/send-test-alert.ts';
 import { AdminOverview } from '#application/admin/admin-overview.ts';
 import { ChangeCardReaderModel } from '#application/admin/change-card-reader-model.ts';
@@ -172,6 +179,7 @@ import { adminRoutes } from '#presentation/admin/routes.ts';
 import { alertRoutes } from '#presentation/alerts/routes.ts';
 import { backupRoutes } from '#presentation/backups/routes.ts';
 import { catalogRoutes } from '#presentation/catalog/routes.ts';
+import { priceLinkRoutes } from '#presentation/pricing/routes.ts';
 import { GuestCardFeed } from '#presentation/guests/feed.ts';
 import { guestRoutes } from '#presentation/guests/routes.ts';
 import type { CallerResolver } from '#presentation/http/caller.ts';
@@ -207,6 +215,28 @@ function ledgerDeps(store: Store, activity: ActivityLog, events: LocalEventBus):
     events,
     unitOfWork,
     activity,
+  };
+}
+
+/**
+ * A card's price links: searching for its product, choosing one and pricing it now. `updater` is
+ * the daily price update; without one, the routes answer that automatic pricing is off.
+ */
+export function createPriceLinks(o: { readonly store: Store; readonly updater?: CardPrices | undefined; readonly log: ServerLog; readonly events: LocalEventBus; readonly now: () => Date }) {
+  const unitOfWork = new StoreUnitOfWork(o.store);
+  const deps: PriceLinkDeps = {
+    cards: new JsonCardRepository(unitOfWork),
+    unitOfWork,
+    events: o.events,
+    clock: { now: o.now },
+    log: activityLog(o.log, 'pricing'),
+    prices: o.updater ?? null,
+  };
+  const link = new LinkProduct(deps);
+  return {
+    searchProducts: new SearchProducts(deps),
+    chooseProduct: new ChooseProduct(deps, link, new LinkSealedProduct(deps)),
+    refreshPrice: new RefreshPrice(deps),
   };
 }
 
@@ -704,6 +734,7 @@ export function createApp(options: CreateAppOptions) {
   const admin = createAdmin({ store: options.store, assets: options.assets, config, log, now, backups, accounts, envPassword, security: options.security, updater: options.updater, pricecharting: options.pricecharting, cardReader });
   // Reading photos goes with the card lookups: without them (CARD_LOOKUPS=off) there's nothing to search afterwards.
   const photoReader = cardReader && lookups ? createCardPhotoReader(cardReader, config, log, now) : null;
+  const priceLinks = createPriceLinks({ store: options.store, updater: options.updater, log, events, now });
   const layeredRoutes = (c: LayeredContext): LayeredRoutes => {
     const photos = photoRoutes({ identify: c.identify, ...backups });
     return {
@@ -717,6 +748,7 @@ export function createApp(options: CreateAppOptions) {
         adminRoutes({ identify: c.identify, identity: c.identity, client: c.client, guest: guests ? c.guest : null, trustsProxy: !!options.trustProxy, ...admin }),
         catalogRoutes({ identify: c.identify, catalog: lookups, photoReader }),
         alertRoutes({ identify: c.identify, ...alerts }),
+        priceLinkRoutes({ identify: c.identify, ...priceLinks }),
       ),
       root: photos.root,
     };

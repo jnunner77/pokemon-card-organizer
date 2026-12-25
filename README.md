@@ -1390,7 +1390,9 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   number, set size and the set it's filed under (reprint sub-sets, promos, TCG Pocket left out),
   what a lookup fills and records on the card, which cards want one, searching any card, and master
   sets: each card's variants, promo printings, the printings only TCGplayer lists and the
-  placeholder cards), and open trades (`open-trades/`: a trade being put together, its customer
+  placeholder cards), prices (`pricing/`: which product on a price site is a card, what TCGdex's,
+  TCGplayer's and PriceCharting's answers mean for it, graded prices, prices that disagree, and what
+  choosing a product changes on a card), and open trades (`open-trades/`: a trade being put together, its customer
   and both sides, the lowest free number of 1 to 10, at most 10 open, and a version that rises
   with every change). No Node APIs; time is passed in.
 - `src/application/`: one use case per action (`ledger/`: save, merge or delete a document, change
@@ -1407,7 +1409,9 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   emails, and Administration → Alerts (the Gmail account, a test email); `catalog/`: look a card up, choose its match, fill one card or
   every card in (Fill in missing details), a new or changed card filling itself in and the watch
   that queues them one at a time, the look-up-again after an update, search and show any card, and
-  list, preview and make master sets; `open-trades/`: list, save and discard open trades), ports for the clock, the unit of work, events, the server log
+  list, preview and make master sets; `pricing/`: search for a card's product, choose one (or turn
+  pricing or a price site off), price a card now, with ports for the price sources, their failures
+  as data and TCGplayer's catalog asked about cards; `open-trades/`: list, save and discard open trades), ports for the clock, the unit of work, events, the server log
   (`logging.ts`, used by every layer above the domain), the photo store, the kept copies, password
   hashing, random secrets, the account and guest files, the QR code, admin.json, the token file, the
   disk and the daily update, the card database (TCGdex), TCGplayer's catalog, the cards' changes and
@@ -1425,13 +1429,16 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   (`logging/logger.ts`), email through Gmail's SMTP server with Node's own TLS (`alerts/smtp-mailer.ts`), random secrets (`node-secrets.ts`), TCGdex over its API and tcgcsv.com
   (`catalog/`, each remembering its answers for a while), requests to other sites with retries
   (`http/get.ts`, which the price update uses too), the cards' changes from the store
-  (`json-store/card-changes.ts`), Node's timers (`node-scheduler.ts`), and in-memory versions for
+  (`json-store/card-changes.ts`), Node's timers (`node-scheduler.ts`), the price sources (`pricing/`:
+  PriceCharting's API, its guard and price guide download, TCGdex's prices, the Bank of Canada's
+  rate, and `public/blend.js` run as the server's price method), and in-memory versions for
   tests (`memory/`; wrong-password counts and the setup code are only ever kept in memory).
 - `src/presentation/`: the ledger's, photos', backups', sign-in and people's, guests',
   Administration's and the card lookups' routes (`ledger/`, `photos/`, `backups/`, `accounts/`,
   `guests/`, `admin/`: the overview, prices and PriceCharting token, problems, logs and the pages'
   error reports; `alerts/`: Administration → Alerts; `catalog/`: card details, Fill in missing details, Any card and master sets, all
-  answering 503 when `CARD_LOOKUPS=off`) on `node:http`, with hand-written checks
+  answering 503 when `CARD_LOOKUPS=off`; `pricing/`: a card's price links, `/api/pricing/search`,
+  `/api/pricing/link/:id` and `/api/pricing/refresh/:id`) on `node:http`, with hand-written checks
   of each request and an exhaustive switch from error codes to HTTP statuses; the guest page's live
   updates (`guests/feed.ts`). Open trades (`open-trades/`) are for editors and administrators
   only (view-only people get 403, signed-out visitors and guests 401): `GET /api/open-trades` lists
@@ -1451,14 +1458,12 @@ code, and moves into the layers one slice at a time. Express still runs the requ
 asks `IdentifyCaller` and `IdentifyGuest` who is calling, decides which pages need signing in, and
 applies the rate limits (not to signed-in administrators).
 
-- `server/pricing/`: `pricecharting.ts` (PriceCharting's API, price guide download and graded prices), `tcgcsv.ts` (finding a card in TCGplayer's own catalog), `catalog.ts`
-  (TCGdex: TCGplayer prices, pictures), `sources.ts` (the price sites' answers,
-  Bank of Canada), `match.ts` (which product is this card), `any-card.ts` (any card's prices today,
-  for Find a card → Any card), `updater.ts` (the daily run, per-card updates and the PriceCharting
-  purge). They read cards with the domain's rules (`src/domain/catalog/`) and download with the
-  layers' adapters (`src/infrastructure/http/`, `catalog/`).
+- `server/pricing/`: `any-card.ts` (any card's prices today, for Find a card → Any card) and
+  `updater.ts` (the daily run, per-card updates and the PriceCharting purge). They use the domain's
+  rules (`src/domain/catalog/`, `pricing/`) and the layers' adapters (`src/infrastructure/http/`,
+  `catalog/`, `pricing/`).
 - `server/`: `security.ts` (rate limits and blocks), `app.ts` (the request pipeline and the rest of
-  the HTTP API: prices, rebuilding past prices, the PriceCharting purge and Administration →
+  the HTTP API: price updates, rebuilding past prices, the PriceCharting purge and Administration →
   Security).
 - `public/`: `admin.html`/`admin.js` (Administration), `login.html`/`login.js` (sign-in),
   `guest.html`/`guest.js` (the guest page).

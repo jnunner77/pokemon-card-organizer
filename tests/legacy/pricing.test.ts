@@ -18,6 +18,7 @@ import { parseProduct } from '../../src/infrastructure/pricing/pricecharting-pro
 import { type Candidate, releaseDate } from '../../src/domain/pricing/products.ts';
 import { type Fetcher, retryPolicy } from '../../src/infrastructure/http/get.ts';
 import { PriceUpdater, pricesDisagree, thinAutoPrices } from '../../server/pricing/updater.ts';
+import { withPriceLinks } from './support/price-links.ts';
 import { TcgCsv } from './support/tcgcsv.ts';
 import { FileSecret as Secret } from '../../src/infrastructure/admin/file-secret.ts';
 import { Logger } from '../../src/infrastructure/logging/logger.ts';
@@ -261,7 +262,7 @@ describe('the daily update with PriceCharting', () => {
   let now: Date;
   const card = (over: Record<string, unknown> = {}) => ({ name: 'Lapras', set: '30th Celebration', setCode: '30C', number: '131/128', status: 'binder', prices: [], binderId: 'b1', page: 1, slot: 1, ...over });
   const updater = (net: Net, o: { token?: string | null; config?: Config } = {}) =>
-    new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', pricecharting: pcApi(net, o.token === undefined ? 'test-token' : o.token), config: o.config });
+    withPriceLinks(new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', pricecharting: pcApi(net, o.token === undefined ? 'test-token' : o.token), config: o.config }), store);
   const linked = (over: Record<string, unknown> = {}) => card({ pricing: { source: 'pricecharting', id: LAPRAS_30TH, linkedBy: 'auto' }, ...over });
 
   beforeEach(() => {
@@ -680,7 +681,7 @@ describe('prices and pictures from the card databases', () => {
     });
   /** With PriceCharting's token unless `token` is null (a binder without a subscription). */
   const updater = (net: Net, config?: Config, token: string | null = 'test-token') =>
-    new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', config, catalog: new Catalog({ fetcher: net.fetcher }), pricecharting: pcApi(net, token) });
+    withPriceLinks(new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', config, catalog: new Catalog({ fetcher: net.fetcher }), pricecharting: pcApi(net, token) }), store);
   const noPc = (net: Net, config?: Config) => updater(net, config, null);
 
   beforeEach(() => {
@@ -1052,7 +1053,7 @@ describe('prices and pictures from the card databases', () => {
         ...over,
       });
     const withTcgcsv = (net: Net) =>
-      new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', catalog: new Catalog({ fetcher: net.fetcher }), tcgcsv: new TcgCsv({ fetcher: net.fetcher, now: () => now, gapMs: 0 }), pricecharting: pcApi(net, null) });
+      withPriceLinks(new PriceUpdater({ store, assets, fetcher: net.fetcher, now: () => now, delayMs: 0, timeZone: 'America/Vancouver', catalog: new Catalog({ fetcher: net.fetcher }), tcgcsv: new TcgCsv({ fetcher: net.fetcher, now: () => now, gapMs: 0 }), pricecharting: pcApi(net, null) }), store);
     const tgMarket = (JSON.parse(fs.readFileSync(path.join(__dirname, '../fixtures', 'tcgcsv', '3172-prices.json'), 'utf8')).results as { productId: number; marketPrice: number }[]).find((p) => p.productId === 284270)!.marketPrice;
     // TCGdex knows Snorlax TG10 but has no TCGplayer price for it.
     store.set('cards', 'tg', { name: 'Snorlax', set: 'Lost Origin Trainer Gallery', number: 'TG10/TG30', status: 'binder', prices: [], details: { source: 'tcgdex', result: 'complete', id: 'swsh11tg-TG10', checkedAt: '2026-10-01T00:00:00Z' } });
