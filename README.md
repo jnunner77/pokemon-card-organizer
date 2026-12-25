@@ -1384,8 +1384,8 @@ To restore without a browser, stop the app and run `npm run import-backup -- bac
 ```bash
 npm run dev          # restarts on changes
 npm run typecheck    # tsc -b: also refuses an import that breaks the layers (below)
-npm test             # node:test suites for each layer, then the older vitest suites
-npm run test:unit    # only the node:test suites (fast)
+npm test             # every suite, with node --test
+npm run test:unit    # only the layers' suites (fast)
 npm run check        # typecheck and test together
 DATA_DIR=$(mktemp -d) AUTH=off PRICE_UPDATES=off npm start &
 BASE_URL=http://localhost:4100/ npm run test:e2e    # browser smoke test
@@ -1502,10 +1502,11 @@ in (`gate.ts`), the cross-site check, the routes, and the pages and fonts from `
 - `public/`: `admin.html`/`admin.js` (Administration), `login.html`/`login.js` (sign-in),
   `guest.html`/`guest.js` (the guest page).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in
-  `tests/legacy/search.test.ts`); `watch.js` is the price watches and the Watchlist; `portfolio.js` and `selling.js` work out the Pricing and Selling views'
-  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/legacy/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/legacy/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/legacy/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `importerrors.js` words why a row didn't save or the import stopped (tested in `tests/legacy/importerrors.test.ts`); `runtime.js` connects it to the server.
+  `tests/app/search.test.ts`); `watch.js` is the price watches and the Watchlist; `portfolio.js` and `selling.js` work out the Pricing and Selling views'
+  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/app/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/app/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/app/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `importerrors.js` words why a row didn't save or the import stopped (tested in `tests/app/importerrors.test.ts`); `runtime.js` connects it to the server.
 
-Tests: `tests/<layer>/` holds the node:test tests for `src/` (the domain without fakes, use cases
-with the in-memory adapters); `tests/legacy/` holds the vitest suites from before the layers,
-which drive the whole app over HTTP and are still to move to node:test. TCGdex's and
-tcgcsv.com's answers recorded in `tests/fixtures/` keep both offline.
+Tests: everything runs on node:test. `tests/<layer>/` holds the tests for `src/` (the domain
+without fakes, use cases with the in-memory adapters); `tests/app/` holds the suites that drive the
+whole app over HTTP or load the page's scripts from `public/` the way the page does, through the
+helpers in `tests/app/support/` (`expect` matchers and a `request(app)` client). TCGdex's and
+tcgcsv.com's answers recorded in `tests/fixtures/` keep them offline.
