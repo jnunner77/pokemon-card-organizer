@@ -35,6 +35,28 @@ describe("TCGplayer's catalog from tcgcsv.com", () => {
     assert.equal(client.downloads, 4);
   });
 
+  it('asks again for an empty list of sets after reset(), and not before', async () => {
+    const asked: string[] = [];
+    const routes: Record<string, unknown> = { '/groups': [] };
+    const client = new TcgCsvClient({ fetcher: tcgcsv(routes, asked), now: () => new Date('2026-10-03T12:00:00Z'), gapMs: 0 });
+    assert.deepEqual(await client.groupList(), []);
+    assert.deepEqual(await client.groupList(), []);
+    assert.deepEqual(asked, ['/groups']);
+    routes['/groups'] = [{ groupId: 1, name: 'Celebrations' }];
+    client.reset();
+    assert.deepEqual(await client.groupList(), [{ groupId: 1, name: 'Celebrations' }]);
+    assert.deepEqual(asked, ['/groups', '/groups']);
+  });
+
+  it('keeps a list with sets through reset()', async () => {
+    const asked: string[] = [];
+    const client = new TcgCsvClient({ fetcher: tcgcsv({ '/groups': [{ groupId: 1, name: 'Celebrations' }] }, asked), now: () => new Date('2026-10-03T12:00:00Z'), gapMs: 0 });
+    await client.groupList();
+    client.reset();
+    assert.deepEqual(await client.groupList(), [{ groupId: 1, name: 'Celebrations' }]);
+    assert.deepEqual(asked, ['/groups']);
+  });
+
   it('downloads the Japanese category (85) when asked, and the English one (3) otherwise', async () => {
     const asked: string[] = [];
     const fetcher: Fetcher = async (url) => {
