@@ -862,7 +862,7 @@ totals, Find (*Show in case*), quick sell, Pricing and Selling.
 **+ Add sealed** (in the header, next to *+ Add card*) tracks the sealed product you own: booster
 boxes, Elite Trainer Boxes, booster packs, tins and collection boxes. They sit in your binder
 beside your cards, with what you paid and what they're worth now. View-only accounts don't see the
-button.
+button (nor any other control that changes the ledger: see *People and administration*).
 
 - **Adding one:** choose the *Language* (English or Japanese). The *Set* is optional: start typing
   it (TCGplayer's sets, newest first) to search just that set, with optionally some words of the
@@ -1208,8 +1208,13 @@ server's own archives hold them (see *Data*). *Clear the log* deletes them.
 ## People and administration
 
 Everyone signs in with a username and password. Roles: **administrator** (everything,
-including Administration), **editor** (changes the ledger) and **viewer** (looks only: no
-*+ Add card* or *+ Add sealed*).
+including Administration), **editor** (changes the ledger) and **viewer** (looks only).
+Viewers see the cards, prices and totals, the Table, Pricing, Selling, Find a card and the CSV
+export, and can work out trades in their own browser; they can open a card's details and select
+cards to see what they're worth together. The page offers them no control that changes the ledger:
+no adding, importing, editing, moving, deleting or binder buttons, no Arrange view, and a card's
+details are read-only. If the page can't check what your account may change (the server
+didn't answer), it keeps those controls hidden, says so, and tries again until it gets an answer.
 *Settings → Administration* (administrators only) has:
 
 - **Overview:** checks of whether the server is ready for the public internet and healthy:
