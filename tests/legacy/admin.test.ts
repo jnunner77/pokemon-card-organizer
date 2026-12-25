@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
@@ -18,6 +20,8 @@ import { HttpError, Security } from '../../server/security.ts';
 import { DETAILS_VERSION } from '../../src/domain/cards/attention.ts';
 import { cardsNeedingAttention } from '../../src/domain/cards/attention.ts';
 import { Store } from '../../src/infrastructure/json-store/store.ts';
+import { FakeAnthropicAccount, MemoryTokenVault } from '../../src/infrastructure/memory/admin.ts';
+import { FakeCardPhotoReader, MemoryReadCounter } from '../../src/infrastructure/memory/catalog.ts';
 
 retryPolicy.baseMs = 1;
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('a photo')]);
@@ -54,6 +58,28 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const makeApp = (extra: Partial<Parameters<typeof createApp>[0]> = {}) =>
   createApp({ store, assets, accounts, log, config, publicDir: path.join(__dirname, '../../public'), envPassword: 'start password 1', now: () => new Date(clock), ...extra });
+
+/** An /api/events stream's data lines as they arrive. */
+async function openEvents(app: ReturnType<typeof createApp>, cookie: string) {
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((ok) => server.once('listening', ok));
+  const { port } = server.address() as AddressInfo;
+  const res = await new Promise<http.IncomingMessage>((ok, bad) => http.get({ host: '127.0.0.1', port, path: '/api/events', headers: { cookie } }, ok).on('error', bad));
+  let text = '';
+  res.setEncoding('utf8');
+  res.on('data', (chunk: string) => (text += chunk));
+  return {
+    status: res.statusCode,
+    text: () => text,
+    close: () => {
+      res.destroy();
+      server.close();
+    },
+  };
+}
+const waitFor = async (ok: () => boolean) => {
+  for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 20));
+};
 
 async function signIn(app: ReturnType<typeof makeApp>, username: string, password: string) {
   const agent = request.agent(app);
@@ -113,6 +139,90 @@ describe('people and sign-in', () => {
     await editor.put('/api/docs/settings/pricing').send({ running: false }).expect(403);
     await editor.put('/api/docs/settings/main').send({ usdToCad: 1.4 }).expect(200);
     await viewer.post('/api/restore').send({}).expect(403);
+  });
+
+  it('lets administrators change the daily limit of readings with Claude, kept across restarts and away from editors', async () => {
+    const cardReader = () => ({ key: new MemoryTokenVault(), api: Object.assign(new FakeCardPhotoReader(), { check: new FakeAnthropicAccount().check }), counter: new MemoryReadCounter(), defaultModel: 'claude-sonnet-5-5' as const, defaultLimit: 3 });
+    const app = makeApp({ cardReader: cardReader() });
+    const admin = await signIn(app, 'admin', 'start password 1');
+    await addUser(admin, 'brock', 'editor');
+    await addUser(admin, 'misty', 'viewer');
+    const editor = await signIn(app, 'brock', 'a good password');
+    const viewer = await signIn(app, 'misty', 'a good password');
+    const shown = (await admin.get('/api/admin/card-reader').expect(200)).body;
+    expect(shown.today.limit).toBe(3);
+    expect(shown.dailyLimit).toEqual({ saved: null, serverDefault: 3 });
+    expect((await admin.put('/api/admin/card-reader/limit').send({ limit: 8 }).expect(200)).body.today.limit).toBe(8);
+    await editor.put('/api/admin/card-reader/limit').send({ limit: 9 }).expect(403);
+    await viewer.put('/api/admin/card-reader/limit').send({ limit: 9 }).expect(403);
+    await admin.put('/api/admin/card-reader/limit').send({ limit: -1 }).expect(400);
+    await admin.put('/api/admin/card-reader/limit').send({ limit: 1.5 }).expect(400);
+    await admin.put('/api/admin/card-reader/limit').send({ limit: 8, more: 1 }).expect(400);
+    const restarted = makeApp({ cardReader: cardReader(), config: new Config(dir) });
+    const again = await signIn(restarted, 'admin', 'start password 1');
+    expect((await again.get('/api/admin/card-reader').expect(200)).body.dailyLimit).toEqual({ saved: 8, serverDefault: 3 });
+    const back = (await again.put('/api/admin/card-reader/limit').send({ limit: null }).expect(200)).body;
+    expect(back.today.limit).toBe(3);
+    expect(back.dailyLimit.saved).toBeNull();
+  });
+
+  it('lets administrators choose the model that reads scanned cards, kept across restarts and away from editors', async () => {
+    const make = () => {
+      const api = Object.assign(new FakeCardPhotoReader(), { check: new FakeAnthropicAccount().check });
+      const key = new MemoryTokenVault();
+      key.write('sk-ant-test-' + 'x'.repeat(24));
+      return { api, key, counter: new MemoryReadCounter(), defaultModel: 'claude-sonnet-5-5' as const, defaultLimit: 3 };
+    };
+    const first = make();
+    const app = makeApp({ cardReader: first });
+    const admin = await signIn(app, 'admin', 'start password 1');
+    await addUser(admin, 'brock', 'editor');
+    await addUser(admin, 'misty', 'viewer');
+    const editor = await signIn(app, 'brock', 'a good password');
+    const viewer = await signIn(app, 'misty', 'a good password');
+    const shown = (await admin.get('/api/admin/card-reader').expect(200)).body;
+    expect(shown.model).toBe('claude-sonnet-5-5');
+    expect(shown.readerModel.saved).toBeNull();
+    expect(shown.readerModel.choices.map((m: { id: string }) => m.id)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2']);
+    expect((await admin.put('/api/admin/card-reader/model').send({ model: 'claude-haiku-5-5' }).expect(200)).body.model).toBe('claude-haiku-5-5');
+    await editor.put('/api/admin/card-reader/model').send({ model: 'claude-opus-5-5' }).expect(403);
+    await viewer.put('/api/admin/card-reader/model').send({ model: 'claude-opus-5-5' }).expect(403);
+    await admin.put('/api/admin/card-reader/model').send({ model: 'gpt-4o' }).expect(400);
+    await admin.put('/api/admin/card-reader/model').send({ model: 5 }).expect(400);
+    await admin.put('/api/admin/card-reader/model').send({ model: 'claude-haiku-5-5', more: 1 }).expect(400);
+    const second = make();
+    const restarted = makeApp({ cardReader: second, config: new Config(dir) });
+    const again = await signIn(restarted, 'admin', 'start password 1');
+    expect((await again.get('/api/admin/card-reader').expect(200)).body.readerModel).toMatchObject({ saved: 'claude-haiku-5-5', serverDefault: 'claude-sonnet-5-5' });
+    const back = (await again.put('/api/admin/card-reader/model').send({ model: null }).expect(200)).body;
+    expect(back.model).toBe('claude-sonnet-5-5');
+    expect(back.readerModel.saved).toBeNull();
+  });
+
+  it('keeps open trades to editors and administrators, and from viewers\' live updates', async () => {
+    const app = makeApp();
+    const admin = await signIn(app, 'admin', 'start password 1');
+    await addUser(admin, 'misty', 'viewer');
+    const viewer = await signIn(app, 'misty', 'a good password');
+    await viewer.get('/api/open-trades').expect(403);
+    await viewer.put('/api/open-trades/ot1').send({ baseVersion: 0 }).expect(403);
+    await viewer.delete('/api/open-trades/ot1').expect(403);
+    const cookieOf = async (name: string, password: string) => {
+      const r = await request(app).post('/api/auth/login').send({ username: name, password }).expect(200);
+      return String(r.headers['set-cookie']?.[0] ?? '').split(';')[0];
+    };
+    const viewerLive = await openEvents(app, await cookieOf('misty', 'a good password'));
+    const adminLive = await openEvents(app, await cookieOf('admin', 'start password 1'));
+    try {
+      await admin.put('/api/open-trades/ot1').send({ baseVersion: 0, customer: 'Ash' }).expect(200);
+      await waitFor(() => adminLive.text().includes('"type":"openTrade"'));
+      expect(adminLive.text()).toContain('"type":"openTrade"');
+      await new Promise((r) => setTimeout(r, 200));
+      expect(viewerLive.text()).not.toContain('openTrade');
+    } finally {
+      viewerLive.close();
+      adminLive.close();
+    }
   });
 
   it('counts only the callers a backup route serves against the heavy limit', async () => {
@@ -384,6 +494,27 @@ describe('logs and checks', () => {
     await admin.get('/api/admin/logs/files/2026-10-03.jsonl').expect(200);
     await admin.get('/api/admin/logs/files/..%2Fauth.json').expect(404);
     await admin.get('/api/admin/logs?level=nonsense').expect(400);
+  });
+
+  it('logs every API request with its full path, and page files only when they fail', async () => {
+    const app = makeApp();
+    const admin = await signIn(app, 'admin', 'start password 1');
+    await admin.get('/api/admin/overview?probe=1').expect(200);
+    await admin.get('/api/pricing/log').expect(200);
+    await admin.put('/api/docs/cards/x').send({ name: 5 }).expect(400);
+    await admin.get('/api/nope').expect(404);
+    await admin.get('/api/health').expect(200);
+    await admin.get('/styles.css').expect(200);
+    await admin.get('/missing.js').expect(404);
+    const lines = log.query({ cat: 'http' }).reverse().map((e) => `${e.level} ${e.msg.replace(/ \d+ ms$/, '')}`);
+    expect(lines).toEqual([
+      'info POST /api/auth/login 200',
+      'info GET /api/admin/overview 200',
+      'info GET /api/pricing/log 200',
+      'warn PUT /api/docs/cards/x 400',
+      'info GET /api/nope 404',
+      'info GET /missing.js 404',
+    ]);
   });
 
   it('reports what still needs doing before going public', async () => {

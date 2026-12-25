@@ -2,6 +2,8 @@
 
 import path from 'node:path';
 import { AdminFile } from '#infrastructure/admin/admin-file.ts';
+import { JapaneseIndexFile } from '#infrastructure/catalog/japanese-index-file.ts';
+import { SealedIndexFile } from '#infrastructure/catalog/sealed-index-file.ts';
 import { TcgdexCardDatabase } from '#infrastructure/catalog/tcgdex.ts';
 import { FileSecret } from '#infrastructure/admin/file-secret.ts';
 import { LocalEventBus } from '#infrastructure/local-event-bus.ts';
@@ -9,12 +11,16 @@ import { Logger } from '#infrastructure/logging/logger.ts';
 import { Store } from '#infrastructure/json-store/store.ts';
 import { PhotoFiles } from '#infrastructure/photos/photo-files.ts';
 import { Catalog } from '../server/pricing/catalog.ts';
+import { CARD_READER_MODEL_IDS, cardReaderModelFrom } from '#domain/catalog/card-reader-models.ts';
+import { dailyLimitFrom } from '#domain/catalog/photo-reads.ts';
+import { AnthropicApi } from '#infrastructure/catalog/anthropic.ts';
+import { JsonReadCounter } from '#infrastructure/catalog/read-counter-file.ts';
 import { PriceCharting } from '../server/pricing/pricecharting.ts';
 import { PriceUpdater } from '../server/pricing/updater.ts';
 import { Security } from '../server/security.ts';
-import { TcgCsv } from '../server/pricing/tcgcsv.ts';
+import { TCGCSV_JAPANESE, TcgCsv } from '../server/pricing/tcgcsv.ts';
 import { every } from '../server/recover.ts';
-import { createAccounts, createAlerts, createApp, createBackups, createCardLookups, createGuests } from './compose.ts';
+import { createAccounts, createAlerts, createApp, createBackups, createCardLookups, createGuests, createLedgerUpkeep } from './compose.ts';
 
 const env = process.env;
 const dataDir = path.resolve(env['DATA_DIR'] ?? 'data');
@@ -66,6 +72,10 @@ const guestSweep = every(log, 'app', 'Closing idle guest visits', 60_000, () => 
 const events = new LocalEventBus();
 if (/^(1|true|yes)$/i.test(env['EVENT_LOG'] ?? '')) events.subscribe((e) => log.info('app', `${e.type} ${e.collection}/${e.id}`));
 
+// Cards sold or traded before sold cards left their binders are taken out now (one save).
+const tidy = await createLedgerUpkeep({ store, log, events }).takeSoldCardsOut.execute();
+if (!tidy.ok) log.error('app', `Taking sold cards out of their binders failed: ${tidy.error.message}`);
+
 // CARD_LOOKUPS=off: no TCGdex lookups (card details, Any card, master sets) at all.
 const cardDatabase = env['CARD_LOOKUPS'] === 'off' ? undefined : new TcgdexCardDatabase();
 // TCGplayer prices and pictures from TCGdex.
@@ -74,16 +84,33 @@ const catalog = cardDatabase ? new Catalog() : undefined;
 const pcToken = new FileSecret(secretsDir, 'pricecharting-token');
 // PRICECHARTING_DAILY_LIMIT: most PriceCharting calls a day (2000 by default); the count is kept across restarts.
 const pricecharting = new PriceCharting({ token: () => pcToken.read(), log, dailyLimit: Number(env['PRICECHARTING_DAILY_LIMIT']) || undefined, usageFile: path.join(dataDir, 'pricecharting-usage.json') });
+// Claude reading scanned cards (the phone reads them when Claude can't), with the Anthropic API key administrators
+// enter under Administration → Scan (a file of its own in SECRETS_DIR). CARD_READER_MODEL is the model
+// until an administrator chooses one (claude-sonnet-5-5 by default, one of the four Administration → Scan lists); CARD_READER_DAILY_LIMIT the most readings a day (100) until an administrator sets one
+// under Administration → Scan, counted across restarts.
+const anthropicKey = new FileSecret(secretsDir, 'anthropic-api-key');
+const cardReaderLimit = orStop('CARD_READER_DAILY_LIMIT', () => {
+  const r = dailyLimitFrom(env['CARD_READER_DAILY_LIMIT']);
+  if (!r.ok) throw new Error(`"${env['CARD_READER_DAILY_LIMIT']}" isn't a whole number of readings a day (0 turns reading with Claude off)`);
+  return r.value;
+});
+const cardReaderModel = orStop('CARD_READER_MODEL', () => {
+  const r = cardReaderModelFrom(env['CARD_READER_MODEL']);
+  if (!r.ok) throw new Error(`"${env['CARD_READER_MODEL']}" isn't a model Administration → Scan offers: ${CARD_READER_MODEL_IDS.join(', ')}`);
+  return r.value;
+});
 // TCGplayer's own catalog from tcgcsv.com (free, no key), for what TCGdex lacks.
 const tcgcsv = catalog ? new TcgCsv() : undefined;
+// Its Japanese catalog (category 85), for Japanese cards' prices and pictures.
+const tcgcsvJapanese = catalog ? new TcgCsv({ category: TCGCSV_JAPANESE }) : undefined;
 // Card details, new cards filling themselves in (details, then price and picture), Any card and
 // master sets. The price update is made next: it fills cards' details with these too.
-const cardLookups = cardDatabase ? createCardLookups({ store, database: cardDatabase, tcgcsv, updater: () => updater, log, events }) : undefined;
+const cardLookups = cardDatabase ? createCardLookups({ store, database: cardDatabase, tcgcsv, tcgcsvJapanese, japaneseIndex: new JapaneseIndexFile(dataDir), sealedIndex: (language) => new SealedIndexFile(dataDir, language), updater: () => updater, log, events }) : undefined;
 // Price watches: buy and sell alert emails through Gmail, with the app password administrators
 // enter under Administration → Alerts (a file of its own in SECRETS_DIR).
 const alerts = createAlerts({ store, config, password: new FileSecret(secretsDir, 'gmail-app-password'), log, events });
 const checkWatches = () => alerts.checkWatches.execute().catch((err: unknown) => log.error('pricing', `Checking the price watches failed: ${err instanceof Error ? err.message : String(err)}`));
-const updater = new PriceUpdater({ store, assets, log, config, details: cardLookups?.fillCard, catalog, tcgcsv, pricecharting, timeZone: env['TZ'] || 'America/Vancouver', afterPrices: checkWatches });
+const updater = new PriceUpdater({ store, assets, log, config, details: cardLookups?.fillCard, catalog, tcgcsv, tcgcsvJapanese, pricecharting, timeZone: env['TZ'] || 'America/Vancouver', afterPrices: checkWatches });
 updater.noteToken();
 // An update the saved status says is running stopped with the server: say so (a red banner) and let it start again.
 updater.recover();
@@ -103,6 +130,10 @@ process.on('uncaughtException', crash('uncaught exception'));
 process.on('unhandledRejection', crash('unhandled promise rejection'));
 // New cards: details, then price and picture, straight away.
 cardLookups?.watchNewCards.execute();
+// TCGplayer's Japanese catalog, kept as a compact index: built once, then refreshed daily.
+cardLookups?.refreshJapaneseCatalog.start();
+// Every set's sealed products, one index per language: built once, then refreshed daily.
+for (const r of cardLookups?.refreshSealedIndexes ?? []) r.start();
 
 const app = createApp({
   events,
@@ -118,6 +149,7 @@ const app = createApp({
   guests,
   alerts,
   pricecharting: { token: pcToken, api: pricecharting },
+  cardReader: { key: anthropicKey, api: new AnthropicApi(), counter: new JsonReadCounter(path.join(dataDir, 'card-reader-usage.json')), defaultModel: cardReaderModel, defaultLimit: cardReaderLimit },
   envPassword: env['BINDER_PASSWORD'],
   trustProxy: trust === undefined ? undefined : /^\d+$/.test(trust) ? Number(trust) : trust === 'true',
 });

@@ -5,10 +5,12 @@
  * barely changed:
  *
  *   db         collection(name).onSnapshot / .doc(id).set, doc(path).update / .delete / .onSnapshot,
- *              trade(body) / undoTrade(id) for a trade with a dealer, all its cards at once
+ *              trade(body) / undoTrade(id) for a trade with a dealer, all its cards at once,
+ *              deleteBinder(id, cards) to delete a binder with its cards
  *   assets     upload(blob) -> {id}, delete(id); photos are served at blob/<id>
  *   downloads  save({filename, data}) saves a file in the browser
  *
+ * The live-update stream opens first and the ledger loads after it, so nothing saved during a load is missed.
  * Every URL is relative, so the app works at the site root or under a path like /binder/.
  */
 (() => {
@@ -40,7 +42,9 @@
       try { info = await res.json(); } catch (_) {}
       const code = info.code || (res.status === 413 ? "too_large" : res.status === 429 ? "rate_limited" : res.status >= 500 ? "unavailable" : "invalid_argument");
       const ra = Number(res.headers.get("Retry-After"));
-      throw Object.assign(fail(code, info.error || res.statusText), ra > 0 ? { retryAfter: ra } : {});
+      // Other scalar fields of the answer (like a binder's card count) ride along on the error.
+      const extra = Object.fromEntries(Object.entries(info).filter(([k, v]) => k !== "error" && k !== "code" && (v === null || ["string", "number", "boolean"].includes(typeof v))));
+      throw Object.assign(fail(code, info.error || res.statusText), extra, ra > 0 ? { retryAfter: ra } : {});
     }
     return res.status === 204 ? null : res.json();
   }
@@ -80,24 +84,68 @@
     notifyAll();
   }
 
-  /** Live updates from other tabs and devices; on reconnect, reload in case anything was missed. */
-  function connect() {
-    let es, first = true;
+  /*
+   * Stream changes that arrive while a load is in flight are held and applied after it, in order, so an
+   * older snapshot never overwrites them. A reset (restore) among them loads again.
+   */
+  let held = null, loading = null;
+  function handle(e) {
+    if (e.type === "change") apply(e.change.collection, e.change.id, e.change.doc);
+    else if (e.type === "reset") reload().catch(() => {});
+    // an open trade saved, recorded or discarded on another device: {id, trade: view | null}
+    else if (e.type === "openTrade") window.dispatchEvent(new CustomEvent("binder:opentrade", { detail: e }));
+  }
+  /**
+   * One load at a time. `fresh` (a load that must start after now) waits for the one in flight, then
+   * loads again; every fresh caller waiting on the same load shares that one follow-up.
+   */
+  let next = null;
+  function reload(fresh) {
+    if (loading) return fresh ? (next ??= loading.catch(() => {}).then(() => { next = null; return reload(); })) : loading;
+    return (loading = (async () => {
+      held = [];
+      try { await loadAll(); }
+      finally {
+        const queue = held; held = null; loading = null;
+        for (const e of queue) { if (e.type === "reset") { reload().catch(() => {}); break; } handle(e); }
+      }
+    })());
+  }
+
+  /* A stream that hasn't said hello or failed by then (a proxy holding it back) mustn't keep the ledger from loading; a later hello loads again. */
+  const FIRST_WAIT_MS = 5000;
+
+  /**
+   * Live updates from other tabs and devices. `onFirst` runs once, at the first hello or the first
+   * error (a blocked stream mustn't stop the page loading); on a later hello, reload in case anything
+   * was missed. Returns close(), which ends the stream for good.
+   */
+  function connect(onFirst) {
+    let es, closed = false, firstTimer = null;
+    const first = () => { clearTimeout(firstTimer); firstTimer = null; if (onFirst) { const f = onFirst; onFirst = null; f(); return true; } return false; };
     const open = () => {
+      if (closed) return;
       es = new EventSource("api/events");
-      es.addEventListener("hello", () => { if (!first) loadAll().catch(() => {}); first = false; setOnline(true); });
+      es.addEventListener("hello", () => {
+        if (!first()) { reload(true).catch(() => {}); window.dispatchEvent(new CustomEvent("binder:reconnected")); }
+        setOnline(true);
+      });
       es.onmessage = m => {
         let e; try { e = JSON.parse(m.data); } catch (_) { return; }
-        if (e.type === "change") apply(e.change.collection, e.change.id, e.change.doc);
-        else if (e.type === "reset") loadAll().catch(() => {});
+        // open trades don't touch the cache, so they never wait
+        if (held && e.type !== "openTrade") held.push(e); else handle(e);
       };
       es.onerror = () => {
+        if (closed) return;
+        first();
         setOnline(false);
         // A signed-out stream fails for good; check once whether that's why.
         if (es.readyState === EventSource.CLOSED) { fetch("api/data", { method: "HEAD" }).then(r => { if (r.status === 401) signIn(); else setTimeout(open, 3000); }, () => setTimeout(open, 3000)); }
       };
     };
     open();
+    if (onFirst) firstTimer = setTimeout(first, FIRST_WAIT_MS);
+    return () => { clearTimeout(firstTimer); firstTimer = null; closed = true; es?.close(); setOnline(true); };
   }
 
   let offlineEl = null;
@@ -129,6 +177,8 @@
   const traded = r => { for (const { id, ...d } of r.cards || []) apply("cards", id, d); for (const id of r.deleted || []) apply("cards", id, null); };
   const db = {
     async trade(body) { traded(await call("POST", "api/trades", body)); },
+    // A binder deleted with its cards (the page says how many it holds; the server refuses if that changed).
+    async deleteBinder(id, cards) { const r = await call("POST", `api/binders/${encodeURIComponent(id)}/delete`, { cards }); for (const cid of r.deleted || []) apply("cards", cid, null); apply("binders", id, null); return r; },
     async undoTrade(id) { traded(await call("DELETE", `api/trades/${encodeURIComponent(id)}`)); },
     collection(col) {
       if (!COLS.includes(col)) throw fail("invalid_argument", "Unknown collection " + col);
@@ -167,7 +217,7 @@
     download() { location.assign("api/backup"); },
     async restore(file) {
       const r = await call("POST", "api/restore", await file.text(), "application/json");
-      await loadAll();
+      await reload(true);
       return r;
     },
   };
@@ -176,7 +226,8 @@
   // page shows its "saving isn't available" banner instead of an empty ledger.
   let ready = null;
   function start() {
-    return (ready ??= loadAll().then(() => { connect(); return db; }, e => { console.error(e); return null; }));
+    return (ready ??= new Promise(resolve => { const close = connect(() => resolve(close)); })
+      .then(close => reload().then(() => db, e => { close(); console.error(e); return null; })));
   }
 
   window.claude = {
@@ -189,5 +240,5 @@
   };
   window.ledgerBackup = backup;
   /** Plain API calls (automatic pricing, sign-out), with the same error handling as the database. */
-  window.ledgerApi = { call: (method, url, body) => call(method, url, body) };
+  window.ledgerApi = { call: (method, url, body, type) => call(method, url, body, type) };
 })();

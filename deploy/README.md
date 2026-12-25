@@ -9,7 +9,7 @@ Google Cloud e2-micro VM at `nunner.duckdns.org`. The ledger runs best right nex
   the ledger needs about 100 MB of memory and a few hundred MB of disk (photos included).
 - **It has what the daily update needs**: a server that is always on, a disk that keeps the
   ledger and photos, and outbound internet access to PriceCharting's API, the TCGdex card
-  database, tcgcsv.com (TCGplayer's catalog) and the Bank of Canada.
+  database, Anthropic's API (only if Claude reading of scanned cards is set up), tcgcsv.com (TCGplayer's catalog) and the Bank of Canada.
 - **No new accounts or DNS.** DuckDNS answers for any name under yours, so
   `binder.nunner.duckdns.org` already points at the VM; Boards' Caddy gets its certificate.
 - **Separate from Boards.** Its own address, its own password, its own data volume and its
@@ -72,13 +72,14 @@ On the VM (`gcloud compute ssh boards --zone=us-central1-a --tunnel-through-iap`
    Load your collection with **Settings → Restore from backup** (or **Restore from a backup** on
    the empty first page), choosing the backup file exported from the artifact. With a
    PriceCharting subscription, paste its API token (PriceCharting's *Subscription* page → *API/Download*)
-   under **Administration → Prices → PriceCharting**. Then
+   under **Administration → Prices → PriceCharting**. To have Claude read scanned cards (the phone's reader is the backup; each editor's scan uses a reading, about $0.01, at most 100 a day by default),
+   paste an Anthropic API key (the Claude Console's *API keys* page) under **Administration → Scan**. Then
    **Administration → Prices → Update all prices now** (about 5 minutes for 120 cards), or wait
    for the morning run.
 
-   The token is kept in its own Docker volume (`binder-secrets`, mounted at `/secrets`), not in the
-   data volume, so backups, `deploy/backup.sh` archives and full backup downloads never contain
-   it; the server never shows or logs it.
+   The token and the Anthropic API key are kept in their own Docker volume (`binder-secrets`, mounted
+   at `/secrets`), not in the data volume, so backups, `deploy/backup.sh` archives and full backup
+   downloads never contain them; the server never shows or logs them.
 
    *No `BINDER_PASSWORD`?* The first visit shows a setup form instead; it needs the one-time
    code printed by `docker compose logs binder`.
@@ -126,6 +127,8 @@ docker compose --profile caddy up -d --build
 | `TZ` | `America/Vancouver` | Time zone for "today" in the price log and for the daily run |
 | `PRICE_UPDATE_HOUR` | `5` | Starting hour for the daily update (then set under Administration → Prices) |
 | `PRICE_UPDATES` | `on` | `off` starts with the daily update turned off (Administration → Prices turns it on) |
-| `SECRETS_DIR` | `/secrets` in Docker, else `<DATA_DIR>/secrets` | Where PriceCharting's API token (Administration → Prices) and the Gmail app password for price alerts (Administration → Alerts) are kept |
+| `SECRETS_DIR` | `/secrets` in Docker, else `<DATA_DIR>/secrets` | Where PriceCharting's API token (Administration → Prices), the Anthropic API key for reading scanned cards (Administration → Scan) and the Gmail app password for price alerts (Administration → Alerts) are kept |
+| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The server's default for the Claude model that reads scanned cards first, used until an administrator chooses one under Administration → Scan; one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2`, anything else stops the server starting; the phone reads them when Claude can't |
+| `CARD_READER_DAILY_LIMIT` | `100` | The server's default for the most readings with Claude a day (UTC), used until an administrator sets one under Administration → Scan; counted across restarts; about $0.01 each. `0` turns reading with Claude off; anything but a whole number stops the server starting |
 | `DOMAIN` | | Host name, only with `--profile caddy` |
 | `BOARDS_NETWORK` | `agile-development-operations_default` | Boards' Docker network, only with `deploy/with-boards.yml` |

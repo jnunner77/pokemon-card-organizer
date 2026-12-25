@@ -8,6 +8,7 @@ import vm from 'node:vm';
 // prices" always agree.
 
 export type PriceMethod = 'blend' | 'highest' | 'pricecharting';
+export type PricePreference = 'tcgplayer';
 export interface BlendSettings {
   method: PriceMethod;
   /** Shares (any scale) for pricecharting and tcgplayer. */
@@ -26,7 +27,7 @@ export interface BlendResult {
   summary: string;
 }
 interface BlendApi {
-  price(quotes: Partial<Record<string, number | null>>, opts?: Partial<BlendSettings> | null): BlendResult | null;
+  price(quotes: Partial<Record<string, number | null>>, opts?: Partial<BlendSettings> | null, prefer?: PricePreference | null): BlendResult | null;
   settings(opts?: Partial<BlendSettings> | null): BlendSettings;
   METHODS: Record<PriceMethod, string>;
 }

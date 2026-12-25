@@ -10,15 +10,22 @@ import { RemoveAlertSettings } from '#application/alerts/remove-alert-settings.t
 import { SaveAlertSettings } from '#application/alerts/save-alert-settings.ts';
 import { SendTestAlert } from '#application/alerts/send-test-alert.ts';
 import { AdminOverview } from '#application/admin/admin-overview.ts';
+import { ChangeCardReaderModel } from '#application/admin/change-card-reader-model.ts';
+import { ChangeCardReaderLimit } from '#application/admin/change-card-reader-limit.ts';
 import { ChangePriceMethod } from '#application/admin/change-price-method.ts';
+import { ChangePriceRounding } from '#application/admin/change-price-rounding.ts';
+import { ReadPriceRounding } from '#application/admin/read-price-rounding.ts';
 import { ChangePriceSchedule } from '#application/admin/change-price-schedule.ts';
 import type { AdminDeps } from '#application/admin/deps.ts';
 import { ListProblems } from '#application/admin/list-problems.ts';
 import { MarkProblemsSeen } from '#application/admin/mark-problems-seen.ts';
 import { OpenLogFile } from '#application/admin/open-log-file.ts';
 import { OverviewChecks } from '#application/admin/overview-checks.ts';
-import type { AdminSettingsStore, PriceChartingAccount, PriceUpdates, SecurityWatch, TokenVault } from '#application/admin/ports.ts';
+import type { AdminSettingsStore, AnthropicAccount, PriceChartingAccount, PriceUpdates, SecurityWatch, TokenVault } from '#application/admin/ports.ts';
 import { ReadPriceSettings } from '#application/admin/read-price-settings.ts';
+import { ReadCardReaderSettings } from '#application/admin/read-card-reader-settings.ts';
+import { RemoveAnthropicKey } from '#application/admin/remove-anthropic-key.ts';
+import { SaveAnthropicKey } from '#application/admin/save-anthropic-key.ts';
 import { RemovePriceChartingToken } from '#application/admin/remove-pricecharting-token.ts';
 import { ReportPageError } from '#application/admin/report-page-error.ts';
 import { SavePriceChartingToken } from '#application/admin/save-pricecharting-token.ts';
@@ -55,11 +62,22 @@ import { CreateMasterSet } from '#application/catalog/create-master-set.ts';
 import type { CatalogDeps } from '#application/catalog/deps.ts';
 import { FillCardDetails } from '#application/catalog/fill-card-details.ts';
 import { FillEveryCard } from '#application/catalog/fill-every-card.ts';
+import { ListCardSets } from '#application/catalog/list-card-sets.ts';
 import { ListMasterSetSets } from '#application/catalog/list-master-set-sets.ts';
+import { ListSealedSets } from '#application/catalog/list-sealed-sets.ts';
+import { JapaneseCatalog } from '#application/catalog/japanese-catalog.ts';
 import { LookUpCard } from '#application/catalog/look-up-card.ts';
-import type { CardDatabase, CardPricing, JobLog, TcgplayerCatalog } from '#application/catalog/ports.ts';
+import { ReadCardPhoto } from '#application/catalog/read-card-photo.ts';
+import { ShowPhotoReader } from '#application/catalog/show-photo-reader.ts';
+import type { CardDatabase, CardPhotoReader, CardPricing, JapaneseIndexStore, PhotoReadCounter, JobLog, SealedIndexStore, TcgplayerCatalog } from '#application/catalog/ports.ts';
 import { PreviewMasterSet } from '#application/catalog/preview-master-set.ts';
+import { RefreshJapaneseCatalog } from '#application/catalog/refresh-japanese-catalog.ts';
 import { SearchAnyCard } from '#application/catalog/search-any-card.ts';
+import { SearchCardsInSets } from '#application/catalog/search-cards-in-sets.ts';
+import { RefreshSealedIndex } from '#application/catalog/refresh-sealed-index.ts';
+import { SealedIndex } from '#application/catalog/sealed-index.ts';
+import { SearchAllSealedProducts } from '#application/catalog/search-all-sealed-products.ts';
+import { SearchSealedProducts } from '#application/catalog/search-sealed-products.ts';
 import { ShowAnyCard } from '#application/catalog/show-any-card.ts';
 import { ShowAnyCardDetails } from '#application/catalog/show-any-card-details.ts';
 import { WatchNewCards } from '#application/catalog/watch-new-cards.ts';
@@ -90,10 +108,12 @@ import { SignOutGuest } from '#application/guests/sign-out-guest.ts';
 import { SweepGuests } from '#application/guests/sweep-guests.ts';
 import { ArrangeBinder } from '#application/ledger/arrange-binder.ts';
 import { ChangePriceEntries } from '#application/ledger/change-price-entries.ts';
+import { DeleteBinder } from '#application/ledger/delete-binder.ts';
 import { DeleteDocument } from '#application/ledger/delete-document.ts';
 import type { LedgerDeps } from '#application/ledger/deps.ts';
 import { MergeDocument } from '#application/ledger/merge-document.ts';
 import { PlaceCards } from '#application/ledger/place-cards.ts';
+import { TakeSoldCardsOutOfBinders } from '#application/ledger/take-sold-cards-out.ts';
 import { RecordTrade } from '#application/ledger/record-trade.ts';
 import { UndoTrade } from '#application/ledger/undo-trade.ts';
 import { PutDocument } from '#application/ledger/put-document.ts';
@@ -103,12 +123,15 @@ import { OpenPhoto } from '#application/photos/open-photo.ts';
 import { UploadPhoto } from '#application/photos/upload-photo.ts';
 import type { ServerLog } from '#application/logging.ts';
 import type { ActivityLog, EventPublisher } from '#application/ports.ts';
+import type { CardReaderModelId } from '#domain/catalog/card-reader-models.ts';
 import type { Category } from '#domain/admin/log.ts';
 import { FileAccountStore } from '#infrastructure/accounts/auth-file.ts';
 import { AdminFile } from '#infrastructure/admin/admin-file.ts';
 import { FileSecret } from '#infrastructure/admin/file-secret.ts';
 import { SmtpMailer } from '#infrastructure/alerts/smtp-mailer.ts';
+import { TcgdexCardDatabase } from '#infrastructure/catalog/tcgdex.ts';
 import { MemoryAlertHistory } from '#infrastructure/memory/alerts.ts';
+import { MemoryJapaneseIndexStore, MemorySealedIndexStore } from '#infrastructure/memory/catalog.ts';
 import { NodeDiskUsage, NodeRuntime } from '#infrastructure/admin/node-server.ts';
 import { FileOffsiteRecord, FileStatusFile } from '#infrastructure/admin/status-files.ts';
 import { ScryptHasher } from '#infrastructure/accounts/scrypt-hasher.ts';
@@ -136,6 +159,12 @@ import type { PhotoFiles } from '#infrastructure/photos/photo-files.ts';
 import { NodeScheduler } from '#infrastructure/node-scheduler.ts';
 import { RandomHexIds, RandomShortIds } from '#infrastructure/random-ids.ts';
 import { SystemClock } from '#infrastructure/system-clock.ts';
+import type { OpenTradeDeps } from '#application/open-trades/deps.ts';
+import { DiscardOpenTrade } from '#application/open-trades/discard-open-trade.ts';
+import { ListOpenTrades } from '#application/open-trades/list-open-trades.ts';
+import { SaveOpenTrade } from '#application/open-trades/save-open-trade.ts';
+import { FileOpenTradeShelf } from '#infrastructure/open-trades/open-trade-file.ts';
+import { LocalOpenTradeNews } from '#infrastructure/open-trades/local-news.ts';
 import { accountRoutes } from '#presentation/accounts/routes.ts';
 import { adminRoutes } from '#presentation/admin/routes.ts';
 import { alertRoutes } from '#presentation/alerts/routes.ts';
@@ -145,6 +174,7 @@ import { GuestCardFeed } from '#presentation/guests/feed.ts';
 import { guestRoutes } from '#presentation/guests/routes.ts';
 import type { CallerResolver } from '#presentation/http/caller.ts';
 import { combine, type Router } from '#presentation/http/router.ts';
+import { openTradeRoutes } from '#presentation/open-trades/routes.ts';
 import { ledgerRoutes } from '#presentation/ledger/routes.ts';
 import { photoRoutes } from '#presentation/photos/routes.ts';
 import { type AppOptions, createExpressApp, type LayeredContext, type LayeredRoutes } from '../server/app.ts';
@@ -166,10 +196,9 @@ const jobLog = (log: ServerLog, category: Category): JobLog => ({
   error: (message, details) => log.error(category, message, details ? { ...details } : undefined),
 });
 
-/** The ledger slice over the JSON store, as HTTP routes relative to /api. */
-export function composeLedgerRoutes(store: Store, identify: CallerResolver, activity: ActivityLog, events: LocalEventBus): Router {
+function ledgerDeps(store: Store, activity: ActivityLog, events: LocalEventBus): LedgerDeps {
   const unitOfWork = new StoreUnitOfWork(store);
-  const deps: LedgerDeps = {
+  return {
     cards: new JsonCardRepository(unitOfWork),
     binders: new JsonBinderRepository(unitOfWork),
     settings: new JsonSettingRepository(unitOfWork),
@@ -179,6 +208,16 @@ export function composeLedgerRoutes(store: Store, identify: CallerResolver, acti
     unitOfWork,
     activity,
   };
+}
+
+/** Housekeeping on the ledger that runs when the server starts. */
+export function createLedgerUpkeep(o: { readonly store: Store; readonly log: ServerLog; readonly events: LocalEventBus }) {
+  return { takeSoldCardsOut: new TakeSoldCardsOutOfBinders(ledgerDeps(o.store, activityLog(o.log, 'app'), o.events)) };
+}
+
+/** The ledger slice over the JSON store, as HTTP routes relative to /api. */
+export function composeLedgerRoutes(store: Store, identify: CallerResolver, activity: ActivityLog, events: LocalEventBus, discardOpenTrade?: Pick<DiscardOpenTrade, 'execute'>): Router {
+  const deps = ledgerDeps(store, activity, events);
   return ledgerRoutes({
     identify,
     readLedger: new ReadLedger(deps),
@@ -187,9 +226,11 @@ export function composeLedgerRoutes(store: Store, identify: CallerResolver, acti
     deleteDocument: new DeleteDocument(deps),
     changePriceEntries: new ChangePriceEntries(deps),
     arrangeBinder: new ArrangeBinder(deps),
+    deleteBinder: new DeleteBinder(deps),
     placeCards: new PlaceCards(deps),
     recordTrade: new RecordTrade(deps),
     undoTrade: new UndoTrade(deps),
+    discardOpenTrade,
   });
 }
 
@@ -342,6 +383,26 @@ export function createGuests(o: CreateGuestsOptions) {
 
 export type Guests = ReturnType<typeof createGuests>;
 
+export interface CreateOpenTradesOptions {
+  readonly dataDir: string;
+  readonly log?: ServerLog | undefined;
+  readonly now?: (() => Date) | undefined;
+}
+
+/** Open trades over open-trades.json in the data directory. */
+export function createOpenTrades(o: CreateOpenTradesOptions) {
+  const log = o.log ?? quietLogger();
+  const deps: OpenTradeDeps = {
+    shelf: new FileOpenTradeShelf({ dataDir: o.dataDir, onDamaged: (message) => log.error('app', message) }),
+    news: new LocalOpenTradeNews(),
+    clock: { now: o.now ?? (() => new Date()) },
+    activity: activityLog(log, 'app'),
+  };
+  return { list: new ListOpenTrades(deps), save: new SaveOpenTrade(deps), discard: new DiscardOpenTrade(deps), news: deps.news };
+}
+
+export type OpenTrades = ReturnType<typeof createOpenTrades>;
+
 /** The daily price update as new cards and chosen matches use it; read when used, as it may be made after them. */
 const cardPricing = (updater: () => PriceUpdater | undefined): CardPricing => ({
   canPriceNow: () => {
@@ -360,6 +421,14 @@ export interface CreateCardLookupsOptions {
   readonly database: CardDatabase;
   /** TCGplayer's own catalog (tcgcsv.com), which master sets are checked against. */
   readonly tcgcsv?: TcgplayerCatalog | undefined;
+  /** TCGplayer's Japanese catalog (category 85); without it there are no Japanese lookups. */
+  readonly tcgcsvJapanese?: TcgplayerCatalog | undefined;
+  /** TCGdex's Japanese catalog, for Japanese cards' illustrators (made if omitted). */
+  readonly japaneseDatabase?: CardDatabase | undefined;
+  /** Where the Japanese card index is kept (in memory if omitted). */
+  readonly japaneseIndex?: JapaneseIndexStore | undefined;
+  /** Where the sealed product indexes are kept (in memory if omitted). */
+  readonly sealedIndex?: ((language: 'en' | 'ja') => SealedIndexStore) | undefined;
   /**
    * The daily price update, which prices new cards and any card looked up; read when it's used, as
    * the update is made after these (it fills cards' details with them).
@@ -386,7 +455,12 @@ export function createCardLookups(o: CreateCardLookupsOptions) {
     database: o.database,
     tcgplayer: o.tcgcsv ?? null,
     pricing: cardPricing(updater),
-    anyCardPricing: { price: (card) => new TodaysPrices(updater()).price(card), warm: (card) => new TodaysPrices(updater()).warm(card) },
+    anyCardPricing: { price: (card) => new TodaysPrices(updater()).price(card), warm: (card) => new TodaysPrices(updater()).warm(card), rates: () => new TodaysPrices(updater()).rates() },
+    japanese: o.tcgcsvJapanese ? { tcgplayer: o.tcgcsvJapanese, database: o.japaneseDatabase ?? new TcgdexCardDatabase({ language: 'ja' }), catalog: new JapaneseCatalog(), store: o.japaneseIndex ?? new MemoryJapaneseIndexStore() } : null,
+    sealedIndexes: {
+      en: o.tcgcsv ? { tcgplayer: o.tcgcsv, index: new SealedIndex(), store: o.sealedIndex?.('en') ?? new MemorySealedIndexStore() } : null,
+      ja: o.tcgcsvJapanese ? { tcgplayer: o.tcgcsvJapanese, index: new SealedIndex(), store: o.sealedIndex?.('ja') ?? new MemorySealedIndexStore() } : null,
+    },
     cards: new JsonCardRepository(unitOfWork),
     binders: new JsonBinderRepository(unitOfWork),
     settings: new JsonSettingRepository(unitOfWork),
@@ -405,6 +479,8 @@ export function createCardLookups(o: CreateCardLookupsOptions) {
   const backfill = new BackfillDetails({ ...deps, fillEvery: fillEveryCard });
   const autofillCard = new AutofillCard({ ...deps, fillCard });
   const watchNewCards = new WatchNewCards({ ...deps, autofill: autofillCard, backfill }, { backfillAfterMs: o.backfillAfterMs === undefined ? 60_000 : o.backfillAfterMs });
+  const refreshJapaneseCatalog = new RefreshJapaneseCatalog({ ...deps, afterFirstBuild: () => void backfill.execute().catch(() => undefined) });
+  const refreshSealedIndexes = (['en', 'ja'] as const).filter((l) => deps.sealedIndexes[l]).map((language) => new RefreshSealedIndex({ ...deps, language }));
   return {
     lookUpCard: new LookUpCard(deps),
     fillCard,
@@ -413,16 +489,27 @@ export function createCardLookups(o: CreateCardLookupsOptions) {
     backfill,
     autofillCard,
     watchNewCards,
+    /** Builds and refreshes the Japanese card index; started by main.ts. */
+    refreshJapaneseCatalog,
+    /** Build and refresh the sealed product indexes; started by main.ts. */
+    refreshSealedIndexes,
     searchAnyCard: new SearchAnyCard(deps),
+    searchCardsInSets: new SearchCardsInSets(deps),
+    listCardSets: new ListCardSets(deps),
     showAnyCard: new ShowAnyCard(deps),
     showAnyCardDetails: new ShowAnyCardDetails(deps),
     listMasterSetSets: new ListMasterSetSets(deps),
     previewMasterSet: new PreviewMasterSet(deps),
     createMasterSet: new CreateMasterSet(deps),
+    listSealedSets: new ListSealedSets(deps),
+    searchSealedProducts: new SearchSealedProducts(deps),
+    searchAllSealedProducts: new SearchAllSealedProducts(deps),
     /** The server is stopping: no further cards are filled in, by the watch or by Fill in missing details. */
     stop: () => {
       watchNewCards.stop();
       fillEveryCard.stop();
+      refreshJapaneseCatalog.stop();
+      for (const r of refreshSealedIndexes) r.stop();
     },
   };
 }
@@ -468,6 +555,24 @@ export interface CreateAdminOptions {
   readonly security?: Security | undefined;
   readonly updater?: PriceUpdater | undefined;
   readonly pricecharting?: { readonly token: TokenVault; readonly api: PriceCharting } | undefined;
+  readonly cardReader?: CardReaderOptions | undefined;
+}
+
+/** Reading scanned cards with Claude: the Anthropic API key, the API client, today's count of readings, the model and the server's default daily limit. */
+export interface CardReaderOptions {
+  readonly key: TokenVault;
+  readonly api: CardPhotoReader & AnthropicAccount;
+  readonly counter: PhotoReadCounter;
+  /** CARD_READER_MODEL: the model until an administrator saves one under Administration → Scan. */
+  readonly defaultModel: CardReaderModelId;
+  /** CARD_READER_DAILY_LIMIT: the daily limit until an administrator saves one under Administration → Scan. */
+  readonly defaultLimit: number;
+}
+
+/** Reading a scanned card's photo with Claude, as the Scan routes use it. */
+function createCardPhotoReader(o: CardReaderOptions, config: AdminSettingsStore, log: ServerLog, now: () => Date) {
+  const deps = { key: o.key, reader: o.api, counter: o.counter, clock: { now }, log: activityLog(log, 'app'), settings: config, defaultLimit: o.defaultLimit, defaultModel: o.defaultModel };
+  return { read: new ReadCardPhoto(deps), show: new ShowPhotoReader(deps) };
 }
 
 /** Administration's overview, price settings and PriceCharting token, problems, logs and status file, and the pages' error reports. */
@@ -488,6 +593,7 @@ export function createAdmin(o: CreateAdminOptions) {
     prices: o.updater ? priceUpdates(o.updater) : null,
     priceRecord: new StorePriceUpdateRecord(o.store),
     pricecharting: o.pricecharting ? { token: o.pricecharting.token, account: priceChartingAccount(o.pricecharting.api) } : null,
+    cardReader: o.cardReader ? { key: o.cardReader.key, account: o.cardReader.api, counter: o.cardReader.counter, defaultModel: o.cardReader.defaultModel, defaultLimit: o.cardReader.defaultLimit } : null,
   };
   const checks = new OverviewChecks(deps);
   return {
@@ -496,8 +602,15 @@ export function createAdmin(o: CreateAdminOptions) {
     readPriceSettings: new ReadPriceSettings(deps),
     changePriceSchedule: new ChangePriceSchedule(deps),
     changePriceMethod: new ChangePriceMethod(deps),
+    readPriceRounding: new ReadPriceRounding(deps),
+    changePriceRounding: new ChangePriceRounding(deps),
     savePriceChartingToken: new SavePriceChartingToken(deps),
     removePriceChartingToken: new RemovePriceChartingToken(deps),
+    readCardReaderSettings: new ReadCardReaderSettings(deps),
+    changeCardReaderLimit: new ChangeCardReaderLimit(deps),
+    changeCardReaderModel: new ChangeCardReaderModel(deps),
+    saveAnthropicKey: new SaveAnthropicKey(deps),
+    removeAnthropicKey: new RemoveAnthropicKey(deps),
     listProblems: new ListProblems(deps),
     markProblemsSeen: new MarkProblemsSeen(deps),
     searchLogs: new SearchLogs(deps),
@@ -562,44 +675,54 @@ export interface CreateAppOptions extends Omit<AppOptions, 'layeredRoutes' | 'ba
   readonly config?: AdminSettingsStore | undefined;
   /** BINDER_PASSWORD, for the check that it no longer opens the admin account. */
   readonly envPassword?: string | undefined;
+  /** Claude reading scanned cards' photos; without it Scan never sends a photo anywhere. */
+  readonly cardReader?: CardReaderOptions | undefined;
   /** Card details, Any card and master sets; made from `cardDatabase` if omitted. */
   readonly cardLookups?: CardLookups | undefined;
   /** The card database (TCGdex); without it (CARD_LOOKUPS=off) the lookup routes answer 503. */
   readonly cardDatabase?: CardDatabase | undefined;
   /** TCGplayer's own catalog (tcgcsv.com), which master sets are checked against. */
   readonly tcgcsv?: TcgplayerCatalog | undefined;
+  /** TCGplayer's Japanese catalog (category 85), for Japanese lookups. */
+  readonly tcgcsvJapanese?: TcgplayerCatalog | undefined;
   /** Price watches and alert emails; made with the app password in <data>/secrets if omitted. */
   readonly alerts?: Alerts | undefined;
+  /** Open trades; made over open-trades.json in the data directory if omitted. */
+  readonly openTrades?: OpenTrades | undefined;
 }
 
 /** The whole app: the layered slices plugged into the Express server that still hosts the rest. */
 export function createApp(options: CreateAppOptions) {
-  const { events = new LocalEventBus(), accounts, guests, config: given, envPassword, cardLookups: givenLookups, cardDatabase, tcgcsv, alerts: givenAlerts, ...rest } = options;
+  const { events = new LocalEventBus(), accounts, guests, config: given, envPassword, cardLookups: givenLookups, cardDatabase, tcgcsv, tcgcsvJapanese, alerts: givenAlerts, openTrades: givenOpenTrades, cardReader, ...rest } = options;
   const log = options.log ?? quietLogger();
   const config = given ?? new AdminFile(options.store.dataDir);
   const now = options.now ?? (() => new Date());
   const backups = options.backups ?? createBackups({ store: options.store, assets: options.assets, config, log, now });
-  const lookups = givenLookups ?? (cardDatabase ? createCardLookups({ store: options.store, database: cardDatabase, tcgcsv, updater: () => options.updater, log, events, now }) : null);
+  const lookups = givenLookups ?? (cardDatabase ? createCardLookups({ store: options.store, database: cardDatabase, tcgcsv, tcgcsvJapanese, updater: () => options.updater, log, events, now }) : null);
   const alerts = givenAlerts ?? createAlerts({ store: options.store, config, password: new FileSecret(`${options.store.dataDir}/secrets`, 'gmail-app-password'), log, events, now });
-  const admin = createAdmin({ store: options.store, assets: options.assets, config, log, now, backups, accounts, envPassword, security: options.security, updater: options.updater, pricecharting: options.pricecharting });
+  const openTrades = givenOpenTrades ?? createOpenTrades({ dataDir: options.store.dataDir, log, now });
+  const admin = createAdmin({ store: options.store, assets: options.assets, config, log, now, backups, accounts, envPassword, security: options.security, updater: options.updater, pricecharting: options.pricecharting, cardReader });
+  // Reading photos goes with the card lookups: without them (CARD_LOOKUPS=off) there's nothing to search afterwards.
+  const photoReader = cardReader && lookups ? createCardPhotoReader(cardReader, config, log, now) : null;
   const layeredRoutes = (c: LayeredContext): LayeredRoutes => {
     const photos = photoRoutes({ identify: c.identify, ...backups });
     return {
       api: combine(
         accountRoutes({ identify: c.identity, client: c.client, accounts: accounts ?? null }),
         guestRoutes({ identify: c.identify, guest: c.guest, client: c.client, streams: c.streams, guests: guests ?? null }),
-        composeLedgerRoutes(options.store, c.identify, activityLog(log, 'app'), events),
+        composeLedgerRoutes(options.store, c.identify, activityLog(log, 'app'), events, openTrades.discard),
+        openTradeRoutes({ identify: c.identify, ...openTrades }),
         photos.api,
         backupRoutes({ identify: c.identify, ...backups }),
         adminRoutes({ identify: c.identify, identity: c.identity, client: c.client, guest: guests ? c.guest : null, trustsProxy: !!options.trustProxy, ...admin }),
-        catalogRoutes({ identify: c.identify, catalog: lookups }),
+        catalogRoutes({ identify: c.identify, catalog: lookups, photoReader }),
         alertRoutes({ identify: c.identify, ...alerts }),
       ),
       root: photos.root,
     };
   };
   const people = { identifyCaller: accounts?.identifyCaller ?? new IdentifyLocalOwner(), identifyGuest: guests?.identify ?? null };
-  const app = createExpressApp({ ...rest, log, now, backups, people, layeredRoutes });
+  const app = createExpressApp({ ...rest, log, now, backups, people, layeredRoutes, openTradeNews: openTrades.news });
   // status.txt for the server's nightly job (main.ts writes it every five minutes).
   return Object.assign(app, { writeStatusFile: () => admin.writeStatusFile.execute() });
 }

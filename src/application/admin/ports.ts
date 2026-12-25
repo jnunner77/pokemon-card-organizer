@@ -34,6 +34,12 @@ export interface PriceChartingAccount {
   usage(): unknown;
 }
 
+/** Anthropic's API, as Administration uses it. */
+export interface AnthropicAccount {
+  /** One free call with this key: whether Anthropic accepts it. */
+  check(key: string): Promise<TokenCheck>;
+}
+
 /** The daily price update's schedule as it applies it. */
 export interface PriceUpdateSchedule {
   readonly enabled: boolean;

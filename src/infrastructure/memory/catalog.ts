@@ -1,6 +1,9 @@
-import { type AnyCardPrices, type AnyCardPricing, type AnyCardToPrice, type CardChange, type CardChanges, type CardDatabase, type CardPricing, type Scheduler, SourceUnavailable, type TcgplayerCatalog } from '#application/catalog/ports.ts';
+import { type AnyCardPrices, type AnyCardPricing, type AnyCardToPrice, type CardChange, type CardChanges, type CardDatabase, type CardPhotoReader, type CardPricing, type JapaneseIndexStore, type PhotoReadAnswer, type PhotoReadCounter, type Scheduler, type SealedIndexStore, SourceUnavailable, type TcgplayerCatalog } from '#application/catalog/ports.ts';
 import type { TcgdexBrief, TcgdexCard, TcgdexSet, TcgdexSetBrief } from '#domain/catalog/tcgdex.ts';
-import type { TcgGroup, TcgGroupContents } from '#domain/catalog/tcgplayer.ts';
+import type { JapaneseIndexData } from '#domain/catalog/japanese.ts';
+import type { ReadsToday } from '#domain/catalog/photo-reads.ts';
+import type { SealedIndexData } from '#domain/catalog/sealed-products.ts';
+import type { TcgGroup, TcgGroupContents, TcgProduct } from '#domain/catalog/tcgplayer.ts';
 import type { Fields } from '#domain/ledger/document.ts';
 import { list, setFrom, tcgdexPaths } from '../catalog/tcgdex.ts';
 
@@ -48,6 +51,10 @@ export class MemoryCardDatabase implements CardDatabase {
     return list<TcgdexSetBrief>(this.#answer(tcgdexPaths.setsNamed(name)));
   }
 
+  async setsWithCode(code: string): Promise<readonly TcgdexSetBrief[]> {
+    return list<TcgdexSetBrief>(this.#answer(tcgdexPaths.setsWithCode(code)));
+  }
+
   async pocketSets(): Promise<ReadonlySet<string>> {
     try {
       const serie = this.#answer(tcgdexPaths.pocketSets()) as { sets?: unknown } | null;
@@ -76,6 +83,10 @@ export class MemoryTcgplayerCatalog implements TcgplayerCatalog {
   resets = 0;
   /** How many times the list of sets was asked for. */
   lists = 0;
+  /** How many times a set's products were asked for alone. */
+  productLists = 0;
+  /** The sets whose products were asked for alone, in order. */
+  readonly productsAsked: number[] = [];
 
   constructor(groups: readonly TcgGroup[], contents: ReadonlyMap<number, TcgGroupContents>) {
     this.#groups = groups;
@@ -95,6 +106,49 @@ export class MemoryTcgplayerCatalog implements TcgplayerCatalog {
   async group(groupId: number): Promise<TcgGroupContents> {
     if (this.down) throw new SourceUnavailable('tcgcsv.com answered 503', 503);
     return this.#contents.get(groupId) ?? { products: [], prices: [] };
+  }
+
+  async products(groupId: number): Promise<readonly TcgProduct[]> {
+    if (this.down) throw new SourceUnavailable('tcgcsv.com answered 503', 503);
+    this.productLists++;
+    this.productsAsked.push(groupId);
+    return this.#contents.get(groupId)?.products ?? [];
+  }
+}
+
+/** The Japanese card index's saved copy in memory. */
+export class MemoryJapaneseIndexStore implements JapaneseIndexStore {
+  saved: JapaneseIndexData | null = null;
+  saves = 0;
+  /** Set to fail loading, as with an unreadable file. */
+  failLoad = false;
+
+  async load(): Promise<JapaneseIndexData | null> {
+    if (this.failLoad) throw new Error('japanese-cards.json is damaged');
+    return this.saved ? structuredClone(this.saved) : null;
+  }
+
+  async save(data: JapaneseIndexData): Promise<void> {
+    this.saves++;
+    this.saved = structuredClone(data);
+  }
+}
+
+/** A sealed product index's saved copy in memory. */
+export class MemorySealedIndexStore implements SealedIndexStore {
+  saved: SealedIndexData | null = null;
+  saves = 0;
+  /** Set to fail loading, as with an unreadable file. */
+  failLoad = false;
+
+  async load(): Promise<SealedIndexData | null> {
+    if (this.failLoad) throw new Error('sealed-products.json is damaged');
+    return this.saved ? structuredClone(this.saved) : null;
+  }
+
+  async save(data: SealedIndexData): Promise<void> {
+    this.saves++;
+    this.saved = structuredClone(data);
   }
 }
 
@@ -189,6 +243,10 @@ export class MemoryAnyCardPricing implements AnyCardPricing {
     if (this.warmFails) throw new SourceUnavailable('TCGplayer did not answer');
   }
 
+  rates(): { readonly usd: number } {
+    return { usd: 1.37 };
+  }
+
   async price(card: AnyCardToPrice): Promise<AnyCardPrices> {
     this.asked.push(card);
     return {
@@ -199,5 +257,31 @@ export class MemoryAnyCardPricing implements AnyCardPricing {
       rates: { usd: 1.37 },
       notes: [],
     };
+  }
+}
+
+/** Today's count of readings with Claude, in memory. */
+export class MemoryReadCounter implements PhotoReadCounter {
+  saved: ReadsToday | null = null;
+
+  load(): ReadsToday | null {
+    return this.saved;
+  }
+
+  save(reads: ReadsToday): void {
+    this.saved = reads;
+  }
+}
+
+/** Claude in memory: answers with `answer`, or fails with `failure`; notes what it was asked. */
+export class FakeCardPhotoReader implements CardPhotoReader {
+  answer: PhotoReadAnswer = { outcome: 'read', raw: { name: 'Pikachu', setCode: 'SVI', number: '063/198', language: 'en' } };
+  failure: Error | null = null;
+  readonly asked: { readonly bytes: Uint8Array; readonly key: string; readonly model: string }[] = [];
+
+  async read(jpeg: Uint8Array, key: string, model: string): Promise<PhotoReadAnswer> {
+    this.asked.push({ bytes: jpeg, key, model });
+    if (this.failure) throw this.failure;
+    return this.answer;
   }
 }

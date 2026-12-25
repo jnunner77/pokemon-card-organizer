@@ -1,4 +1,4 @@
-import type { AdminSettingsStore, DiskUsage, OffsiteRecord, PriceChartingAccount, PriceUpdateRecord, PriceUpdates, PriceUpdateSchedule, SecurityWatch, ServerRuntime, StatusFile, TokenCheck, TokenVault } from '#application/admin/ports.ts';
+import type { AdminSettingsStore, AnthropicAccount, DiskUsage, OffsiteRecord, PriceChartingAccount, PriceUpdateRecord, PriceUpdates, PriceUpdateSchedule, SecurityWatch, ServerRuntime, StatusFile, TokenCheck, TokenVault } from '#application/admin/ports.ts';
 import type { LastPriceRun, PriceRunProblem, SecuritySummary } from '#domain/admin/checks.ts';
 import type { OffsiteCopy } from '#domain/admin/offsite.ts';
 import type { TokenState } from '#domain/admin/pricecharting-token.ts';
@@ -130,5 +130,16 @@ export class MemoryOffsiteRecord implements OffsiteRecord {
 export class FixedRuntime implements ServerRuntime {
   info(): { readonly node: string; readonly uptimeSeconds: number; readonly startedAt: Date } {
     return { node: 'v22.18.0', uptimeSeconds: 5400, startedAt: new Date('2026-10-18T10:30:00.000Z') };
+  }
+}
+
+/** Anthropic accepting the keys in `known`, refusing others; `failure` makes every check fail. */
+export class FakeAnthropicAccount implements AnthropicAccount {
+  readonly known = new Set<string>();
+  failure: string | null = null;
+
+  async check(key: string): Promise<TokenCheck> {
+    if (this.failure !== null) return { outcome: 'failed', message: this.failure };
+    return this.known.has(key) ? { outcome: 'accepted' } : { outcome: 'refused' };
   }
 }

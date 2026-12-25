@@ -3,16 +3,20 @@ import { MAX_PHOTO_BYTES } from '#domain/photos/photo.ts';
 import type { AdminSettingsStore as Config } from '#application/admin/ports.ts';
 import type { FillCardDetails } from '#application/catalog/fill-card-details.ts';
 import { checkIdentity } from '#domain/cards/attention.ts';
+import { isSealed } from '#domain/cards/sealed.ts';
+import { sealedMarketUsd } from '#domain/catalog/sealed-products.ts';
 import type { DetailsStatus } from '#domain/catalog/details.ts';
+import { catalogLanguage, japaneseProductOf, matchLanguage } from '#domain/catalog/japanese.ts';
 import type { ServerLog as Logger } from '#application/logging.ts';
 import { quietLogger } from '#infrastructure/logging/logger.ts';
-import { type BlendSettings, blend } from '../blend.ts';
+import { type BlendSettings, type PricePreference, blend } from '../blend.ts';
 import { safely } from '../recover.ts';
 import type { Doc } from '../schema.ts';
 import type { Store } from '#infrastructure/json-store/store.ts';
+import { withoutStamps } from '#domain/catalog/printings.ts';
 import { Catalog, type CatalogQuote } from './catalog.ts';
-import { catalogMismatch, chooseMatch, detailsFromProduct, norm, otherBall, otherPrinting, searchQuery, variantFromProduct, type CardForMatch, type MatchResult } from './match.ts';
-import { type PcProduct, type PriceCharting, type PriceGuide, gradedPrice, oldAddress, quoteOf } from './pricecharting.ts';
+import { catalogMismatch, chooseMatch, detailsFromProduct, norm, otherBall, otherPrinting, languageOf, searchQuery, variantFromProduct, type CardForMatch, type MatchResult } from './match.ts';
+import { type PcProduct, type PriceCharting, type PriceGuide, gradedPrice, oldAddress, pcUrl, quoteOf, sealedCandidates } from './pricecharting.ts';
 import { type TcgCsv, type TcgCsvCard, type TcgCsvQuote } from './tcgcsv.ts';
 import { type Candidate, type Fetcher, ProductGone, type Quote, Refused, type Source, SourceError, get, exchangeRates, tcgImage } from './sources.ts';
 import { NO_PRICE } from '#domain/cards/attention.ts';
@@ -83,6 +87,11 @@ export interface UpdaterOptions {
   catalog?: Catalog | undefined;
   /** TCGplayer's own catalog (tcgcsv.ts), for what TCGdex doesn't have. */
   tcgcsv?: TcgCsv | undefined;
+  /**
+   * The same for Japanese cards: tcgcsv.com's Japanese catalog (category 85). Without it,
+   * Japanese cards get nothing from TCGplayer's catalog.
+   */
+  tcgcsvJapanese?: TcgCsv | undefined;
   /** PriceCharting's API (pricecharting.ts); without it, or without its token, PriceCharting isn't asked. */
   pricecharting?: PriceCharting | undefined;
   /** How long a run may go without finishing a card before it's flagged as stalled. */
@@ -116,9 +125,10 @@ export function repriced<E extends { amount: number; usd?: number | null; where?
   quotes: Partial<Record<PriceSource, number>>,
   method: BlendSettings,
   why: string,
+  prefer: PricePreference | null = null,
 ): E | null {
   const rate = Number(e.usd) > 0 ? e.amount / Number(e.usd) : null;
-  const p = blend().price(quotes, method);
+  const p = blend().price(quotes, method, prefer);
   if (!p || !rate) return null;
   return { ...e, quotes, usd: p.usd, where: p.where, amount: round2(p.usd * rate), note: `Daily update · ${p.summary} at ${rate.toFixed(4)} (${why})` };
 }
@@ -161,6 +171,8 @@ interface PriceEntry {
   /** A graded card's price: the PriceCharting grade it is ("PSA 10", "Grade 9"). */
   grade?: string | null;
 }
+/** Whether the card's price is TCGplayer's alone when it has one (pricing.prefer). */
+const preferOf = (c: { pricing?: { prefer?: string | null } | null }): PricePreference | null => (c.pricing?.prefer === 'tcgplayer' ? 'tcgplayer' : null);
 interface Link {
   source: Source | 'none' | 'off';
   id?: string | null;
@@ -172,9 +184,13 @@ interface Link {
   imageUrl?: string | null;
   checkedAt?: string | null;
   error?: string | null;
+  /** A sealed item's TCGplayer set (tcgcsv group), whose prices hold its product's. */
+  groupId?: number | null;
   candidates?: Candidate[] | null;
   /** The card's product on the other site; the higher of the two sites' prices is logged. */
   pair?: Pair | null;
+  /** The person chose TCGplayer's price alone for this card (when it has one that day; else the ledger's method). */
+  prefer?: PricePreference | null;
   /** The card's TCGdex id as last priced (catalog.ts). */
   catalog?: { tcgdexId?: string | null } | null;
 }
@@ -193,6 +209,8 @@ interface Pair {
   off?: boolean | null;
   checkedAt?: string | null;
   error?: string | null;
+  /** PriceCharting was looked for without the stamp every copy of the card has (chooseMatch). */
+  stampRead?: boolean | null;
 }
 
 /** Part of the error a card keeps while its site has no price for it (a person should pick another product). */
@@ -213,6 +231,8 @@ export type CardOutcome = 'updated' | 'needsMatch' | 'noPrice' | 'noPicture' | '
 export type RunScope = 'all' | 'prices' | 'pictures';
 const RUN_NAME: Record<RunScope, string> = { all: 'price update', prices: 'price update', pictures: 'picture update' };
 const runName = (scope: unknown) => RUN_NAME[(scope as RunScope) in RUN_NAME ? (scope as RunScope) : 'all'];
+/** The run's progress (done, current card) is saved at most this often while it runs. */
+const PROGRESS_SAVE_MS = 15_000;
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 const zeroCounts = (): Record<CardOutcome, number> => ({ updated: 0, needsMatch: 0, noPrice: 0, noPicture: 0, failed: 0, skipped: 0, off: 0 });
 
@@ -305,6 +325,10 @@ function tcgcsvProduct(q: TcgCsvQuote | null): Candidate | null {
 /** The card's TCGdex id as kept on its link (catalog.ts). */
 const catalogOf = (q: CatalogQuote) => ({ tcgdexId: q.tcgdexId });
 const blank = (v: unknown) => v == null || String(v).trim() === '';
+/** The card's Variant names a stamp every copy of the card has, so PriceCharting is matched without it too. */
+const namesEveryCopyStamp = (card: CardForMatch, cat: CatalogQuote | null) => !!cat && withoutStamps(card.variant, cat.everyCopyStamps) !== String(card.variant ?? '');
+/** PriceCharting searched at `at` for the card, with no certain match. */
+const notOnPriceCharting = (card: CardForMatch, cat: CatalogQuote | null, at: string): Pair => ({ source: 'pricecharting', id: null, checkedAt: at, ...(namesEveryCopyStamp(card, cat) ? { stampRead: true } : {}) });
 
 export class PriceUpdater {
   private readonly store: Store;
@@ -323,6 +347,7 @@ export class PriceUpdater {
   private readonly details?: Pick<FillCardDetails, 'execute'>;
   private readonly catalog?: Catalog;
   private readonly tcgcsv?: TcgCsv;
+  private readonly tcgcsvJapanese?: TcgCsv;
   private readonly pc?: PriceCharting;
   private readonly afterPrices?: () => unknown;
   /** During a run: each site's failures in a row, and the sites left alone for the rest of it (with why). */
@@ -333,6 +358,11 @@ export class PriceUpdater {
   private readonly stallMs: number;
   /** During a run: when the last card started, what it's doing now, and whether it's been flagged as stalled. */
   private progressAt = 0;
+  /** During a run: the progress to show (saved at most every PROGRESS_SAVE_MS (progress held back by that is written on the watchdog's next tick), and always before the run ends or is flagged) and when it was last saved. */
+  private shownAt = 0;
+  /** During a run: progress the throttle held back, written by the watchdog's next tick. */
+  private unsaved = false;
+  private shown: { done: number; current: { card: string; since: string } | null } | null = null;
   private step: string | null = null;
   private stalled = false;
   private counts: Record<CardOutcome, number> | null = null;
@@ -349,13 +379,14 @@ export class PriceUpdater {
     // A short breath between cards: each source keeps its own pace (PriceCharting 1.25 s between
     // calls, tcgcsv.com ¼ s), and the price guide spares most
     // PriceCharting calls.
-    this.delayMs = o.delayMs ?? 250;
+    this.delayMs = o.delayMs ?? 1000;
     this.log = o.log ?? quietLogger();
     this.config = o.config;
     this.breakerAfter = o.breakerAfter ?? 5;
     this.details = o.details;
     this.catalog = o.catalog;
     this.tcgcsv = o.tcgcsv;
+    this.tcgcsvJapanese = o.tcgcsvJapanese;
     this.pc = o.pricecharting;
     this.stallMs = o.stallMs ?? 10 * 60_000;
     if (o.afterPrices) this.afterPrices = o.afterPrices;
@@ -422,8 +453,11 @@ export class PriceUpdater {
 
   // ---- schedule --------------------------------------------------------------------
 
-  /** Check every few minutes; run once a day after `hour`, including a day missed while the server was off. */
-  startScheduler(everyMs = 10 * 60_000) {
+  /**
+   * Check every few minutes (the first time `firstMs` after the start, so a catch-up never begins
+   * while the host is still coming up); run once a day after `hour`, including a day missed while the server was off.
+   */
+  startScheduler(everyMs = 10 * 60_000, firstMs = 10 * 60_000) {
     const tick = () => {
       const sch = this.schedule();
       if (!sch.enabled || this.running || this.localHour() < sch.hour) return;
@@ -433,7 +467,7 @@ export class PriceUpdater {
     const guarded = () => safely(this.log, 'pricing', 'Checking whether the daily price update is due', tick);
     this.timer = setInterval(guarded, everyMs);
     this.timer.unref();
-    setTimeout(guarded, 30_000).unref();
+    setTimeout(guarded, firstMs).unref();
   }
 
   /**
@@ -491,9 +525,15 @@ export class PriceUpdater {
       .map((c) => c.id);
     this.setStatus({ running: true, startedAt, reason, scope, ...(scope === 'pictures' ? {} : { pricesStartedAt: startedAt }), done: 0, total: ids.length, current: null });
     this.progressAt = this.now().getTime();
+    this.shownAt = 0;
+    this.shown = null;
+    this.unsaved = false;
     this.stalled = false;
     this.step = scope === 'pictures' ? null : 'getting the exchange rate from the Bank of Canada';
-    const watchdog = (this.watchdog = setInterval(() => live() && safely(this.log, 'pricing', `Checking the ${name} for progress`, () => this.checkStall()), Math.min(30_000, Math.max(1000, this.stallMs / 4))));
+    const watchdog = (this.watchdog = setInterval(() => live() && safely(this.log, 'pricing', `Checking the ${name} for progress`, () => {
+      if (this.unsaved) this.saveProgress(false);
+      this.checkStall();
+    }), Math.min(30_000, Math.max(1000, this.stallMs / 4))));
     watchdog.unref();
     const { rate, rateDate } = scope === 'pictures' ? this.savedRate() : await this.rate();
     const counts = zeroCounts();
@@ -504,6 +544,7 @@ export class PriceUpdater {
     // A site that keeps failing (down, or refusing the token) is left alone for the rest of the run.
     this.catalog?.reset();
     this.tcgcsv?.reset();
+    this.tcgcsvJapanese?.reset();
     const run = (this.run = { streak: { pricecharting: 0, tcgplayer: 0 }, tripped: new Map<Source, string>(), scope, force, guide: null as PriceGuide | null });
     // PriceCharting's whole price guide in one call, instead of one call per card.
     if (scope !== 'pictures' && this.pc?.ready && !this.siteOut('pricecharting')) {
@@ -543,7 +584,8 @@ export class PriceUpdater {
           if (outcome === 'noPicture') errors.push({ card: label(card), error: 'No picture found in the card databases or on TCGplayer.' });
         }
         counts[outcome]++;
-        this.setStatus({ done: ++done });
+        ++done;
+        this.saveProgress(false, done);
         if (outcome !== 'skipped' && outcome !== 'off') {
           this.step = 'pausing between cards';
           await this.pause();
@@ -559,6 +601,9 @@ export class PriceUpdater {
     const summary: RunSummary = { reason, scope, date, startedAt, finishedAt: this.now().toISOString(), rate, rateDate, counts, errors: errors.slice(0, 30), ...(Object.keys(sitesOut).length ? { sitesOut } : {}) };
     // Stopped (or the server shutting down): stop() or shutdown() already wrote down how far it got.
     if (!live()) return { ...summary, ended: 'stopped', done, total: ids.length };
+    this.saveProgress(true);
+    this.shown = null;
+    this.unsaved = false;
     this.run = null;
     this.counts = null;
     const st = this.status();
@@ -581,14 +626,14 @@ export class PriceUpdater {
       // A price update is written as the day's update so the daily run doesn't start it again and
       // again; the banner says what happened.
       const failed: RunSummary = { ...summary, ended: 'failed', done, total: ids.length };
-      this.setStatus({ running: false, current: null, [scope === 'pictures' ? 'lastPictureRun' : 'lastRun']: failed, problem, history: this.withHistory(failed) });
+      this.setStatus({ running: false, done, current: null, [scope === 'pictures' ? 'lastPictureRun' : 'lastRun']: failed, problem, history: this.withHistory(failed) });
       this.step = null;
       return failed;
     }
     const prior = st.problem as RunProblem | null | undefined;
     // An earlier problem stays shown (until dismissed), saying that this update went through.
     const problem = prior && !prior.recoveredAt ? { ...prior, recoveredAt: summary.finishedAt } : (prior ?? null);
-    this.setStatus({ running: false, current: null, [scope === 'pictures' ? 'lastPictureRun' : 'lastRun']: summary, problem, history: this.withHistory(summary) });
+    this.setStatus({ running: false, done, current: null, [scope === 'pictures' ? 'lastPictureRun' : 'lastRun']: summary, problem, history: this.withHistory(summary) });
     this.step = null;
     const lvl = counts.failed ? 'warn' : 'info';
     if (scope === 'pictures') this.log[lvl]('pricing', `Picture update finished: ${counts.updated} pictured, ${counts.noPicture} without a picture, ${counts.failed} failed`, { ...counts });
@@ -608,16 +653,36 @@ export class PriceUpdater {
   /** A card started: progress, so the run isn't stalled (and if it had been, it moved on). */
   private progress(card: string) {
     this.progressAt = this.now().getTime();
-    const patch: Doc = { current: { card, since: this.now().toISOString() } };
+    this.shown = { done: this.shown?.done ?? (Number(this.status().done) || 0), current: { card, since: this.now().toISOString() } };
     if (this.stalled) {
       this.stalled = false;
       const p = this.status().problem as RunProblem | null | undefined;
       if (p?.kind === 'stalled' && p.startedAt === this.status().startedAt) {
-        patch.problem = { ...p, recoveredAt: this.now().toISOString(), message: `${p.message} It moved on by itself afterwards.` };
         this.log.info('pricing', `Price update moved on after stalling on ${p.card ?? 'a card'}`);
+        this.setStatus({ ...this.shown, problem: { ...p, recoveredAt: this.now().toISOString(), message: `${p.message} It moved on by itself afterwards.` } });
+        this.shownAt = this.now().getTime();
+        this.unsaved = false;
+        return;
       }
     }
-    this.setStatus(patch);
+    this.saveProgress(false);
+  }
+
+  /** Save the run's progress (done, current card) when `force`d or when it hasn't been saved for PROGRESS_SAVE_MS. */
+  private saveProgress(force: boolean, done?: number) {
+    // A skipped card (gone from the store) counts before any card has started: keep its count too.
+    if (!this.shown && done !== undefined) this.shown = { done, current: null };
+    const shown = this.shown;
+    if (!shown) return;
+    if (done !== undefined) shown.done = done;
+    const at = this.now().getTime();
+    if (!force && at - this.shownAt < PROGRESS_SAVE_MS) {
+      this.unsaved = true;
+      return;
+    }
+    this.shownAt = at;
+    this.setStatus({ done: shown.done, current: shown.current });
+    this.unsaved = false;
   }
 
   /**
@@ -629,6 +694,7 @@ export class PriceUpdater {
     if (!this.current || this.stalled) return null;
     const idleMs = this.now().getTime() - this.progressAt;
     if (idleMs < this.stallMs) return null;
+    this.saveProgress(true);
     const st = this.status();
     const done = Number(st.done) || 0;
     const total = Number(st.total) || 0;
@@ -659,6 +725,7 @@ export class PriceUpdater {
    */
   stop(by: string): boolean {
     if (!this.current) return false;
+    this.saveProgress(true);
     const st = this.status();
     const p = st.problem as RunProblem | null | undefined;
     const wasStalled = this.stalled && p?.kind === 'stalled' && p.startedAt === st.startedAt;
@@ -701,6 +768,7 @@ export class PriceUpdater {
   }
 
   private interrupted(why: string, graceful: boolean): RunProblem {
+    this.saveProgress(true);
     const st = this.status();
     const problem = this.problemFor('interrupted', st, why, graceful);
     this.endRun('interrupted');
@@ -753,6 +821,9 @@ export class PriceUpdater {
 
   /** End the running update now: its loop sees the change and ends without writing anything. */
   private endRun(ended: RunSummary['ended']) {
+    this.saveProgress(true);
+    this.shown = null;
+    this.unsaved = false;
     const st = this.status();
     const history = this.historyEntry(st, ended);
     this.gen++;
@@ -829,6 +900,7 @@ export class PriceUpdater {
     if (!card) return 'skipped';
     if (card.pricing?.source === 'off') return 'off';
     if (card.status === 'sold' || card.status === 'traded') return 'skipped';
+    if (isSealed(card)) return this.updateSealed(id, card, rate);
     const checkedAt = this.now().toISOString();
     const cat = await this.catalogQuote(card);
     // TCGplayer's own catalog, for a TCGplayer price, product, picture or details the databases lack.
@@ -845,7 +917,7 @@ export class PriceUpdater {
       const kept = keptPair(card.pricing?.pair);
       if (pairLinked(kept)) {
         // The product the person chose on the other site stands in until the main one is found (findPair).
-        this.store.update('cards', id, { pricing: { imageUrl: card.pricing?.imageUrl ?? null, catalog: card.pricing?.catalog ?? null, ...productOf(kept), candidates: null, error: null, pair: null } });
+        this.store.update('cards', id, { pricing: { imageUrl: card.pricing?.imageUrl ?? null, catalog: card.pricing?.catalog ?? null, prefer: card.pricing?.prefer ?? null, ...productOf(kept), candidates: null, error: null, pair: null } });
       } else {
         let found: Awaited<ReturnType<PriceUpdater['autoMatch']>> | null = null;
         try {
@@ -957,7 +1029,7 @@ export class PriceUpdater {
     if (graded) quotes = { pricecharting: graded.usd };
     // The day's price, by the chosen method (blend.ts): a blend of the sources by default, leaving
     // out one too far from PriceCharting's price. A graded card: PriceCharting's price for its grade.
-    const picked = graded ? null : blend().price(quotes, this.priceMethod());
+    const picked = graded ? null : blend().price(quotes, this.priceMethod(), preferOf(card));
     const best: { usd: number; where: string; summary: string } | null = graded
       ? { usd: graded.usd, where: SOURCE_NAME.pricecharting, summary: '' }
       : picked && { usd: picked.usd, where: picked.where, summary: picked.summary };
@@ -1052,6 +1124,151 @@ export class PriceUpdater {
   }
 
   /**
+   * A sealed item is priced at TCGplayer's market price for the product it was added with (its
+   * set's prices on tcgcsv.com) and, when the person chose one, at PriceCharting's price for its
+   * product there (its pair), combined by the price method as a card's are. It's never matched,
+   * so TCGdex and grades aren't asked. Either site failing alone leaves the other's price.
+   */
+  private async updateSealed(id: string, card: Card, rate?: number): Promise<CardOutcome> {
+    const checkedAt = this.now().toISOString();
+    const lang = languageOf(card.language);
+    const source = lang === 'english' ? this.tcgcsv : lang === 'japanese' ? this.tcgcsvJapanese : undefined;
+    const productId = card.pricing?.source === 'tcgplayer' ? card.pricing.id : null;
+    const groupId = card.pricing?.groupId;
+    const pair = card.pricing?.pair;
+    const pcLink = pair && pair.source === 'pricecharting' && pair.id && /^\d{1,12}$/.test(pair.id) && !pair.off ? { ...pair, id: pair.id } : null;
+    if (!source && !pcLink) {
+      this.patchLink(id, { error: `TCGplayer's ${lang === 'japanese' ? 'Japanese ' : ''}catalog isn't used on this server, so this item isn't priced.`, checkedAt });
+      return 'skipped';
+    }
+    if (!productId || !groupId) {
+      this.patchLink(id, { error: 'Not linked to a TCGplayer product: add it with Add sealed to price it.', checkedAt });
+      return 'skipped';
+    }
+    let tcgUsd: number | null = null;
+    let tcgError: string | null = null;
+    let tcgFailed = false;
+    if (source) {
+      try {
+        const s = await this.ask('tcgplayer', () => source.group(groupId));
+        tcgUsd = sealedMarketUsd(s.prices, Number(productId));
+        if (tcgUsd == null) tcgError = 'TCGplayer has no market price for this product today.';
+      } catch (err) {
+        tcgError = message(err);
+        tcgFailed = true;
+      }
+    } else {
+      tcgError = `TCGplayer's ${lang === 'japanese' ? 'Japanese ' : ''}catalog isn't used on this server, so this item isn't priced.`;
+      tcgFailed = true;
+    }
+    let pcProduct: PcProduct | null = null;
+    let pcError: string | null = null;
+    if (pcLink) {
+      const pc = this.pc;
+      if (!pc?.ready) pcError = NO_TOKEN;
+      else {
+        try {
+          pcProduct = this.run?.guide?.get(pcLink.id) ?? (await this.ask('pricecharting', () => pc.product(pcLink.id)));
+          if (pcProduct.usd == null) pcError = 'PriceCharting has no price for this product today.';
+        } catch (err) {
+          pcError = err instanceof ProductGone ? `PriceCharting has no product ${pcLink.id} any more. Choose another with Change PriceCharting product.` : message(err);
+        }
+      }
+    }
+    const pcUsd = pcProduct?.usd ?? null;
+    if (tcgFailed && pcUsd == null) {
+      // Re-read the card: a PriceCharting product removed or changed meanwhile isn't put back.
+      const now = this.store.get('cards', id) as Card | undefined;
+      if (!now || !isSealed(now) || now.pricing?.id !== productId) return 'skipped';
+      const np = now.pricing?.pair;
+      const keep = pcLink && np && np.source === 'pricecharting' && np.id === pcLink.id && !np.off ? { pair: { ...np, checkedAt, error: pcError } } : {};
+      this.patchLink(id, { error: tcgError, checkedAt, ...keep });
+      return 'failed';
+    }
+    const image = this.run?.scope === 'prices' || !source ? null : await this.fetchImage(card, [tcgImage(productId, 1000)]);
+    // Network work is done: re-read the card so nothing the person changed meanwhile is lost.
+    const fresh = this.store.get('cards', id) as Card | undefined;
+    if (!fresh || !isSealed(fresh) || fresh.pricing?.id !== productId || fresh.status === 'sold' || fresh.status === 'traded') return 'skipped';
+    const fp = fresh.pricing?.pair;
+    const freshPc = fp && fp.source === 'pricecharting' && fp.id && !fp.off ? fp.id : null;
+    if (freshPc !== (pcLink?.id ?? null)) return 'skipped';
+    const quotes: Partial<Record<PriceSource, number>> = {};
+    if (tcgUsd != null) quotes.tcgplayer = tcgUsd;
+    if (pcUsd != null) quotes.pricecharting = pcUsd;
+    const picked = blend().price(quotes, this.priceMethod());
+    const fx = rate ?? (Number(this.store.get('settings', 'main')?.usdToCad) || 1.37);
+    const date = this.today();
+    const cutoff = this.today(new Date(Date.parse(`${date}T12:00:00Z`) - this.keepDays * 86_400_000));
+    let prices = thinAutoPrices(fresh.prices ?? [], date, cutoff);
+    if (picked) {
+      prices = [
+        ...prices,
+        {
+          id: rid(),
+          at: checkedAt,
+          type: 'market',
+          amount: round2(picked.usd * fx),
+          currency: 'CAD',
+          date,
+          where: picked.where,
+          note: `Daily update · ${picked.summary} at ${fx.toFixed(4)}`,
+          auto: true,
+          usd: picked.usd,
+          quotes,
+        },
+      ];
+    }
+    const oldImage = fresh.officialImageId;
+    const freshPair = fresh.pricing?.pair;
+    const patch: Doc = {
+      prices,
+      pricing: {
+        ...(fresh.pricing ?? { source: 'none' }),
+        checkedAt,
+        error: tcgError,
+        ...(image ? { imageUrl: image.url } : {}),
+        ...(pcLink && freshPair
+          ? {
+              pair: {
+                ...freshPair,
+                // A product chosen by its id (a CSV import) has no name yet: PriceCharting's gives it one.
+                ...(!String(freshPair.title ?? '').trim() && pcProduct ? { title: pcProduct.title, set: pcProduct.set } : {}),
+                checkedAt,
+                error: pcError,
+              },
+            }
+          : {}),
+      },
+      updatedAt: checkedAt,
+    };
+    if (image) patch.officialImageId = image.id;
+    this.store.update('cards', id, patch);
+    if (image && oldImage && oldImage !== image.id && !this.store.referencedImages().has(oldImage)) this.assets.remove(oldImage);
+    return picked ? 'updated' : 'noPrice';
+  }
+
+  /**
+   * The person chose a sealed item's PriceCharting product (or stopped using it): every held
+   * sealed item with the same TCGplayer product gets it, sold and traded ones are left alone, and
+   * the item is priced straight away. TCGplayer's product is never changed.
+   */
+  async linkSealed(id: string, choice: { id: string; title: string; set: string } | null): Promise<{ outcome: CardOutcome; items: number }> {
+    const card = this.store.get('cards', id) as Card | undefined;
+    if (!card || !isSealed(card)) throw new SourceError('No such sealed item');
+    if (card.status === 'sold' || card.status === 'traded') throw new SourceError("A sold or traded item isn't priced, so its PriceCharting product can't be changed.");
+    const at = this.now().toISOString();
+    const pair: Pair | null = choice ? { source: 'pricecharting', id: choice.id, url: pcUrl(choice.id), title: choice.title, set: choice.set, linkedBy: 'user', linkedAt: at, checkedAt: null, error: null } : null;
+    const same = (c: Card) => c.pricing?.source === 'tcgplayer' && c.pricing.id === card.pricing?.id && c.pricing.groupId === card.pricing?.groupId;
+    const targets = (this.store.all().cards as (Card & { id: string })[]).filter((c) => c.id === id || (isSealed(c) && c.status !== 'sold' && c.status !== 'traded' && same(c)));
+    this.store.updateMany(
+      'cards',
+      targets.map((c) => ({ id: c.id, patch: { pricing: { ...(c.pricing ?? { source: 'none' }), pair } } })),
+    );
+    this.log.info('pricing', choice ? `${label(card)}: PriceCharting product ${choice.title || choice.id} chosen for ${targets.length} sealed item${targets.length === 1 ? '' : 's'}` : `${label(card)}: PriceCharting product removed from ${targets.length} sealed item${targets.length === 1 ? '' : 's'}`);
+    return { outcome: await this.updateCard(id), items: targets.length };
+  }
+
+  /**
    * The pictures to try for a card, best first. A PriceCharting or pokemontcg.io picture the card
    * already has (from before pokemontcg.io was dropped) is kept: they're as large. Otherwise the
    * main product's, then the card's TCGplayer product's (717×1000: TCGdex has no pictures of some
@@ -1089,6 +1306,7 @@ export class PriceUpdater {
     if (!card) return 'skipped';
     if (card.pricing?.source === 'off') return 'off';
     if (card.status === 'sold' || card.status === 'traded') return 'skipped';
+    if (isSealed(card)) return this.savePicture(id, card, null, null);
     const cat = await this.catalogQuote(card);
     const tcq = await this.tcgcsvQuote(card, cat);
     return this.savePicture(id, card, cat, tcq);
@@ -1189,12 +1407,15 @@ export class PriceUpdater {
   }
 
   /**
-   * What TCGplayer's own catalog (tcgcsv.ts) says about an English card, when the card databases
-   * left something for it to fill: a TCGplayer price, a picture, or a blank rarity or release date.
+   * What TCGplayer's own catalog (tcgcsv.ts) says about an English or Japanese card (each in its
+   * own catalog; other languages aren't priced), when the card databases left something for it to
+   * fill: a TCGplayer price, a picture, or a blank rarity or release date.
    * Null when it isn't certain which product the card is, or tcgcsv.com didn't answer.
    */
   private async tcgcsvQuote(card: Card, cat: CatalogQuote | null): Promise<TcgCsvQuote | null> {
-    if (!this.tcgcsv || (!blank(card.language) && !/^en/i.test(String(card.language)))) return null;
+    const lang = languageOf(card.language);
+    const source = lang === 'english' ? this.tcgcsv : lang === 'japanese' ? this.tcgcsvJapanese : undefined;
+    if (!source) return null;
     const l = card.pricing;
     const tcgOff = l?.pair?.source === 'tcgplayer' && !!l.pair.off;
     const own = l?.source === 'tcgplayer' && l.id ? l.id : l?.pair?.source === 'tcgplayer' && l.pair.id && !l.pair.off ? l.pair.id : null;
@@ -1207,12 +1428,12 @@ export class PriceUpdater {
     if (!needPrice && !needPicture && !needDetails) return null;
     const d = card.details as DetailsStatus | null | undefined;
     try {
-      return await this.tcgcsv.quote(
+      return await source.quote(
         { name: card.name, set: card.set, setCode: card.setCode, number: card.number, variant: card.variant, rarity: card.rarity, tcgdexSet: cat?.set ?? (d as { set?: string } | null | undefined)?.set ?? null },
-        own ?? cat?.tcgplayerProduct ?? null,
+        own ?? cat?.tcgplayerProduct ?? (lang === 'japanese' ? japaneseProductOf(d?.id) : null),
       );
     } catch (err) {
-      this.log[this.run ? 'info' : 'warn']('pricing', `${label(card)}: tcgcsv.com: ${message(err)}`);
+      this.log[this.run ? 'info' : 'warn']('pricing', `${label(card)}: tcgcsv.com${lang === 'japanese' ? ' (Japanese)' : ''}: ${message(err)}`);
       return null;
     }
   }
@@ -1221,7 +1442,10 @@ export class PriceUpdater {
   private async catalogQuote(card: Card): Promise<CatalogQuote | null> {
     const d = card.details as DetailsStatus | null | undefined;
     const tcgdexId = d?.id;
-    if (!this.catalog || !tcgdexId) return null;
+    // A Japanese match (from TCGplayer's Japanese catalog) isn't a TCGdex English card: TCGdex English isn't asked about it.
+    if (!this.catalog || !tcgdexId || matchLanguage(tcgdexId) === 'ja') return null;
+    // And a Japanese card that still holds an English match (made before its language was set) isn't priced or pictured from it.
+    if (catalogLanguage(card.language) === 'ja') return null;
     // A TCGdex match from another set than the one the card is filed under (flagged in Cards to
     // check) gives no prices or picture until the person files it there, chooses it, or ignores the
     // check: a card that only shares a number would otherwise be priced as this one.
@@ -1236,9 +1460,20 @@ export class PriceUpdater {
   }
 
   /**
+   * PriceCharting's match for the card: among the price guide's products with its number and name
+   * first, and from PriceCharting's search when they don't give a certain one.
+   */
+  private async matchOnPriceCharting(card: CardForMatch, cat: CatalogQuote | null): Promise<MatchResult> {
+    const stamps = cat?.everyCopyStamps ?? [];
+    const local = this.run?.guide ? chooseMatch(card, this.run.guide.candidates(card), stamps) : null;
+    return local?.match ? local : chooseMatch(card, await this.ask('pricecharting', () => this.pc!.search(searchQuery(card))), stamps);
+  }
+
+  /**
    * Find the card's product on its other site: TCGplayer's is the one the card databases name
    * (catalog.ts); PriceCharting's is searched for when it has never been looked for, or wasn't
-   * found a week ago. A PriceCharting product found for a card matched on TCGplayer becomes its
+   * found a week ago (at once, the first time, when it wasn't matched because of a stamp every
+   * copy has). A PriceCharting product found for a card matched on TCGplayer becomes its
    * main product (details come from PriceCharting); TCGplayer's becomes the pair.
    */
   private async findPair(id: string, cat: CatalogQuote | null = null, tcq: TcgCsvQuote | null = null): Promise<void> {
@@ -1261,23 +1496,23 @@ export class PriceUpdater {
       return;
     }
     if (this.siteOut(site)) return;
-    if (p && p.source === site && (p.off || p.id || Date.parse(p.checkedAt ?? '') > this.now().getTime() - PAIR_RETRY_MS)) return;
-    let list: Candidate[];
+    const unread = !p?.stampRead && namesEveryCopyStamp(card, cat);
+    if (p && p.source === site && (p.off || p.id || (!unread && Date.parse(p.checkedAt ?? '') > this.now().getTime() - PAIR_RETRY_MS))) return;
+    let m: Candidate | null;
     try {
-      list = await this.ask(site, () => this.pc!.search(searchQuery(card)));
+      m = (await this.matchOnPriceCharting(card, cat)).match;
     } catch (err) {
       this.log.warn('pricing', `Couldn't search ${SOURCE_NAME[site]} for ${label(card)}: ${message(err)}`);
       return; // looked for again next time
     }
     const at = this.now().toISOString();
-    const m = chooseMatch(card, list).match;
     const fresh = this.store.get('cards', id) as Card | undefined;
     if (!fresh || !isLinked(fresh.pricing) || fresh.pricing.id !== card.pricing.id) return;
     if (m) {
       this.log.info('pricing', `${label(card)}: found on PriceCharting, which now gives its details; TCGplayer still gives a price`);
       this.store.update('cards', id, { pricing: { ...fresh.pricing, ...productOf(m), linkedBy: 'auto', linkedAt: at, pair: { ...productOf(fresh.pricing), checkedAt: at } } });
     } else {
-      this.store.update('cards', id, { pricing: { ...fresh.pricing, pair: { source: site, id: null, checkedAt: at } } });
+      this.store.update('cards', id, { pricing: { ...fresh.pricing, pair: notOnPriceCharting(card, cat, at) } });
     }
   }
 
@@ -1319,16 +1554,13 @@ export class PriceUpdater {
     let pcError: unknown = null;
     if (!skip.includes('pricecharting')) {
       try {
-        // The price guide's products with the card's number and name first; PriceCharting's search
-        // when they don't give a certain match.
-        const local = this.run?.guide ? chooseMatch(card, this.run.guide.candidates(card)) : null;
-        pc = local?.match ? local : chooseMatch(card, await this.ask('pricecharting', () => this.pc!.search(searchQuery(card))));
+        pc = await this.matchOnPriceCharting(card, cat);
       } catch (err) {
         pcError = err;
       }
     }
     if (pc?.match) return { ...pc, pair: tg ? { ...productOf(tg), linkedBy: 'auto', linkedAt: at, checkedAt: at } : undefined };
-    if (tg) return { match: tg, candidates: [tg], pair: pc ? { source: 'pricecharting', id: null, checkedAt: at } : undefined };
+    if (tg) return { match: tg, candidates: [tg], pair: pc ? notOnPriceCharting(card, cat, at) : undefined };
     // Nothing to match it with. PriceCharting didn't answer: try again next time. It has no token:
     // there's nothing to choose from either, until it has one.
     if (pcError && !(pcError instanceof SiteOut && !this.pc?.ready)) throw pcError;
@@ -1337,11 +1569,20 @@ export class PriceUpdater {
 
   /** Products the person can choose from: PriceCharting's search, and the TCGplayer product the card databases name. */
   async search(card: CardForMatch, query?: string): Promise<Candidate[]> {
+    if (isSealed(card as Card)) return this.searchSealed(card as Card, query);
     const q = query?.trim() || searchQuery(card);
     const [pc, cat] = await Promise.all([this.ask('pricecharting', () => this.pc!.search(q)).catch(() => [] as Candidate[]), this.catalogQuote(card as Card)]);
-    const ranked = chooseMatch(card, pc).candidates.concat(pc).filter((c, i, a) => a.findIndex((x) => x.id === c.id) === i);
+    const ranked = chooseMatch(card, pc, cat?.everyCopyStamps).candidates.concat(pc).filter((c, i, a) => a.findIndex((x) => x.id === c.id) === i);
     const known = catalogProduct(cat);
     return [...ranked.slice(0, 12), ...(known ? [known] : [])];
+  }
+
+  /** A sealed item's PriceCharting products: its search's products without a card number, boxes first. No card database is asked. */
+  private async searchSealed(card: Card, query?: string): Promise<Candidate[]> {
+    const pc = this.pc;
+    if (!pc?.ready) throw new SiteOut(NO_TOKEN);
+    const q = query?.trim() || String(card.name ?? '');
+    return sealedCandidates(await this.ask('pricecharting', () => pc.search(q)));
   }
 
   /**
@@ -1404,12 +1645,12 @@ export class PriceUpdater {
       const l = c.pricing;
       const pcProduct = l && l.source === 'pricecharting' ? l : l?.pair && l.pair.source === 'pricecharting' && !l.pair.off ? l.pair : null;
       const d = c.details as DetailsStatus | null | undefined;
-      const mismatch = catalogMismatch(c, pcProduct, d?.set, d?.parentSet);
+      const mismatch = isSealed(c) ? null : catalogMismatch(c, pcProduct, d?.set, d?.parentSet);
       const next = prices.map((e) => {
         let quotes = e.quotes && typeof e.quotes === 'object' ? e.quotes : null;
         if (!e.auto || e.grade || !quotes || !Object.values(quotes).some((v) => typeof v === 'number' && v > 0)) return e;
         if (mismatch && quotes.pricecharting != null) quotes = { pricecharting: quotes.pricecharting };
-        const again = repriced(e, quotes, method, `rebuilt: ${name}${mismatch && Object.keys(e.quotes!).length > 1 ? `; TCGplayer left out: ${mismatch}` : ''}`);
+        const again = repriced(e, quotes, method, `rebuilt: ${name}${mismatch && Object.keys(e.quotes!).length > 1 ? `; TCGplayer left out: ${mismatch}` : ''}`, preferOf(c));
         if (!again || Math.abs(again.amount - e.amount) < 0.005) return e;
         changed++;
         return again;
@@ -1476,7 +1717,7 @@ export class PriceUpdater {
         // PriceCharting set this entry, or was part of its blend: worked out again from the day's
         // other prices, at the same rate (a graded price was PriceCharting's alone, so it goes).
         if (e.grade) return [];
-        const again = repriced(e, rest, method, "PriceCharting's price removed");
+        const again = repriced(e, rest, method, "PriceCharting's price removed", preferOf(c));
         return again ? [again] : [];
       });
       if (changed) {
@@ -1499,13 +1740,18 @@ export class PriceUpdater {
 
   /**
    * The person chose a product (or turned automatic pricing off, or back on, or stopped or
-   * restarted using the card's other site). Updates the card straight away. A product chosen on
+   * restarted using the card's other site, or chose TCGplayer's price alone, or the method again). Updates the card straight away. A product chosen on
    * the card's other site becomes its pair; PriceCharting's, when chosen, is always the main one.
    */
-  async link(id: string, choice: { source: 'off' | 'auto' } | { pair: 'off' | 'auto' } | Pick<Candidate, 'source' | 'id' | 'url' | 'title' | 'set'>): Promise<CardOutcome> {
+  async link(id: string, choice: { source: 'off' | 'auto' } | { pair: 'off' | 'auto' } | { prefer: 'tcgplayer' | 'method' } | Pick<Candidate, 'source' | 'id' | 'url' | 'title' | 'set'>): Promise<CardOutcome> {
     const card = this.store.get('cards', id) as Card | undefined;
     if (!card) throw new SourceError('No such card');
+    if (isSealed(card)) throw new SourceError('A sealed item keeps the TCGplayer product it was added with. Add it again to change it.');
     const at = this.now().toISOString();
+    if ('prefer' in choice) {
+      this.patchLink(id, { prefer: choice.prefer === 'tcgplayer' ? 'tcgplayer' : null });
+      return this.updateCard(id);
+    }
     if ('pair' in choice) {
       if (!isLinked(card.pricing)) throw new SourceError('Match the card on one site first');
       this.patchLink(id, { pair: choice.pair === 'off' ? { source: otherSite(card.pricing.source), off: true, checkedAt: at } : null });
@@ -1534,7 +1780,7 @@ export class PriceUpdater {
     // The person said this product is their card, so a variant in its title is the card's variant.
     const variant = variantFromProduct(card, c.title);
     if (variant) this.log.info('pricing', `${label(card)}: variant ${variant}${String(card.variant ?? '').trim() ? ` (was ${card.variant})` : ''} from ${SOURCE_NAME[c.source]}`);
-    this.store.update('cards', id, { pricing: { imageUrl: p?.imageUrl ?? null, ...productOf(mainLink), candidates: null, error: null, pair: links[otherSite(mainSite)] ?? null }, ...(variant ? { variant } : {}) });
+    this.store.update('cards', id, { pricing: { imageUrl: p?.imageUrl ?? null, prefer: p?.prefer ?? null, ...productOf(mainLink), candidates: null, error: null, pair: links[otherSite(mainSite)] ?? null }, ...(variant ? { variant } : {}) });
     return this.updateCard(id);
   }
 
@@ -1542,7 +1788,7 @@ export class PriceUpdater {
   private patchLink(id: string, link: Partial<Link>, replace = false) {
     const card = this.store.get('cards', id) as Card | undefined;
     if (!card) return;
-    const base = replace ? { imageUrl: card.pricing?.imageUrl ?? null, catalog: card.pricing?.catalog ?? null, pair: keptPair(card.pricing?.pair) } : (card.pricing ?? { source: 'none' });
+    const base = replace ? { imageUrl: card.pricing?.imageUrl ?? null, catalog: card.pricing?.catalog ?? null, prefer: card.pricing?.prefer ?? null, pair: keptPair(card.pricing?.pair) } : (card.pricing ?? { source: 'none' });
     this.store.update('cards', id, { pricing: { ...base, ...link } });
   }
 }

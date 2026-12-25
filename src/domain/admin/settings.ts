@@ -1,6 +1,8 @@
 import { err, ok, type Result } from '#shared/result.ts';
 import { DEFAULT_RETENTION, type Retention } from '../backups/retention.ts';
 import { type AlertSettings, alertSettingsFrom } from './alerts.ts';
+import { CARD_READER_MODEL_IDS, type CardReaderModelId, isCardReaderModel } from '../catalog/card-reader-models.ts';
+import { type PriceRounding, priceRoundingFrom } from './price-rounding.ts';
 import { booleanProblem, choiceProblem, expected, isRecord, numberProblem, unrecognized } from './input.ts';
 
 // Settings only administrators change, kept outside the ledger so restoring a backup of it never
@@ -31,13 +33,21 @@ export interface AdminSettings {
   readonly pricing: PricingSchedule;
   /** How a card's daily price is worked out; the default (blend 50/50, 25%) when not set. */
   readonly priceMethod?: PriceMethod | null;
+  /** Rounding prices people set, from Administration → Prices; null or missing: up to $5. */
+  readonly priceRounding?: PriceRounding | null;
   /** When someone last downloaded a full backup (a copy that leaves the server). */
   readonly lastFullBackupAt: string | null;
   /** When an administrator last marked the problems (warnings and errors) as seen. */
   readonly problemsSeenAt?: string | null;
   /** Where price alert emails come from and go to; null or missing until they're set up. */
   readonly alerts?: AlertSettings | null;
+  /** Most readings with Claude a day, set under Administration → Scan; null or missing: CARD_READER_DAILY_LIMIT. */
+  readonly cardReaderDailyLimit?: number | null;
+  /** The Claude model that reads scanned cards, set under Administration → Scan; null or missing: CARD_READER_MODEL. */
+  readonly cardReaderModel?: CardReaderModelId | null;
 }
+
+export const MAX_CARD_READER_LIMIT = 10000;
 
 export const DEFAULT_ADMIN_SETTINGS: AdminSettings = { backups: DEFAULT_RETENTION, pricing: { enabled: true, hour: 5 }, lastFullBackupAt: null };
 
@@ -65,6 +75,34 @@ export function checkPricingSchedule(input: unknown): Result<PricingSchedule, In
   );
   if (problem !== null || typeof enabled !== 'boolean' || typeof hour !== 'number') return invalid(problem ?? 'Invalid input');
   return ok({ enabled, hour });
+}
+
+/** The most readings with Claude a day as an administrator sent it: `{ limit }`, a whole number 0-10000, or null for the server's default. */
+export function checkCardReaderLimit(input: unknown): Result<number | null, InvalidSetting> {
+  if (!isRecord(input)) return invalid(expected('object', input));
+  const { limit } = input;
+  const problem = first(
+    () => (limit === null ? null : numberProblem(limit, { int: true, min: 0, max: MAX_CARD_READER_LIMIT })),
+    () => unrecognized(input, ['limit']),
+  );
+  if (problem !== null) return invalid(problem);
+  if (limit === null) return ok(null);
+  if (typeof limit !== 'number') return invalid('Invalid input');
+  return ok(limit);
+}
+
+/** The model that reads scanned cards as an administrator sent it: `{ model }`, one of the listed ids, or null for the server's default. */
+export function checkCardReaderModel(input: unknown): Result<CardReaderModelId | null, InvalidSetting> {
+  if (!isRecord(input)) return invalid(expected('object', input));
+  const { model } = input;
+  const problem = first(
+    () => (model === null ? null : choiceProblem(model, CARD_READER_MODEL_IDS)),
+    () => unrecognized(input, ['model']),
+  );
+  if (problem !== null) return invalid(problem);
+  if (model === null) return ok(null);
+  if (!isCardReaderModel(model)) return invalid('Invalid input');
+  return ok(model);
 }
 
 /** A price method as an administrator sent it: weights 0-100 (at least one above 0), tolerance 1-1000%. */
@@ -123,6 +161,13 @@ export function adminSettingsFrom(saved: Readonly<Record<string, unknown>> | nul
   const pricing = isRecord(saved?.['pricing']) ? saved['pricing'] : {};
   const method = saved?.['priceMethod'];
   const priceMethod = method === undefined ? base.priceMethod : method === null ? null : priceMethodFrom(method);
+  const rounding = saved?.['priceRounding'];
+  const priceRounding = rounding === undefined ? base.priceRounding : rounding === null ? null : priceRoundingFrom(rounding);
+  const savedLimit = saved?.['cardReaderDailyLimit'];
+  const cardReaderDailyLimit =
+    savedLimit === undefined ? base.cardReaderDailyLimit : typeof savedLimit === 'number' && Number.isInteger(savedLimit) && savedLimit >= 0 && savedLimit <= MAX_CARD_READER_LIMIT ? savedLimit : null;
+  const savedModel = saved?.['cardReaderModel'];
+  const cardReaderModel = savedModel === undefined ? base.cardReaderModel : isCardReaderModel(savedModel) ? savedModel : null;
   const seen = timeOr(saved?.['problemsSeenAt'], base.problemsSeenAt);
   const alerts = saved && 'alerts' in saved ? alertSettingsFrom(saved['alerts']) : base.alerts;
   return {
@@ -132,8 +177,11 @@ export function adminSettingsFrom(saved: Readonly<Record<string, unknown>> | nul
       hour: numberOr(pricing['hour'], base.pricing.hour),
     },
     ...(priceMethod === undefined ? {} : { priceMethod }),
+    ...(priceRounding === undefined ? {} : { priceRounding }),
     lastFullBackupAt: timeOr(saved?.['lastFullBackupAt'], base.lastFullBackupAt),
     ...(seen === undefined ? {} : { problemsSeenAt: seen }),
     ...(alerts === undefined ? {} : { alerts }),
+    ...(cardReaderDailyLimit === undefined ? {} : { cardReaderDailyLimit }),
+    ...(cardReaderModel === undefined ? {} : { cardReaderModel }),
   };
 }

@@ -14,6 +14,11 @@ export const PAIR_SOURCES = ['pricecharting', 'tcgplayer'] as const;
 export const LINKED_BY = ['auto', 'user'] as const;
 export const IMAGE_PREFS = ['official', 'photo'] as const;
 
+/** What a card document is: a card (the default) or a sealed product. */
+export const CARD_KINDS = ['card', 'sealed'] as const;
+export const SEALED_TYPES = ['booster-box', 'etb', 'pack', 'tin', 'collection-box', 'other'] as const;
+export type SealedType = (typeof SEALED_TYPES)[number];
+
 export const MAX_PAGE = 100_000;
 export const MAX_POCKETS = 64;
 
@@ -47,7 +52,11 @@ const pair = loose({
   off: nullish(bool),
   checkedAt: optText(40),
   error: optText(500),
+  /** PriceCharting was looked for without the stamp every copy has, so it isn't searched early again. */
+  stampRead: nullish(bool),
 });
+
+export const PRICE_PREFERENCES = ['tcgplayer'] as const;
 
 /** Which product on a price site this card is, for the daily price and image update. */
 const pricing = loose({
@@ -63,10 +72,14 @@ const pricing = loose({
   checkedAt: optText(40),
   /** The last update's problem with this card, cleared when it next works. */
   error: optText(500),
+  /** A sealed item's TCGplayer set (tcgcsv group), whose prices hold its product's. */
+  groupId: nullish(integer(1, 1_000_000_000)),
   /** Possible products when no match was certain. */
   candidates: nullish(arrayOf(loose({ source: text(20), id: text(300) }), 16)),
   /** The card's product on the other price site, whose price is compared with this one's. */
   pair: nullish(pair),
+  /** Use only TCGplayer's price for this card when it has one (else PriceCharting's), instead of the ledger's method. */
+  prefer: nullish(oneOf(PRICE_PREFERENCES)),
 });
 
 /** What a trade with a dealer was (ledger/trade.ts), kept on every card it touched. */
@@ -125,6 +138,9 @@ const details = loose({
 });
 
 export const CARD_FIELDS: Shape = {
+  /** sealed: a sealed product (booster box, ETB…), priced at TCGplayer's market price for its product. */
+  kind: nullish(oneOf(CARD_KINDS)),
+  sealedType: nullish(oneOf(SEALED_TYPES)),
   name: optText(200),
   set: optText(200),
   setCode: optText(40),

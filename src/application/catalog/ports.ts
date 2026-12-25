@@ -1,6 +1,9 @@
 import type { CardPrinting } from '#domain/catalog/any-card.ts';
 import type { TcgdexBrief, TcgdexCard, TcgdexSet, TcgdexSetBrief } from '#domain/catalog/tcgdex.ts';
-import type { TcgGroup, TcgGroupContents } from '#domain/catalog/tcgplayer.ts';
+import type { JapaneseIndexData } from '#domain/catalog/japanese.ts';
+import type { ReadsToday } from '#domain/catalog/photo-reads.ts';
+import type { SealedIndexData } from '#domain/catalog/sealed-products.ts';
+import type { TcgGroup, TcgGroupContents, TcgProduct } from '#domain/catalog/tcgplayer.ts';
 import type { Fields } from '#domain/ledger/document.ts';
 import type { ActivityLog } from '../ports.ts';
 
@@ -36,6 +39,8 @@ export interface CardDatabase {
   sets(): Promise<readonly TcgdexSetBrief[]>;
   /** The sets whose name has these words. */
   setsNamed(name: string): Promise<readonly TcgdexSetBrief[]>;
+  /** The sets whose official code (the abbreviation printed on the card, "SCR") is exactly this; none when no set has it. */
+  setsWithCode(code: string): Promise<readonly TcgdexSetBrief[]>;
   /** TCG Pocket's sets (its series tcgp), asked once a day; none when it doesn't answer. */
   pocketSets(): Promise<ReadonlySet<string>>;
 }
@@ -46,6 +51,24 @@ export interface TcgplayerCatalog {
   reset(): void;
   groupList(): Promise<readonly TcgGroup[]>;
   group(groupId: number): Promise<TcgGroupContents>;
+  /** A set's products without prices; a set already downloaded today is reused, otherwise it's downloaded alone and not kept (for the Japanese card index and the sealed product indexes). */
+  products(groupId: number): Promise<readonly TcgProduct[]>;
+}
+
+/** Where the Japanese card index is kept between runs. */
+export interface JapaneseIndexStore {
+  /** The saved index; null when there is none or it can't be read, so it gets rebuilt. */
+  load(): Promise<JapaneseIndexData | null>;
+  /** Replace the saved index, atomically: a crash leaves the old one. */
+  save(data: JapaneseIndexData): Promise<void>;
+}
+
+/** Where a sealed product index (one per language) is kept between runs. */
+export interface SealedIndexStore {
+  /** The saved index; null when there is none or it can't be read, so it gets rebuilt. */
+  load(): Promise<SealedIndexData | null>;
+  /** Replace the saved index, atomically: a crash leaves the old one. */
+  save(data: SealedIndexData): Promise<void>;
 }
 
 /** The daily price update, as new cards and chosen matches use it. */
@@ -98,6 +121,8 @@ export interface AnyCardPrices {
 /** Today's prices for a card that isn't in the ledger, worked out as the daily update would. Nothing is saved. */
 export interface AnyCardPricing {
   price(card: AnyCardToPrice): Promise<AnyCardPrices>;
+  /** CAD per US dollar, as the daily update has it. */
+  rates(): { readonly usd: number };
   /** Fetch now what price() will need from TCGplayer's catalog for this card (never PriceCharting), so pricing it soon after is quicker; resolves, never rejects. */
   warm(card: AnyCardToPrice): Promise<void>;
 }
@@ -124,4 +149,23 @@ export interface Scheduler {
 /** The log of work done in the background, which can also fail. */
 export interface JobLog extends ActivityLog {
   error(message: string, details?: Readonly<Record<string, unknown>>): void;
+}
+
+/** What a reader made of a card's photo: Claude's JSON answer, or why there isn't one. */
+export type PhotoReadAnswer = { readonly outcome: 'read'; readonly raw: unknown } | { readonly outcome: 'not-read'; readonly why: 'refusal' | 'max_tokens' | 'no-text' };
+
+/**
+ * Something that reads a card's photo (Claude, through Anthropic's Messages API). Rejects with
+ * SourceUnavailable when it doesn't answer, with the status 401 or 403 when it refuses the key.
+ */
+export interface CardPhotoReader {
+  /** `model` is the model's id as Anthropic knows it; the use case picks it from the listed models. */
+  read(jpeg: Uint8Array, key: string, model: string): Promise<PhotoReadAnswer>;
+}
+
+/** How many readings were made today, kept across restarts. */
+export interface PhotoReadCounter {
+  /** The saved count; null when there is none or it can't be read. */
+  load(): ReadsToday | null;
+  save(reads: ReadsToday): void;
 }

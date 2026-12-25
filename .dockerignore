@@ -5,3 +5,4 @@ e2e
 tests
 scratch
 .env
+public/vendor

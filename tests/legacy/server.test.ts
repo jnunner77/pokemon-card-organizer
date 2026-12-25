@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
@@ -32,15 +34,45 @@ const card = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** An /api/events stream's data lines as they arrive. */
+async function openEvents(app: ReturnType<typeof createApp>, cookie?: string) {
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((ok) => server.once('listening', ok));
+  const { port } = server.address() as AddressInfo;
+  const res = await new Promise<http.IncomingMessage>((ok, bad) => http.get({ host: '127.0.0.1', port, path: '/api/events', headers: cookie ? { cookie } : {} }, ok).on('error', bad));
+  let text = '';
+  res.setEncoding('utf8');
+  res.on('data', (chunk: string) => (text += chunk));
+  return {
+    status: res.statusCode,
+    text: () => text,
+    close: () => {
+      res.destroy();
+      server.close();
+    },
+  };
+}
+const waitFor = async (ok: () => boolean) => {
+  for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 20));
+};
+
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'binder-'));
   store = new Store(dir);
   assets = new Assets(dir);
   app = createApp({ store, assets, publicDir: path.join(__dirname, '../../public') });
+  store.set('binders', 'b1', { name: 'IR', pockets: 9, order: 1 });
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe('documents', () => {
+  it('takes a card out of its pocket when it is marked sold, keeping where it was', async () => {
+    await request(app).put('/api/docs/binders/b1').send({ name: 'IR', pockets: 9, order: 1 }).expect(200);
+    await request(app).put('/api/docs/cards/c1').send(card()).expect(200);
+    const patched = await request(app).patch('/api/docs/cards/c1').send({ status: 'sold' }).expect(200);
+    expect(patched.body).toMatchObject({ status: 'sold', binderId: null, page: null, slot: null, sale: { from: { binderId: 'b1', page: 1, slot: 2 } } });
+  });
+
   it('creates, merges, lists and deletes', async () => {
     await request(app).put('/api/docs/binders/b1').send({ name: 'IR', color: '#F2B705', pockets: 9, order: 1 }).expect(200);
     const put = await request(app).put('/api/docs/cards/c1').send(card()).expect(200);
@@ -55,6 +87,13 @@ describe('documents', () => {
 
     await request(app).delete('/api/docs/cards/c1').expect(204);
     expect((await request(app).get('/api/data')).body.cards).toEqual([]);
+  });
+
+  it('treats ids like constructor as ordinary ids', async () => {
+    await request(app).put('/api/docs/cards/constructor').send(card()).expect(200);
+    expect((await request(app).get('/api/data')).body.cards.map((c: { id: string }) => c.id)).toEqual(['constructor']);
+    await request(app).delete('/api/docs/cards/toString').expect(204);
+    expect((await request(app).get('/api/data')).body.cards.map((c: { id: string }) => c.id)).toEqual(['constructor']);
   });
 
   it('keeps changes across restarts', async () => {
@@ -91,6 +130,8 @@ describe('documents', () => {
     await request(app).put('/api/docs/users/u1').send({}).expect(404);
     await request(app).put('/api/docs/cards/bad%20id').send(card()).expect(400);
     await request(app).patch('/api/docs/cards/missing').send({ name: 'x' }).expect(404);
+    await request(app).put('/api/docs/cards/__proto__').send(card()).expect(400);
+    await request(app).patch('/api/docs/cards/constructor').send({ name: 'x' }).expect(404);
     await request(app).put('/api/docs/cards/c1').send(card({ placeholder: 'yes' })).expect(400);
     const r = await request(app).put('/api/docs/cards/c1').set('Content-Type', 'application/json').send('[1,2]').expect(400);
     expect(r.body.code).toBe('invalid_argument');
@@ -195,6 +236,32 @@ describe('sorting a binder', () => {
   });
 });
 
+describe('deleting a binder with its cards', () => {
+  const setUp = () => {
+    store.set('binders', 'b1', { name: 'IR', pockets: 9, order: 1 });
+    store.set('binders', 'b2', { name: 'Other', pockets: 9, order: 2 });
+    store.set('cards', 'x', card({ page: 1, slot: 1 }));
+    store.set('cards', 'ph', card({ name: 'Pikachu', number: '58/102', placeholder: true, page: 1, slot: 2 }));
+    store.set('cards', 'elsewhere', card({ binderId: 'b2', page: 1, slot: 1 }));
+    store.set('cards', 'sold', card({ status: 'sold', binderId: null, page: null, slot: null }));
+  };
+
+  it('refuses a plain delete or a wrong count, and deletes the binder and its cards otherwise', async () => {
+    setUp();
+    await request(app).delete('/api/docs/binders/b1').expect(409);
+    const changed = await request(app).post('/api/binders/b1/delete').send({ cards: 1 }).expect(409);
+    expect(changed.body.cards).toBe(2);
+    await request(app).post('/api/binders/b1/delete').send({}).expect(400);
+    expect(store.get('binders', 'b1')).toBeTruthy();
+    expect(store.get('cards', 'x')).toBeTruthy();
+    const r = await request(app).post('/api/binders/b1/delete').send({ cards: 2 }).expect(200);
+    expect(r.body.deleted.sort()).toEqual(['ph', 'x']);
+    const data = (await request(app).get('/api/data').expect(200)).body;
+    expect(data.binders.map((b: { id: string }) => b.id)).toEqual(['b2']);
+    expect(data.cards.map((c: { id: string }) => c.id).sort()).toEqual(['elsewhere', 'sold']);
+  });
+});
+
 describe("a card's owner", () => {
   it('keeps Megan, Justin, Maiya, Both or blank, and refuses anything else', async () => {
     for (const owner of ['Megan', 'Justin', 'Maiya', 'Both', '']) {
@@ -288,6 +355,27 @@ describe('moving cards to another binder', () => {
   });
 });
 
+describe('a card can only be put in a binder that exists', () => {
+  it('refuses a card saved or moved into a missing binder with a 409, and saves nothing', async () => {
+    store.set('cards', 'c1', card());
+    const before = (await request(app).get('/api/data').expect(200)).body;
+    const put = await request(app).put('/api/docs/cards/c9').send(card({ binderId: 'nob' })).expect(409);
+    expect(put.body.code).toBe('conflict');
+    await request(app).patch('/api/docs/cards/c1').send({ binderId: 'nob', page: 1, slot: 2 }).expect(409);
+    const prices = await request(app).post('/api/cards/c1/prices').send({ fields: { binderId: 'nob', page: 1, slot: 1 } }).expect(409);
+    expect(prices.body.code).toBe('conflict');
+    expect((await request(app).get('/api/data').expect(200)).body).toEqual(before);
+  });
+
+  it('still edits and moves a card that already points at a missing binder', async () => {
+    store.set('cards', 'c1', card({ binderId: 'gone' }));
+    await request(app).patch('/api/docs/cards/c1').send({ name: 'Lapras ex' }).expect(200);
+    await request(app).patch('/api/docs/cards/c1').send({ binderId: 'b1', page: 1, slot: 1 }).expect(200);
+    store.set('cards', 'c2', card({ binderId: 'gone' }));
+    await request(app).patch('/api/docs/cards/c2').send({ binderId: null, page: null, slot: null }).expect(200);
+  });
+});
+
 describe('photos', () => {
   it('stores, serves and deletes a photo', async () => {
     const up = await request(app).post('/api/assets').set('Content-Type', 'image/jpeg').send(JPEG).expect(201);
@@ -376,7 +464,57 @@ describe('page', () => {
     const r = await request(app).get('/').expect(200);
     expect(r.text).toContain('Pokémon Binder Ledger');
     expect(r.headers['content-security-policy']).toContain("script-src 'self'");
+    expect(r.headers['content-security-policy']).toContain("'wasm-unsafe-eval'");
+    expect(r.headers['content-security-policy']).not.toContain("'unsafe-eval'");
     await request(app).get('/runtime.js').expect(200);
+    await request(app).get('/scan.js').expect(200);
+    await request(app).get('/scanbatch.js').expect(200);
+    await request(app).get('/scansets.js').expect(200);
     await request(app).get('/fonts/archivo/wdth.css').expect(200);
+  });
+});
+
+describe('open trades', () => {
+  const trade = { baseVersion: 0, customer: 'Ash', dealer: { pct: '90', cash: '5', items: [{ cardId: 'x', name: 'Mew' }] }, mine: { items: [] } };
+
+  it('are saved on the server, listed, and kept out of the ledger', async () => {
+    await request(app).put('/api/docs/settings/main').send({ usdToCad: 1.37 }).expect(200);
+    const saved = await request(app).put('/api/open-trades/ot1').send(trade).expect(200);
+    expect(saved.body).toMatchObject({ id: 'ot1', number: 1, version: 1, customer: 'Ash' });
+    const list = await request(app).get('/api/open-trades').expect(200);
+    expect(list.body.trades).toHaveLength(1);
+    expect(JSON.stringify((await request(app).get('/api/data')).body)).not.toContain('Ash');
+    expect(fs.readFileSync(path.join(dir, 'db.json'), 'utf8')).not.toContain('Ash');
+    expect(fs.existsSync(path.join(dir, 'open-trades.json'))).toBe(true);
+    await request(app).put('/api/open-trades/ot1').send(trade).expect(409);
+  });
+
+  it('are left alone by a restore, and closed by recording the trade', async () => {
+    await request(app).put('/api/open-trades/ot1').send(trade).expect(200);
+    const file = path.join(dir, 'open-trades.json');
+    const before = fs.readFileSync(file, 'utf8');
+    const backup = await request(app).get('/api/backup').expect(200);
+    expect(JSON.stringify(backup.body)).not.toContain('Ash');
+    await request(app).post('/api/restore').send(backup.body).expect(200);
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+    expect((await request(app).get('/api/open-trades')).body.trades).toHaveLength(1);
+
+    await request(app).post('/api/trades').send({ id: 'tr1', openTradeId: 'ot1', given: [], received: [{ id: 'n1', binderId: null, doc: { name: 'Mew' } }] }).expect(200);
+    expect((await request(app).get('/api/open-trades')).body.trades).toEqual([]);
+  });
+
+  it('are sent to other open pages as they change', async () => {
+    const live = await openEvents(app);
+    try {
+      await waitFor(() => live.text().includes('hello'));
+      await request(app).put('/api/open-trades/ot1').send(trade).expect(200);
+      await waitFor(() => live.text().includes('"type":"openTrade"'));
+      expect(live.text()).toContain('"type":"openTrade","id":"ot1","trade":{');
+      await request(app).delete('/api/open-trades/ot1').expect(204);
+      await waitFor(() => live.text().includes('"trade":null'));
+      expect(live.text()).toContain('"id":"ot1","trade":null');
+    } finally {
+      live.close();
+    }
   });
 });

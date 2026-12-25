@@ -11,6 +11,8 @@ type Table = {
   COLUMNS: Col[];
   BY: Record<string, Col>;
   visible: (pref?: Record<string, boolean>) => Col[];
+  applies: (c: Card, col: Col) => boolean;
+  locked: (c: Card, col: Col) => boolean;
   raw: (c: Card, col: Col, ctx: unknown) => unknown;
   label: (col: Col, v: unknown, ctx: unknown) => string;
   choices: (cards: Card[], col: Col, ctx: unknown) => Choice[];
@@ -50,6 +52,36 @@ const pika: Card = { id: 'b', name: 'Pikachu', set: 'Promo', number: '7', binder
 const flabebe: Card = { id: 'c', name: 'Flabébé', set: '30th Celebration', number: '100', owner: 'Justin', binderId: 'b2', page: 1, slot: 1 };
 const loose: Card = { id: 'd', name: 'Eevee', owner: 'Both' };
 const all = [lapras, pika, flabebe, loose];
+
+describe('table columns for sealed items', () => {
+  const box: Card = { id: 's', name: 'Booster Box', kind: 'sealed', sealedType: 'booster-box', set: 'Surging Sparks', condition: '', binderId: 'b1' };
+
+  it('leave card-only columns blank for a sealed item, and the sealed type for a card', () => {
+    for (const k of ['setCode', 'number', 'rarity', 'variant', 'condition', 'grader', 'grade', 'artist']) {
+      expect(T.applies(box, col(k)), k).toBe(false);
+      expect(T.applies(lapras, col(k)), k).toBe(true);
+      expect(T.raw({ ...box, [k]: 'x' }, col(k), ctx), k).toBe('');
+    }
+    for (const k of ['name', 'set', 'language', 'status', 'owner', 'notes', 'placeholder', 'location']) expect(T.applies(box, col(k)), k).toBe(true);
+    expect(T.applies(box, col('sealedType'))).toBe(true);
+    expect(T.applies(lapras, col('sealedType'))).toBe(false);
+    expect(T.raw(box, col('sealedType'), ctx)).toBe('booster-box');
+    expect(T.raw(lapras, col('sealedType'), ctx)).toBe('');
+  });
+
+  it("lock a sealed item's language (shown, not edited) and no other cell", () => {
+    expect(T.locked(box, col('language'))).toBe(true);
+    expect(T.applies(box, col('language'))).toBe(true);
+    expect(T.raw({ ...box, language: 'Japanese' }, col('language'), ctx)).toBe('Japanese');
+    expect(T.locked(lapras, col('language'))).toBe(false);
+    for (const k of ['name', 'set', 'status', 'owner', 'sealedType']) expect(T.locked(box, col(k)), k).toBe(false);
+  });
+
+  it('keep the sealed type out of the table until it is turned on', () => {
+    expect(T.visible().map(c => c.k)).not.toContain('sealedType');
+    expect(T.visible({ sealedType: true }).map(c => c.k)).toContain('sealedType');
+  });
+});
 
 describe('table columns', () => {
   it('shows the details and leaves picture, value, paid and the price match off until turned on', () => {

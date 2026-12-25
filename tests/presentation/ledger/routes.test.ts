@@ -22,6 +22,7 @@ async function setUp(over: Partial<LedgerRouteDeps> = {}) {
     deleteDocument: record(ok(undefined)),
     changePriceEntries: record(ok({ id: 'c1' })),
     arrangeBinder: record(ok({ moved: 1, cards: 2, layoutSaved: null })),
+    deleteBinder: record(ok({ deleted: ['c1'] })),
     placeCards: record(err({ code: 'POCKET_HOLDS_ANOTHER_CARD', name: 'Charizard' } as const)),
     recordTrade: record(ok({ cards: [{ id: 'c1' }], deleted: [] })),
     undoTrade: record(err({ code: 'TRADE_NOT_FOUND' } as const)),
@@ -66,6 +67,12 @@ describe('ledger routes', () => {
     assert.deepEqual([placed.status, await placed.json()], [409, { error: 'Charizard is in that pocket: a pocket only holds copies of one card. Nothing moved.', code: 'conflict' }]);
   });
 
+  it('answers 409 when a sold card is moved into a binder', async () => {
+    const { base } = await setUp({ placeCards: { execute: async () => err({ code: 'CARD_SOLD', name: 'Mew' } as const) } });
+    const r = await fetch(`${base}/cards/place`, as('editor', json({ moves: [{ id: 'c1', binderId: 'b1', page: 1, slot: 1 }] })));
+    assert.deepEqual([r.status, await r.json()], [409, { error: "Mew is sold or traded, so it can't go in a binder. Nothing moved.", code: 'conflict' }]);
+  });
+
   it('answers 409 when a saved card would share a pocket with a different card', async () => {
     const holds = err({ code: 'POCKET_HOLDS_ANOTHER_CARD', name: 'Charizard' } as const);
     const { base } = await setUp({ putDocument: { execute: async () => holds }, mergeDocument: { execute: async () => holds }, changePriceEntries: { execute: async () => holds } });
@@ -106,6 +113,34 @@ describe('ledger routes', () => {
     assert.deepEqual([missing.status, await missing.json()], [404, { error: 'That binder no longer exists.', code: 'not_found' }]);
   });
 
+  it('deletes a binder with its cards for an editor, passing who and how many cards', async () => {
+    const { base, asked } = await setUp();
+    assert.equal((await fetch(`${base}/binders/b1/delete`, as('viewer', json({ cards: 2 })))).status, 403);
+    assert.deepEqual(asked, []);
+    const r = await fetch(`${base}/binders/b1/delete`, as('editor', json({ cards: 2 })));
+    assert.deepEqual([r.status, await r.json()], [200, { deleted: ['c1'] }]);
+    assert.deepEqual(asked, [{ actor: 'justin', binderId: 'b1', expectedCards: 2 }]);
+    const bad = await fetch(`${base}/binders/b1/delete`, as('editor', json({ cards: 'all' })));
+    assert.deepEqual([bad.status, await bad.json()], [400, { error: 'Send how many cards the binder holds: { "cards": n }.', code: 'invalid_argument' }]);
+    assert.equal(asked.length, 1);
+  });
+
+  it('answers 409 when the binder changed, or a plain delete would leave cards behind', async () => {
+    const { base } = await setUp({
+      deleteBinder: { execute: async () => err({ code: 'BINDER_CHANGED', cards: 3 } as const) },
+      deleteDocument: { execute: async () => err({ code: 'BINDER_HOLDS_CARDS', cards: 3 } as const) },
+    });
+    const changed = await fetch(`${base}/binders/b1/delete`, as('editor', json({ cards: 2 })));
+    assert.equal(changed.status, 409);
+    const body = await changed.json() as { error: string; cards: number; code: string };
+    assert.deepEqual(Object.keys(body).sort(), ['cards', 'code', 'error']);
+    assert.deepEqual([body.cards, body.code], [3, 'conflict']);
+    assert.match(body.error, /binder changed meanwhile/);
+    const plain = await fetch(`${base}/docs/binders/b1`, as('editor', { method: 'DELETE' }));
+    assert.equal(plain.status, 409);
+    assert.match((await plain.json() as { error: string }).error, /still holds 3 cards/);
+  });
+
   it('deletes with no content', async () => {
     const { base } = await setUp({ mergeDocument: unused });
     assert.equal((await fetch(`${base}/docs/cards/c1`, as('editor', { method: 'DELETE' }))).status, 204);
@@ -142,5 +177,17 @@ describe('ledger routes', () => {
     const badId = await fetch(`${base}/trades/bad%20id`, as('editor', { method: 'DELETE' }));
     assert.equal(badId.status, 400);
     assert.deepEqual(asked, []);
+  });
+
+  it('closes the open trade a trade is recorded from, without ever failing the recording', async () => {
+    const closed: unknown[] = [];
+    const trade = { id: 't1', openTradeId: 'ot1', given: [], received: [] };
+    const { base } = await setUp({ discardOpenTrade: { execute: async (input) => (closed.push(input), ok({ discarded: true })) } });
+    assert.equal((await fetch(`${base}/trades`, as('editor', json(trade)))).status, 200);
+    assert.deepEqual(closed, [{ actor: 'justin', id: 'ot1', reason: 'recorded' }]);
+    const failing = await setUp({ discardOpenTrade: { execute: async () => Promise.reject(new Error('disk full')) } });
+    assert.equal((await fetch(`${failing.base}/trades`, as('editor', json(trade)))).status, 200);
+    const without = await setUp();
+    assert.equal((await fetch(`${without.base}/trades`, as('editor', json(trade)))).status, 200);
   });
 });

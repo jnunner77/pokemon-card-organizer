@@ -9,7 +9,7 @@ import { createBackups } from '../../src/compose.ts';
 import { AdminFile as Config } from '../../src/infrastructure/admin/admin-file.ts';
 import { Catalog, chooseVariant, printingOf, variantPrices, tcgdexTcgplayer, type TcgdexCard } from '../../server/pricing/catalog.ts';
 import { catalogMismatch, chooseMatch, detailsFromProduct, otherBall, searchQuery, variantFromProduct } from '../../server/pricing/match.ts';
-import { PriceCharting, PriceGuide, gradedPrice, oldAddress, parseCsv, parseProduct } from '../../server/pricing/pricecharting.ts';
+import { PriceCharting, PriceGuide, csvRows, gradedPrice, oldAddress, parseCsv, parseProduct } from '../../server/pricing/pricecharting.ts';
 import { type Candidate, type Fetcher, retryPolicy, releaseDate } from '../../server/pricing/sources.ts';
 import { PriceUpdater, pricesDisagree, thinAutoPrices } from '../../server/pricing/updater.ts';
 import { TcgCsv } from '../../server/pricing/tcgcsv.ts';
@@ -213,6 +213,30 @@ describe('matching a card to a product', () => {
     expect(pikachu('Prerelease stamp')).toBe('Pikachu [Prerelease Stamp]');
   });
 
+  it('matches a card to the plain product when every copy of it has the stamp its Variant names', () => {
+    const stamps = ['30th-anniversary'];
+    const set = 'Pokemon 30th Celebration';
+    const match = (variant: string, titles: string[], everyCopy = stamps) => chooseMatch({ name: 'Victini', set: '30th Celebration', number: '012/128', variant }, titles.map((t) => cand(t, set, '12')), everyCopy).match?.title ?? null;
+    for (const v of ['30th Anniversary', '30th Anniversary Holo']) {
+      expect(match(v, ['Victini'])).toBe('Victini');
+      expect(chooseMatch({ name: 'Victini', set: '30th Celebration', number: '012/128', variant: v }, [cand('Victini', set, '12')]).match).toBeNull();
+      // A product that names the stamp is preferred; one that names something else is beside the point.
+      expect(match(v, ['Victini', 'Victini [30th Anniversary]'])).toBe('Victini [30th Anniversary]');
+      expect(match(v, ['Victini [Knockout Collection]', 'Victini'])).toBe('Victini');
+    }
+    for (const v of ['30th Anniversary Reverse Holo', '30th Anniversary Poké Ball', '30th Anniversary Staff Stamp']) expect(match(v, ['Victini'])).toBeNull();
+    expect(match('30th Anniversary', ['Victini', 'Victini'])).toBeNull();
+  });
+
+  it('matches a card to the plain product when every copy of it has the 25th Celebration stamp', () => {
+    const card = (variant: string) => ({ name: 'Pikachu', set: '25th Celebration', number: '005/025', variant });
+    const plain = [cand('Pikachu', 'Pokemon 25th Celebration', '5')];
+    for (const v of ['25th Celebration', '25th Celebration Holo']) {
+      expect(chooseMatch(card(v), plain, ['25th-celebration']).match?.title).toBe('Pikachu');
+      expect(chooseMatch(card(v), plain).match).toBeNull();
+    }
+  });
+
   it('leaves the choice to the person when it isn’t certain', () => {
     // Only a holo version listed: not the same as the plain card.
     const r = chooseMatch({ name: 'Pikachu', set: 'Pokemon McDonalds 2022', number: '7/15' }, [cand('Pikachu [Holo]', 'Pokemon McDonalds 2022', '7')]);
@@ -337,6 +361,29 @@ describe('the daily update with PriceCharting', () => {
     // A token PriceCharting doesn't know: refused, like the API.
     const bad = fakeNet({ 'price-guide/download-custom': () => new Response('Unknown access token', { status: 404 }) });
     await expect(pcApi(bad).priceGuide()).rejects.toThrow(/didn't accept the API token/);
+  });
+
+  it('reads the price guide one row at a time, with the same rows as parseCsv', () => {
+    const text = 'id,console-name,product-name,loose-price\r\n1,Pokemon Base Set,Charizard #4,"$1,250.00"\n2,Pokemon 1999 Topps Movie,"C\'Mon, ""We"" Need Help #53",$2.50\n\n3,Pokemon Base Set,"Charizard [1st Edition] #4",\n\n';
+    expect([...csvRows(text)]).toEqual(parseCsv(text));
+    expect([...csvRows(text)]).toEqual([
+      { id: '1', 'console-name': 'Pokemon Base Set', 'product-name': 'Charizard #4', 'loose-price': '$1,250.00' },
+      { id: '2', 'console-name': 'Pokemon 1999 Topps Movie', 'product-name': 'C\'Mon, "We" Need Help #53', 'loose-price': '$2.50' },
+      { id: '3', 'console-name': 'Pokemon Base Set', 'product-name': 'Charizard [1st Edition] #4', 'loose-price': '' },
+    ]);
+    expect([...csvRows('')]).toEqual([]);
+    const g = new PriceGuide(csvRows(text));
+    expect(g.size).toBe(3);
+    expect(g.get('1')).toMatchObject({ title: 'Charizard', number: '4', usd: 1250 });
+    expect(g.candidates({ name: 'Charizard', number: '004/102' }).map((p) => p.id)).toEqual(['1', '3']);
+  });
+
+  it('keeps every product that shares a card number in the guide', () => {
+    const rows = ['id,console-name,product-name,loose-price'];
+    for (let i = 1; i <= 500; i++) rows.push(`${i},Pokemon Base Set,Pikachu #1,$1.00`);
+    const g = new PriceGuide(csvRows(rows.join('\n')));
+    expect(g.size).toBe(500);
+    expect(g.candidates({ name: 'Pikachu', number: '1/102' })).toHaveLength(500);
   });
 
   it('keeps one automatic price a day for 30 days, one a week before that, and never touches the person’s own entries', async () => {
@@ -791,6 +838,41 @@ describe('prices and pictures from the card databases', () => {
     expect(store.get('cards', 'old')!.officialImageId).toBe(pcPicture.id);
   });
 
+  it("logs TCGplayer's price for a card that prefers it, even far from PriceCharting's", async () => {
+    store.set('settings', 'main', { usdToCad: 1.4271 });
+    const pcLink = { source: 'pricecharting', id: LAPRAS_30TH, linkedBy: 'auto' };
+    store.set('cards', 'pref', lapras({ pricing: { ...pcLink, prefer: 'tcgplayer' } }));
+    expect(await updater(dbNet()).updateCard('pref')).toBe('updated');
+    const c = store.get('cards', 'pref')!;
+    const e = (c.prices as { where: string; usd: number; quotes: object; note: string }[])[0];
+    expect(e).toMatchObject({ where: 'TCGplayer', usd: 2.12, quotes: { pricecharting: 13.2, tcgplayer: 2.12 } });
+    expect(e.note).toContain('not used');
+    expect(c.pricing).toMatchObject({ prefer: 'tcgplayer', disagree: { quotes: { pricecharting: 13.2, tcgplayer: 2.12 } } });
+    // No TCGplayer price that day: PriceCharting's.
+    const noTcg = () => {
+      const card = JSON.parse(fixture('tcgdex-card.json'));
+      delete card.pricing.tcgplayer;
+      for (const v of card.variants_detailed) delete v.pricing.tcgplayer;
+      return Response.json(card);
+    };
+    store.set('cards', 'nopref', lapras({ pricing: { ...pcLink, prefer: 'tcgplayer' } }));
+    expect(await updater(dbNet({ 'api.tcgdex.net/v2/en/cards/sv03.5-131': noTcg })).updateCard('nopref')).toBe('updated');
+    expect((store.get('cards', 'nopref')!.prices as { where: string; usd: number }[])[0]).toMatchObject({ where: 'PriceCharting', usd: 13.2 });
+    // A graded card keeps PriceCharting's price for its grade.
+    store.set('cards', 'graded', lapras({ grader: 'PSA', grade: '10', pricing: { ...pcLink, prefer: 'tcgplayer' } }));
+    expect(await updater(dbNet()).updateCard('graded')).toBe('updated');
+    expect((store.get('cards', 'graded')!.prices as object[])[0]).toMatchObject({ where: 'PriceCharting', usd: 120, grade: 'PSA 10' });
+  });
+
+  it("re-prices a preferred card's past days at TCGplayer's price when rebuilt", () => {
+    const day = (quotes: Record<string, number>) => ({ id: 'd1', date: '2026-10-09', type: 'market', currency: 'CAD', auto: true, usd: 13.2, amount: 18.84, where: 'PriceCharting', quotes, note: 'x' });
+    store.set('cards', 'p', lapras({ pricing: { source: 'none', prefer: 'tcgplayer' }, prices: [day({ pricecharting: 13.2, tcgplayer: 2.12 })] }));
+    store.set('cards', 'q', lapras({ pricing: { source: 'none' }, prices: [day({ pricecharting: 13.2, tcgplayer: 2.12 })] }));
+    updater(dbNet()).rebuildPrices(true);
+    expect((store.get('cards', 'p')!.prices as object[])[0]).toMatchObject({ usd: 2.12, where: 'TCGplayer' });
+    expect((store.get('cards', 'q')!.prices as object[])[0]).toMatchObject({ usd: 13.2, where: 'PriceCharting' });
+  });
+
   it("doesn't price a card only Cardmarket prices", async () => {
     store.set('cards', 'c1', lapras({ variant: '', rarity: 'Common' }));
     // TCGdex has no TCGplayer price for it (so no product either), but Cardmarket's, which isn't used.
@@ -1034,6 +1116,56 @@ describe('prices and pictures from the card databases', () => {
     expect((c.prices as { where: string; quotes: object }[]).at(-1)).toMatchObject({ where: 'PriceCharting', quotes: { pricecharting: 1.01, tcgplayer: 0.24 } });
   });
 
+  describe('a card whose every copy has the anniversary stamp', () => {
+    const TD = { id: '30th-131', localId: '131', name: 'Lapras', set: { id: '30th', name: '30th Celebration' }, variants_detailed: [{ type: 'holo', stamp: ['30th-anniversary'], thirdParty: { tcgplayer: 700001 }, pricing: { tcgplayer: { holofoil: { marketPrice: 3 } } } }] };
+    const stamped = (over: Record<string, unknown> = {}) => lapras({ set: '30th Celebration', number: '131/128', variant: '30th Anniversary Holo', details: { source: 'tcgdex', result: 'complete', id: '30th-131', checkedAt: '2026-10-01T00:00:00Z' }, ...over });
+    const net = (over: Record<string, () => Response> = {}) => dbNet({ 'api.tcgdex.net/v2/en/cards/30th-131': () => Response.json(TD), ...over });
+    const nothing = { 'api/products?q=': () => Response.json({ status: 'success', products: [] }) };
+    const searches = (n: Net) => n.calls.filter((u) => u.includes('api/products?q=')).length;
+    const yesterday = '2026-10-09T15:00:00Z';
+    const missed = () => ({ source: 'tcgplayer', id: '700001', linkedBy: 'auto', pair: { source: 'pricecharting', id: null, checkedAt: yesterday } });
+
+    it("links it to PriceCharting's plain product, with TCGplayer's as the pair", async () => {
+      store.set('cards', 'c1', stamped());
+      expect(await updater(net()).updateCard('c1')).toBe('updated');
+      expect(store.get('cards', 'c1')).toMatchObject({ variant: '30th Anniversary Holo', pricing: { source: 'pricecharting', id: LAPRAS_30TH, pair: { source: 'tcgplayer', id: '700001' } } });
+    });
+
+    it('looks for a card missed because of the stamp at the next update, once', async () => {
+      store.set('cards', 'found', stamped({ pricing: missed() }));
+      await updater(net()).updateCard('found');
+      expect(store.get('cards', 'found')!.pricing).toMatchObject({ source: 'pricecharting', id: LAPRAS_30TH });
+
+      store.set('cards', 'none', stamped({ pricing: missed() }));
+      const first = net(nothing);
+      await updater(first).updateCard('none');
+      expect(searches(first)).toBe(1);
+      expect(store.get('cards', 'none')!.pricing).toMatchObject({ pair: { source: 'pricecharting', id: null, stampRead: true } });
+      const second = net(nothing);
+      await updater(second).updateCard('none');
+      expect(searches(second)).toBe(0);
+    });
+
+    it("doesn't count a search made while TCGdex didn't answer", async () => {
+      store.set('cards', 'c1', stamped({ pricing: { source: 'tcgplayer', id: '700001', linkedBy: 'auto' } }));
+      await updater(net({ ...nothing, 'api.tcgdex.net/v2/en/cards/30th-131': () => new Response('down', { status: 503 }) })).updateCard('c1');
+      expect((store.get('cards', 'c1')!.pricing as { pair: { stampRead?: boolean } }).pair.stampRead).toBeUndefined();
+      await updater(net()).updateCard('c1');
+      expect(store.get('cards', 'c1')!.pricing).toMatchObject({ source: 'pricecharting', id: LAPRAS_30TH });
+    });
+
+    it('leaves PriceCharting turned off, and products chosen by hand, alone', async () => {
+      store.set('cards', 'off', stamped({ pricing: { ...missed(), pair: { source: 'pricecharting', off: true } } }));
+      store.set('cards', 'chosen', stamped({ pricing: { source: 'pricecharting', id: '5809512', title: 'Lapras', linkedBy: 'user' } }));
+      const n = net();
+      await updater(n).updateCard('off');
+      await updater(n).updateCard('chosen');
+      expect(searches(n)).toBe(0);
+      expect(store.get('cards', 'off')!.pricing).toMatchObject({ source: 'tcgplayer', pair: { source: 'pricecharting', off: true } });
+      expect(store.get('cards', 'chosen')!.pricing).toMatchObject({ source: 'pricecharting', id: '5809512', linkedBy: 'user' });
+    });
+  });
+
   it('uses the sources that answered when PriceCharting fails or has no price', async () => {
     const both = () => lapras({ variant: '', pricing: { source: 'pricecharting', id: LAPRAS_30TH, linkedBy: 'auto', pair: { source: 'tcgplayer', id: '516694', linkedBy: 'auto' } } });
     store.set('cards', 'pcDown', both());
@@ -1202,11 +1334,56 @@ describe('pricing over HTTP', () => {
     const off = await request(app).post('/api/pricing/link/c2').send({ pair: 'off' }).expect(200);
     expect(off.body).toMatchObject({ outcome: 'updated', card: { pricing: { pair: { source: 'tcgplayer', off: true } } } });
     await request(app).post('/api/pricing/link/nope').send({ source: 'off' }).expect(404);
+    // TCGplayer's price alone for the card, kept through turning pricing off and on, and choosing a product.
+    const pref = await request(app).post('/api/pricing/link/c2').send({ prefer: 'tcgplayer' }).expect(200);
+    expect(pref.body.card.pricing.prefer).toBe('tcgplayer');
+    await request(app).post('/api/pricing/link/c2').send({ source: 'off' }).expect(200);
+    expect(store.get('cards', 'c2')!.pricing).toMatchObject({ source: 'off', prefer: 'tcgplayer' });
+    await request(app).post('/api/pricing/link/c2').send({ source: 'auto' }).expect(200);
+    expect(store.get('cards', 'c2')!.pricing).toMatchObject({ prefer: 'tcgplayer' });
+    await request(app).post('/api/pricing/link/c2').send({ source: 'pricecharting', id: LAPRAS_30TH, title: 'Lapras' }).expect(200);
+    expect(store.get('cards', 'c2')!.pricing).toMatchObject({ source: 'pricecharting', id: LAPRAS_30TH, prefer: 'tcgplayer' });
+    const back = await request(app).post('/api/pricing/link/c2').send({ prefer: 'method' }).expect(200);
+    expect(back.body.card.pricing.prefer ?? null).toBeNull();
+    await request(app).post('/api/pricing/link/c2').send({ prefer: 'ebay' }).expect(400);
+    store.set('cards', 'seal', { name: 'Box', kind: 'sealed', sealedType: 'booster-box', language: 'English', status: 'binder', prices: [], pricing: { source: 'tcgplayer', id: '111', groupId: 1 } });
+    await request(app).post('/api/pricing/link/seal').send({ prefer: 'tcgplayer' }).expect(400);
     await request(app).post('/api/pricing/run').expect(202);
     await updater.runAll('manual');
     expect((await request(app).post('/api/pricing/run').send({ scope: 'pictures', force: true }).expect(202)).body).toEqual({ started: true, scope: 'pictures' });
     await request(app).post('/api/pricing/run').send({ scope: 'photos' }).expect(400);
     await request(createApp({ store, assets })).post('/api/pricing/run').expect(503);
+  });
+
+  it("chooses a sealed item's PriceCharting product, and nothing else about it", async () => {
+    const found = [
+      { id: '10', 'product-name': 'Pikachu #5', 'console-name': 'Pokemon Surging Sparks', 'loose-price': 100 },
+      { id: '11', 'product-name': 'Surging Sparks Booster Box', 'console-name': 'Pokemon Surging Sparks', 'loose-price': 14000 },
+    ];
+    const net = fakeNet({ 'api/products?q=': () => Response.json({ status: 'success', products: found }) });
+    const { app } = setup(net, { token: 'a'.repeat(40) });
+    const pricing = { source: 'tcgplayer', id: '111', groupId: 1, linkedBy: 'user' };
+    const box = { name: 'Surging Sparks Booster Box', kind: 'sealed', sealedType: 'booster-box', language: 'English', status: 'binder', prices: [], pricing };
+    store.set('cards', 'box', box);
+    store.set('cards', 'box2', box);
+    store.set('cards', 'loose', { ...box, pricing: undefined });
+    const s = await request(app).get('/api/pricing/search?card=box&q=surging').expect(200);
+    expect(s.body.candidates.map((c: Candidate) => c.id)).toEqual(['11']);
+    const ok = await request(app).post('/api/pricing/link/box').send({ source: 'pricecharting', id: '11', title: 'Surging Sparks Booster Box', set: 'Pokemon Surging Sparks' }).expect(200);
+    expect(ok.body).toMatchObject({ items: 2, card: { pricing: { source: 'tcgplayer', id: '111', groupId: 1, pair: { source: 'pricecharting', id: '11', linkedBy: 'user' } } } });
+    expect(store.get('cards', 'box2')!.pricing).toMatchObject({ pair: { id: '11' } });
+    await request(app).post('/api/pricing/link/box').send({ source: 'pricecharting', id: 'abc' }).expect(400);
+    for (const bad of [{ source: 'tcgplayer', id: '5' }, { source: 'off' }, { source: 'auto' }, { pair: 'auto' }]) {
+      await request(app).post('/api/pricing/link/box').send(bad).expect(400);
+    }
+    store.set('cards', 'gone', { ...box, status: 'sold' });
+    await request(app).post('/api/pricing/link/gone').send({ source: 'pricecharting', id: '11' }).expect(400);
+    expect(store.get('cards', 'gone')!.pricing).toEqual(pricing);
+    await request(app).post('/api/pricing/link/loose').send({ source: 'pricecharting', id: '11' }).expect(400);
+    expect(store.get('cards', 'box')!.pricing).toMatchObject({ source: 'tcgplayer', id: '111', groupId: 1 });
+    const off = await request(app).post('/api/pricing/link/box').send({ pair: 'off' }).expect(200);
+    expect(off.body.card.pricing.pair).toBeNull();
+    expect(store.get('cards', 'box2')!.pricing).toMatchObject({ pair: null });
   });
 
   it("keeps PriceCharting's token in its own file, checked with PriceCharting first, and never shows it", async () => {

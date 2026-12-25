@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { SourceUnavailable } from '#application/catalog/ports.ts';
-import { TcgCsvClient } from '#infrastructure/catalog/tcgcsv.ts';
+import { TCGCSV_JAPANESE, TcgCsvClient } from '#infrastructure/catalog/tcgcsv.ts';
 import { type Fetcher, retryPolicy } from '#infrastructure/http/get.ts';
 
 const BASE = 'https://tcgcsv.com/tcgplayer/3';
@@ -33,6 +33,22 @@ describe("TCGplayer's catalog from tcgcsv.com", () => {
     at = new Date('2026-10-04T12:00:00Z');
     await client.groupList();
     assert.equal(client.downloads, 4);
+  });
+
+  it('downloads the Japanese category (85) when asked, and the English one (3) otherwise', async () => {
+    const asked: string[] = [];
+    const fetcher: Fetcher = async (url) => {
+      asked.push(url);
+      return Response.json({ success: true, results: [] });
+    };
+    await new TcgCsvClient({ fetcher, gapMs: 0, category: TCGCSV_JAPANESE }).groupList();
+    await new TcgCsvClient({ fetcher, gapMs: 0 }).groupList();
+    assert.deepEqual(asked, ['https://tcgcsv.com/tcgplayer/85/groups', 'https://tcgcsv.com/tcgplayer/3/groups']);
+  });
+
+  it('says the Japanese catalog is unavailable when it fails', async () => {
+    const client = new TcgCsvClient({ fetcher: async () => new Response('', { status: 503 }), gapMs: 0, category: TCGCSV_JAPANESE });
+    await assert.rejects(client.groupList(), SourceUnavailable);
   });
 
   it("stops asking after failing three times in a row, until it's reset", async () => {
@@ -93,5 +109,21 @@ describe("TCGplayer's catalog from tcgcsv.com", () => {
     assert.equal(results[3]?.status, 'rejected');
     assert.match(String((results[3] as PromiseRejectedResult).reason), /kept failing/);
     assert.ok(!asked.some((p) => p.startsWith('/4/')));
+  });
+
+  it("downloads only a set's products for the Japanese index, and keeps nothing of them", async () => {
+    const asked: string[] = [];
+    const client = new TcgCsvClient({ fetcher: tcgcsv({ '/1/products': [{ productId: 5, groupId: 1, name: 'Ho-Oh' }], '/1/prices': [] }, asked), gapMs: 0 });
+    assert.deepEqual(await client.products(1), [{ productId: 5, groupId: 1, name: 'Ho-Oh' }]);
+    await client.products(1);
+    assert.deepEqual(asked, ['/1/products', '/1/products']);
+  });
+
+  it('reuses a set already downloaded today for its products', async () => {
+    const asked: string[] = [];
+    const client = new TcgCsvClient({ fetcher: tcgcsv({ '/1/products': [{ productId: 5, groupId: 1, name: 'Ho-Oh' }], '/1/prices': [] }, asked), gapMs: 0 });
+    await client.group(1);
+    assert.deepEqual(await client.products(1), [{ productId: 5, groupId: 1, name: 'Ho-Oh' }]);
+    assert.deepEqual(asked, ['/1/products', '/1/prices']);
   });
 });

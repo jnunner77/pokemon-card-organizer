@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { adminSettingsFrom, checkPriceMethod, checkPricingSchedule, DEFAULT_ADMIN_SETTINGS } from '#domain/admin/settings.ts';
+import { adminSettingsFrom, checkCardReaderLimit, checkCardReaderModel, checkPriceMethod, checkPricingSchedule, DEFAULT_ADMIN_SETTINGS } from '#domain/admin/settings.ts';
 
 const refused = (r: { ok: boolean; error?: { message: string } }) => {
   assert.ok(!r.ok);
@@ -55,5 +55,40 @@ describe('admin settings', () => {
     assert.deepEqual(old.pricing, { enabled: true, hour: 7 });
     assert.deepEqual(old.priceMethod?.weights, { pricecharting: 40, tcgplayer: 40 });
     assert.equal(adminSettingsFrom({ priceMethod: null }, DEFAULT_ADMIN_SETTINGS).priceMethod, null);
+  });
+
+  it('keep a saved price rounding, fix a bad one field by field, and leave it out when missing', () => {
+    assert.deepEqual(adminSettingsFrom({ priceRounding: { increment: 0.5, direction: 'down' } }, DEFAULT_ADMIN_SETTINGS).priceRounding, { increment: 0.5, direction: 'down' });
+    assert.deepEqual(adminSettingsFrom({ priceRounding: { increment: 'x', direction: 'down' } }, DEFAULT_ADMIN_SETTINGS).priceRounding, { increment: 5, direction: 'down' });
+    assert.equal(adminSettingsFrom({ priceRounding: null }, DEFAULT_ADMIN_SETTINGS).priceRounding, null);
+    assert.ok(!('priceRounding' in adminSettingsFrom({}, DEFAULT_ADMIN_SETTINGS)));
+  });
+
+  it('take the most readings with Claude a day: a whole number 0-10000, or null for the server default', () => {
+    for (const limit of [0, 250, 10000]) assert.deepEqual(checkCardReaderLimit({ limit }), { ok: true, value: limit });
+    assert.deepEqual(checkCardReaderLimit({ limit: null }), { ok: true, value: null });
+    for (const bad of [{ limit: -1 }, { limit: 1.5 }, { limit: 10001 }, { limit: '5' }, {}, { limit: 5, x: 1 }, { limit: null, x: 1 }, 5, null, 'x']) {
+      assert.ok(refused(checkCardReaderLimit(bad)), JSON.stringify(bad));
+      assert.equal(checkCardReaderLimit(bad).ok, false);
+    }
+  });
+
+  it('keep a saved daily limit, or fall back to the server default when it is junk', () => {
+    assert.equal(adminSettingsFrom({ cardReaderDailyLimit: 0 }, DEFAULT_ADMIN_SETTINGS).cardReaderDailyLimit, 0);
+    assert.equal(adminSettingsFrom({ cardReaderDailyLimit: 42 }, DEFAULT_ADMIN_SETTINGS).cardReaderDailyLimit, 42);
+    for (const junk of [-1, 1.5, 10001, '5', null]) assert.equal(adminSettingsFrom({ cardReaderDailyLimit: junk }, DEFAULT_ADMIN_SETTINGS).cardReaderDailyLimit, null);
+    assert.equal(adminSettingsFrom({}, DEFAULT_ADMIN_SETTINGS).cardReaderDailyLimit, undefined);
+  });
+
+  it('take the model that reads scanned cards: a listed id, or null for the server default', () => {
+    for (const model of ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2']) assert.deepEqual(checkCardReaderModel({ model }), { ok: true, value: model });
+    assert.deepEqual(checkCardReaderModel({ model: null }), { ok: true, value: null });
+    for (const bad of [{ model: 'gpt-4o' }, { model: 5 }, {}, { model: 'claude-haiku-5-5', x: 1 }, { model: null, x: 1 }, 'x', null]) assert.equal(checkCardReaderModel(bad).ok, false, JSON.stringify(bad));
+  });
+
+  it('keep a saved model, or fall back to the server default when it is not on the list', () => {
+    assert.equal(adminSettingsFrom({ cardReaderModel: 'claude-opus-5-5' }, DEFAULT_ADMIN_SETTINGS).cardReaderModel, 'claude-opus-5-5');
+    for (const junk of ['claude-sonnet-4-6', 5, null]) assert.equal(adminSettingsFrom({ cardReaderModel: junk }, DEFAULT_ADMIN_SETTINGS).cardReaderModel, null);
+    assert.equal(adminSettingsFrom({}, DEFAULT_ADMIN_SETTINGS).cardReaderModel, undefined);
   });
 });

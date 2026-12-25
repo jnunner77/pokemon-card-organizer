@@ -6,6 +6,8 @@
      out and its weight goes to the anchor; a source with no price shares its weight among the rest.
    - highest: the highest source, unless it's outside the tolerance, then the anchor's price.
    - pricecharting: PriceCharting's price, else TCGplayer's.
+   A card can prefer TCGplayer ("tcgplayer", the third argument): on a day TCGplayer has a price, that
+   is the price, whatever the method and tolerance; else the method runs as usual. Other values are ignored.
    A plain script: the page uses window.BinderBlend, the server and the tests load it the same way. */
 (function (root) {
   "use strict";
@@ -35,7 +37,7 @@
    * {usd, where, used: {source: share 0-1}, out: [sources left out], anchor, summary}: `where` is
    * the source's name, or "Blend" when more than one source counted.
    */
-  function price(quotes, opts) {
+  function price(quotes, opts, prefer) {
     const o = settings(opts);
     const q = {};
     for (const k of ORDER) if (quotes && typeof quotes[k] === "number" && quotes[k] > 0) q[k] = quotes[k];
@@ -46,6 +48,9 @@
     const off = k => Math.abs(q[k] - q[anchor]) / q[anchor] * 100 > o.tolerance + 1e-9;
     const out = have.filter(k => k !== anchor && off(k));
     const fmt = k => `${NAME[k]} US$${q[k].toFixed(2)}`;
+    if (prefer === "tcgplayer" && q.tcgplayer != null) {
+      return { usd: q.tcgplayer, where: NAME.tcgplayer, used: { tcgplayer: 1 }, out: [], anchor: "tcgplayer", summary: `${fmt("tcgplayer")} (TCGplayer's price for this card${q.pricecharting != null ? `; ${fmt("pricecharting")} not used` : ""})` };
+    }
     const why = out.length ? ` · left out (more than ${pct(o.tolerance)} from ${NAME[anchor]}): ${out.map(fmt).join(", ")}` : "";
 
     if (o.method === "pricecharting") {

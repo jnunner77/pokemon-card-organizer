@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { arrangement, placements, priceChange } from '#presentation/ledger/parse.ts';
+import { arrangement, binderDeletion, placements, priceChange } from '#presentation/ledger/parse.ts';
 
 describe('ledger request bodies', () => {
   it('price changes: add, update, remove and fields, nothing else', () => {
@@ -16,6 +16,14 @@ describe('ledger request bodies', () => {
     assert.deepEqual(arrangement({ moves: [] }), { moves: [], saveLayout: false });
     for (const bad of [{}, { moves: [{ id: 'c1', page: 0, slot: 1 }] }, { moves: [{ id: 'c1', page: 1, slot: 65 }] }, { moves: [{ id: 'bad id', page: 1, slot: 1 }] }, { moves: [], saveLayout: 'yes' }]) {
       assert.equal(arrangement(bad), null, JSON.stringify(bad));
+    }
+  });
+
+  it('deleting a binder: how many cards it held, nothing else', () => {
+    assert.deepEqual(binderDeletion({ cards: 0 }), { cards: 0 });
+    assert.deepEqual(binderDeletion({ cards: 3 }), { cards: 3 });
+    for (const bad of [{}, { cards: -1 }, { cards: 1.5 }, { cards: '3' }, { cards: 3, extra: 1 }, null, [], 3]) {
+      assert.equal(binderDeletion(bad), null, JSON.stringify(bad));
     }
   });
 

@@ -31,6 +31,14 @@ describe('TCGdex over its API', () => {
     assert.deepEqual(asked, ['/cards?name=Pok%C3%A9dex', '/cards?localId=87', '/sets/base1', '/sets?name=Base%20Set', '/cards/swshp-SWSH050']);
   });
 
+  it('asks for the sets with an official code, exactly', async () => {
+    const asked: string[] = [];
+    const db = new TcgdexCardDatabase({ fetcher: tcgdex({ '/sets?abbreviation.official=eq%3ASCR': [{ id: 'sv07', name: 'Stellar Crown' }], '/sets?abbreviation.official=eq%3AZZZ': [] }, asked) });
+    assert.deepEqual(await db.setsWithCode('SCR'), [{ id: 'sv07', name: 'Stellar Crown' }]);
+    assert.deepEqual(await db.setsWithCode('ZZZ'), []);
+    assert.deepEqual(asked, ['/sets?abbreviation.official=eq%3ASCR', '/sets?abbreviation.official=eq%3AZZZ']);
+  });
+
   it('remembers answers for an hour (sets for a day), and asks again after a failure', async () => {
     const asked: string[] = [];
     let at = new Date('2026-10-03T12:00:00Z');

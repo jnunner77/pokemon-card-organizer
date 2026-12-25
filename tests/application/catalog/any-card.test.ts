@@ -17,6 +17,7 @@ const SETS = [
   { id: 'base4', name: 'Base Set 2', cardCount: { official: 130 } },
   { id: 'A1', name: 'Genetic Apex', cardCount: { official: 226 } },
   { id: 'sv03.5', name: '151', cardCount: { official: 165 } },
+  { id: 'sv07', name: 'Stellar Crown', cardCount: { official: 142 } },
   { id: 'swshp', name: 'SWSH Black Star Promos', cardCount: { official: 307 } },
   { id: '30th', name: '30th Celebration', cardCount: { official: 128 } },
   { id: '30th-c', name: '30th Classic Collection', cardCount: { official: 25 } },
@@ -30,6 +31,8 @@ const CARDS = [
   { id: 'sv03.5-199', localId: '199', name: 'Charizard ex' },
   { id: 'swshp-SWSH050', localId: 'SWSH050', name: 'Charizard V' },
   { id: 'sv03.5-151', localId: '151', name: 'Charizard' },
+  { id: 'sv03.5-025', localId: '025', name: 'Mew' },
+  { id: 'sv07-141', localId: '141', name: 'Payapa Berry' },
 ];
 
 /** TCGdex as it answers: searches by part of a name or number, and the cards and sets it has. */
@@ -39,6 +42,10 @@ function tcgdex(p: string): unknown {
   if (p.startsWith('/cards?localId=')) return CARDS.filter((c) => c.localId.toLowerCase().includes(String(q.get('localId')).toLowerCase()));
   const routes: Record<string, unknown> = {
     '/sets': SETS,
+    '/sets?abbreviation.official=eq%3ASCR': [SETS[4]],
+    '/sets?abbreviation.official=eq%3AMEW': [SETS[3]],
+    '/sets/sv07': { ...SETS[4], cards: [{ id: 'sv07-141', localId: '141', name: 'Payapa Berry' }, { id: 'sv07-170', localId: '170', name: 'Terapagos ex' }] },
+    '/sets/sv03.5': { ...SETS[3], cards: [{ id: 'sv03.5-025', localId: '025', name: 'Mew' }, { id: 'sv03.5-006', localId: '006', name: 'Charizard ex' }, { id: 'sv03.5-199', localId: '199', name: 'Charizard ex' }] },
     '/series/tcgp': { sets: [{ id: 'A1' }] },
     '/sets/base1': { id: 'base1', name: 'Base Set', releaseDate: '1999-01-09', abbreviation: { official: 'BS' } },
     '/cards/base1-4': CHARIZARD,
@@ -50,7 +57,7 @@ function tcgdex(p: string): unknown {
 }
 
 const search = async (query: string, t = setUp({ answers: tcgdex })) => {
-  const r = await new SearchAnyCard(t.deps).execute({ query });
+  const r = await new SearchAnyCard(t.deps).execute({ query, language: 'en' });
   assert.ok(r.ok);
   return r.value;
 };
@@ -106,10 +113,42 @@ describe('searching for any card', () => {
     assert.equal(t.database.asked.filter((c) => c.startsWith('/cards?')).length, 7);
   });
 
+  it('finds a card by its set code or set id and number, first', async () => {
+    for (const q of ['SCR 141', 'scr 141', 'SCR 141/142', 'SV7 141', 'sv07 141']) assert.equal((await ids(q))[0], 'sv07-141', q);
+    assert.deepEqual(await ids('SCR terapagos 170'), ['sv07-170']);
+    assert.deepEqual(await ids('SCR 141/200'), []);
+  });
+
+  it('finds a scanned card by its set code and number with the set size, or the number alone', async () => {
+    assert.deepEqual(await ids('MEW 199/165'), ['sv03.5-199']);
+    assert.deepEqual(await ids('199/165'), ['sv03.5-199']);
+    assert.deepEqual(await ids('MEW 199/999'), []);
+  });
+
+  it('keeps name results first when the code is also a name', async () => {
+    assert.deepEqual(await ids('mew 25'), ['sv03.5-025']);
+    assert.deepEqual(await ids('charizard base set 4'), ['base1-4', 'base4-4']);
+  });
+
+  it('answers with the name results when the code lookups find nothing or fail', async () => {
+    const t = setUp({ answers: tcgdex });
+    assert.deepEqual((await search('cha 6', t)).hits.map((h) => h.id), ['sv03.5-006']);
+    const failing = setUp({ answers: (p) => (p === '/sets/sv07' ? undefined : tcgdex(p)) });
+    assert.deepEqual((await search('charizard 4', failing)).hits.map((h) => h.id), ['base4-4', 'base1-4']);
+    assert.deepEqual((await search('SCR 141', failing)).hits, []);
+  });
+
+  it('still says when the card database is down for a code search', async () => {
+    const t = setUp({ answers: tcgdex });
+    t.database.down = true;
+    const r = await new SearchAnyCard(t.deps).execute({ query: 'SCR 141', language: 'en' });
+    assert.ok(!r.ok && r.error.code === 'CARD_DATABASE_UNAVAILABLE');
+  });
+
   it("says when the card database didn't answer", async () => {
     const t = setUp({ answers: tcgdex });
     t.database.down = true;
-    assert.deepEqual(await new SearchAnyCard(t.deps).execute({ query: 'pikachu' }), { ok: false, error: { code: 'CARD_DATABASE_UNAVAILABLE', message: "Couldn't reach api.tcgdex.net: getaddrinfo ENOTFOUND api.tcgdex.net" } });
+    assert.deepEqual(await new SearchAnyCard(t.deps).execute({ query: 'pikachu', language: 'en' }), { ok: false, error: { code: 'CARD_DATABASE_UNAVAILABLE', message: "Couldn't reach api.tcgdex.net: getaddrinfo ENOTFOUND api.tcgdex.net" } });
   });
 });
 
@@ -120,7 +159,7 @@ describe('searching for any card warms the TCGplayer set list', () => {
   it('asks for it once when a search finds cards, and again only after ten minutes', async () => {
     const t = warm();
     const searching = new SearchAnyCard(t.deps);
-    const found = async () => assert.ok((await searching.execute({ query: 'charizard' })).ok);
+    const found = async () => assert.ok((await searching.execute({ query: 'charizard', language: 'en' })).ok);
     await found();
     assert.equal(lists(t), 1);
     await found();
@@ -148,7 +187,7 @@ describe('searching for any card warms the TCGplayer set list', () => {
 });
 
 describe("one card's details and printings", () => {
-  const show = async (id: string, t = setUp({ answers: tcgdex })) => new ShowAnyCard(t.deps).execute({ id });
+  const show = async (id: string, t = setUp({ answers: tcgdex })) => new ShowAnyCard(t.deps).execute({ id, language: 'en' });
 
   it('gives its details, and its printings priced the way the daily update would', async () => {
     const t = setUp({ answers: tcgdex });
@@ -199,14 +238,14 @@ describe("one card's details and printings", () => {
 });
 
 describe("one card's details, before its prices", () => {
-  const details = async (id: string, t = setUp({ answers: tcgdex })) => new ShowAnyCardDetails(t.deps).execute({ id });
+  const details = async (id: string, t = setUp({ answers: tcgdex })) => new ShowAnyCardDetails(t.deps).execute({ id, language: 'en' });
 
   it('gives the same details and printings as the full answer, without prices', async () => {
     const t = setUp({ answers: tcgdex });
     const r = await details('base1-4', t);
     assert.ok(r.ok);
     matches(r.value, { id: 'base1-4', name: 'Charizard', number: '4', total: 102, set: 'Base Set', setCode: 'BS', rarity: 'Rare', artist: 'Mitsuhiro Arita', released: '1999-01-09', image: 'https://assets.tcgdex.net/en/base/base1/4/high.webp' });
-    const full = await new ShowAnyCard(setUp({ answers: tcgdex }).deps).execute({ id: 'base1-4' });
+    const full = await new ShowAnyCard(setUp({ answers: tcgdex }).deps).execute({ id: 'base1-4', language: 'en' });
     assert.ok(full.ok);
     assert.deepEqual(
       r.value.printings,
@@ -244,7 +283,7 @@ describe('searching for any card fetches its top result ahead', () => {
   };
   const ahead = () => setUp({ answers });
   const searchFor = async (searching: SearchAnyCard, query: string) => {
-    const r = await searching.execute({ query });
+    const r = await searching.execute({ query, language: 'en' });
     assert.ok(r.ok);
     await searching.idle();
     return r.value;
@@ -308,7 +347,7 @@ describe('searching for any card fetches its top result ahead', () => {
   it('answers without waiting for it', async () => {
     const t = ahead();
     t.anyCardPricing.hold = new Promise(() => undefined);
-    const r = await new SearchAnyCard(t.deps).execute({ query: 'charizard base set 4' });
+    const r = await new SearchAnyCard(t.deps).execute({ query: 'charizard base set 4', language: 'en' });
     assert.ok(r.ok && r.value.hits.length > 0);
   });
 
@@ -329,9 +368,10 @@ describe('searching for any card fetches its top result ahead', () => {
         return db.sets();
       },
       setsNamed: (n) => db.setsNamed(n),
+      setsWithCode: (c) => db.setsWithCode(c),
       pocketSets: () => db.pocketSets(),
     };
-    const pending = new SearchAnyCard({ ...t.deps, database: gated }).execute({ query: 'charizard' });
+    const pending = new SearchAnyCard({ ...t.deps, database: gated }).execute({ query: 'charizard', language: 'en' });
     await new Promise((resolve) => setImmediate(resolve));
     assert.ok(t.database.asked.some((p) => p.startsWith('/cards?name=')));
     assert.ok(!t.database.asked.includes('/sets'));

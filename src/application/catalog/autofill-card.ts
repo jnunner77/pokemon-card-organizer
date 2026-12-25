@@ -1,3 +1,4 @@
+import { isSealed } from '#domain/cards/sealed.ts';
 import { cardLabel, lastFilled } from '#domain/catalog/details.ts';
 import { changeCard, readCard } from './cards.ts';
 import type { CatalogDeps } from './deps.ts';
@@ -39,7 +40,7 @@ export class AutofillCard {
     if (!card) return;
     const label = cardLabel(card);
     // What was found for the card it was (its match, release date, an automatic price match) goes.
-    if (changed) await changeCard(deps, cardId, (c) => c.forgetFormerCard(deps.clock.now()));
+    if (changed && !isSealed(card)) await changeCard(deps, cardId, (c) => c.forgetFormerCard(deps.clock.now()));
     const result = await this.#fill.execute({ cardId, force: changed });
     if (result === 'filled') deps.log.info(`Filled in ${label}: ${lastFilled((await readCard(deps, cardId)) ?? {}).join(', ')} from TCGdex`);
     // Without automatic prices, only its details; during the daily run, that run prices it.

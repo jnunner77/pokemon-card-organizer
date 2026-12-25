@@ -19,7 +19,7 @@ const OWNERS = [["","Not set"],["Megan","Megan"],["Justin","Justin"],["Maiya","M
 const LANGS = ["English","Japanese","Korean","Chinese (Traditional)","Chinese (Simplified)","Other"];
 
 const S = {
-  db:null, assets:null, downloads:null, mode:"loading",
+  db:null, assets:null, rounding:window.BinderGuestPrice.DEFAULT_ROUNDING, gpEach:null, downloads:null, mode:"loading",
   binders:[], cards:[], settings:{usdToCad:1.37},
   binderId: null, page: 1, view: store.get("view","pages") === "list" ? "list" : "pages",
   q:"", scope: store.get("scope","binder"), sort: store.get("sort",{k:"loc",d:1}),
@@ -47,6 +47,8 @@ const owned = c => held(c) && !c.placeholder && c.watchlist!==true;
 /* price watches (watch.js): a card only on the watchlist isn't in the collection, so it's left out of its lists and totals */
 const W = window.BinderWatch;
 const ledgerCards = () => S.cards.filter(c => !W.onWatchlist(c));
+/* the cards that are in the collection and not only on the Sales tab */
+const binderCards = () => window.BinderSales.withoutSales(ledgerCards(), saleInfo);
 const watchList = () => W.list(S.cards, valueOf);
 /* sale record: quick sells store a snapshot; cards sold through the price log are worked out on the fly. Paid beats market as the cost basis. */
 function costBasis(c){ const pd = paidOf(c); if(pd!=null) return {cost:pd, basis:"paid"}; const v = valueOf(c); if(v!=null) return {cost:v, basis:"market"}; return {cost:null, basis:"none"}; }
@@ -54,8 +56,10 @@ function saleInfo(c){
   if(c.sale && typeof c.sale.soldCAD === "number") return {...c.sale, quick:true};
   const sd = soldOf(c); if(sd==null) return null;
   const p = latestOf(c,["mysale"]), cb = costBasis(c);
-  return {soldCAD:sd, amount:p.amount, currency:p.currency, date:p.date, where:p.where, at:p.at, cost:cb.cost, basis:cb.basis, profit: cb.cost!=null ? Math.round((sd-cb.cost)*100)/100 : null, quick:false};
+  return {soldCAD:sd, amount:p.amount, currency:p.currency, date:p.date, where:p.where, at:p.at, cost:cb.cost, basis:cb.basis, profit: cb.cost!=null ? Math.round((sd-cb.cost)*100)/100 : null, from:c.sale?.from || null, quick:false};
 }
+/* a sold or traded card with a sale: it is on the Sales tab, in no binder */
+const onSalesTab = c => window.BinderSales.onSalesTab(c, saleInfo(c));
 const salesList = () => S.cards.map(c=>({c, s:saleInfo(c)})).filter(x=>x.s).sort((a,b)=>(b.s.date||"").localeCompare(a.s.date||"") || (b.s.at||"").localeCompare(a.s.at||""));
 function salesTotals(){ const l = salesList(); return {n:l.length, rev:l.reduce((t,x)=>t+x.s.soldCAD,0), cost:l.reduce((t,x)=>t+(x.s.cost??0),0), profit:l.reduce((t,x)=>t+(x.s.profit??0),0), nobasis:l.filter(x=>x.s.profit==null).length}; }
 const signed = n => n==null ? "—" : (n>=0?"+":"−") + money(Math.abs(n));
@@ -68,7 +72,7 @@ const sortedBinders = () => S.binders.slice().sort((a,b)=>(a.order??0)-(b.order?
 const isSpecial = id => id === "__loose" || id === "__sales" || id === "__watch";
 const curBinder = () => isSpecial(S.binderId) ? null : binderById(S.binderId);
 const cardsIn = id => S.cards.filter(c => c.binderId === id);
-const looseCards = () => S.cards.filter(c => (!c.binderId || !binderById(c.binderId)) && !(c.sale && c.status==="sold") && !W.onWatchlist(c));
+const looseCards = () => S.cards.filter(c => (!c.binderId || !binderById(c.binderId)) && !onSalesTab(c) && !W.onWatchlist(c));
 /* a display case (like the one taken to card shows) holds cards with no pages or pockets */
 const isCase = b => b?.kind === "case";
 /* a pocket holds copies of one card (BinderStack): stackAt is all of them, top copy first; cardAt is the top copy */
@@ -80,7 +84,7 @@ const pocketsOf = b => POCKETS[b?.pockets] ? b.pockets : 9;
 const maxPage = bid => Math.max(1, ...cardsIn(bid).map(c => c.page||1));
 const locText = c => { const b = binderById(c.binderId); return W.onWatchlist(c) && !b ? "On your watchlist" : !b ? "Not in a binder" : isCase(b) ? b.name : `${b.name} · Page ${c.page} · Pocket ${c.slot}`; };
 const locShort = c => { const b = binderById(c.binderId); return W.onWatchlist(c) && !b ? "Watchlist" : !b ? "Loose" : isCase(b) ? b.name : `${b.name.replace(/^Binder\s*/i,"B")} · p${c.page} · #${c.slot}`; };
-const metaLine = c => [c.setCode || c.set, c.number].filter(Boolean).join(" ");
+const metaLine = c => window.BinderSealed.isSealed(c) ? [c.set, window.BinderSealed.typeLabel(c.sealedType)].filter(Boolean).join(" · ") : [c.setCode || c.set, c.number].filter(Boolean).join(" ");
 /* the card Find just took you to: highlighted for a few seconds */
 const isFound = id => !!S.found && S.found.id===id && Date.now() < S.found.until;
 const isInline = id => typeof id==="string" && id.startsWith("data:");
@@ -257,6 +261,7 @@ function renderTabs(){
   $("#btnBinderSettings").textContent = isCase(b) ? "Rename / edit case" : "Rename / edit binder";
   $("#btnSortBinder").hidden = !b || isCase(b) || S.me?.user?.role==="viewer" || cardsIn(b.id).length < 2;
   $("#btnBulkBuy").hidden = S.me?.user?.role==="viewer";
+  $("#btnScanCards").hidden = !b || !canEdit();
 }
 function statsFor(list){
   const heldList = list.filter(owned), ph = list.filter(c => held(c) && c.placeholder).length;
@@ -286,13 +291,26 @@ function renderStats(){
   $("#vArrange").setAttribute("aria-pressed", S.view==="arrange");
   $("#vArrange").hidden = S.me?.user?.role==="viewer" || isCase(curBinder());
 }
+/* the selection bar's Select buttons: a binder's page view offers page and binder, everything else what is shown */
+const pickScopes = () => {
+  const b = curBinder(), paged = S.view==="pages" && !!b && !isCase(b);
+  return { paged, buttons: window.BinderPickAll.buttons({ paged, pageIds: S.shown, binderIds: paged ? cardsIn(b.id).map(c=>c.id) : [], pick: S.pick }) };
+};
+const pickAllBtn = s => {
+  const b = curBinder(), word = s.on ? "Clear" : "Select";
+  const title = s.scope==="page" ? `${word} every card on this page`
+    : s.scope==="binder" ? (s.on ? "Clear every card in this binder" : `Select all ${s.ids.length} cards in ${esc(b?.name||"this binder")}, on every page`)
+    : `${word} every card shown`;
+  return `<button class="btn sm" type="button" data-pickall="${s.scope}" ${s.ids.length?"":"disabled"} title="${title}">${s.label}</button>`;
+};
 function pickBar(){
   if(!S.pick) return "";
-  const n = S.pick.size, allOn = S.shown.length && S.shown.every(id=>S.pick.has(id));
+  const n = S.pick.size, ps = pickScopes(), off = ps.paged ? window.BinderPickAll.offPage(S.pick, S.shown) : 0;
+  const t = window.BinderPickTotal.total(pickedCards(), valueOf, owned), note = window.BinderPickTotal.note(t);
   const right = S.pickConfirm
     ? `<span class="confirm">Delete ${n} card${n===1?"":"s"} and their price history? <button class="btn sm danger solid" type="button" id="pickDelYes">Delete ${n}</button><button class="btn sm" type="button" id="pickDelNo">Keep</button></span>`
-    : `<button class="btn sm" type="button" id="pickAll">${allOn?"Clear all":"Select all"}</button><button class="btn sm" type="button" id="pickCancel">Cancel</button><button class="btn sm primary" type="button" id="pickSell" ${nSellable()?"":"disabled"}>Quick sell${nSellable()?` ${nSellable()}`:""}</button><button class="btn sm" type="button" id="pickStatus" ${n?"":"disabled"} title="Set these cards' status: listed for sale, out for grading, back in the binder…">Status${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickPrice" ${n?"":"disabled"} title="Set the price guests see for these cards (the market price is still tracked)">Price${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickMove" ${n?"":"disabled"} title="Move to another binder, at the end or in a pocket you choose">Move${n?` ${n}`:""}</button>${pickUnits().length===2?`<button class="btn sm" type="button" id="pickSwap" title="The two selected cards (or pockets) trade places">Swap</button>`:""}<button class="btn sm" type="button" id="pickPh" ${n?"":"disabled"} title="${pickAllPh()?"You have these cards now: count them in your totals":"Hold these pockets for cards you don't have yet: not counted in your totals"}">${pickAllPh()?"Owned":"Placeholder"}${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickOwner" ${n?"":"disabled"} title="Set who these cards belong to">Owner${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickWatch" ${n?"":"disabled"} title="Get an email when these cards reach a price to buy or sell at">Watch${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickDup" ${n?"":"disabled"}>Duplicate${n?` ${n}`:""}</button><button class="btn sm danger solid" type="button" id="pickDel" ${n?"":"disabled"}>Delete${n?` ${n}`:""}</button>`;
-  return `<div class="pickbar" role="toolbar" aria-label="Selection"><span class="cnt">${n} selected</span>${right}</div>`;
+    : `${ps.buttons.map(pickAllBtn).join("")}<button class="btn sm" type="button" id="pickCancel">Cancel</button><button class="btn sm primary" type="button" id="pickSell" ${nSellable()?"":"disabled"}>Quick sell${nSellable()?` ${nSellable()}`:""}</button><button class="btn sm" type="button" id="pickStatus" ${n?"":"disabled"} title="Set these cards' status: listed for sale, out for grading, back in the binder…">Status${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickPrice" ${n?"":"disabled"} title="Set the price guests see for these cards (the market price is still tracked)">Price${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickMove" ${n?"":"disabled"} title="Move to another binder, at the end or in a pocket you choose">Move${n?` ${n}`:""}</button>${pickUnits().length===2?`<button class="btn sm" type="button" id="pickSwap" title="The two selected cards (or pockets) trade places">Swap</button>`:""}<button class="btn sm" type="button" id="pickPh" ${n?"":"disabled"} title="${pickAllPh()?"You have these cards now: count them in your totals":"Hold these pockets for cards you don't have yet: not counted in your totals"}">${pickAllPh()?"Owned":"Placeholder"}${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickOwner" ${n?"":"disabled"} title="Set who these cards belong to">Owner${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickWatch" ${n?"":"disabled"} title="Get an email when these cards reach a price to buy or sell at">Watch${n?` ${n}`:""}</button><button class="btn sm" type="button" id="pickDup" ${n?"":"disabled"}>Duplicate${n?` ${n}`:""}</button><button class="btn sm danger solid" type="button" id="pickDel" ${n?"":"disabled"}>Delete${n?` ${n}`:""}</button>`;
+  return `<div class="pickbar" role="toolbar" aria-label="Selection"><span class="cnt">${n} selected${off ? ` <span class="pickoff">· ${off} on other pages</span>` : ""}${n ? ` <span class="picksum">· ${money(t.sum)}</span>${note ? ` <small class="picknote" title="Unpriced cards have no market price yet. Placeholders, sold or traded cards and watchlist-only cards aren't counted, as in Est. value held.">${esc(note)}</small>` : ""}` : ""}</span>${right}</div>`;
 }
 const nSellable = () => S.pick ? [...S.pick].filter(id => { const c = S.cards.find(x=>x.id===id); return c && owned(c); }).length : 0;
 /* the selection's placeholder button: mark them all, or all owned when every one is a placeholder */
@@ -313,17 +331,29 @@ function ownerModal(ids = [...(S.pick||[])]){
     <h2 id="ownTitle">Owner of ${l.length} card${l.length===1?"":"s"}</h2>
     <p class="lead">Who ${l.length===1?"does this card":"do these cards"} belong to?</p>
     <div class="ownerpick">${OWNERS.map(([v,lab])=>`<button class="btn" type="button" data-setowner="${esc(v)}">${esc(lab)}</button>`).join("")}</div>
+    <div class="askzone"></div>
     <div class="mfoot"><button class="btn" type="button" data-mclose>Cancel</button></div>
   </div></div>`;
-  $(".ownerpick").onclick = async e => {
-    const b = e.target.closest("[data-setowner]"); if(!b) return;
-    const owner = b.dataset.setowner, todo = l.filter(c=>(c.owner||"")!==owner);
-    document.querySelectorAll("[data-setowner]").forEach(x=>x.disabled=true);
+  const OW = window.BinderOwner;
+  async function save(p){
+    const owner = p.owner, todo = p.change.map(id=>l.find(c=>c.id===id)).filter(Boolean);
+    document.querySelectorAll("[data-setowner],#ownAskYes,#ownAskNo").forEach(x=>x.disabled=true);
     const res = await Promise.allSettled(todo.map(c => S.db.doc("cards/"+c.id).update({owner, updatedAt:nowISO()})));
     const ok = res.filter(r=>r.status==="fulfilled").length, who = owner || "not set";
     closeModal();
     toast(ok===todo.length ? `${l.length} card${l.length===1?"":"s"}: owner ${who}` : `${ok} of ${todo.length} saved. Try the rest again.`);
     if(S.pick) endPick();
+  }
+  $(".ownerpick").onclick = e => {
+    const b = e.target.closest("[data-setowner]"); if(!b) return;
+    const p = OW.plan(l, b.dataset.setowner), q = OW.ask(p);
+    if(!q) return void save(p);
+    const zone = $(".askzone"), pick = $(".ownerpick"), lead = $("#ownTitle ~ .lead");
+    pick.hidden = true; lead.hidden = true;
+    zone.innerHTML = `<p class="confirm">${esc(q)} <button class="btn sm primary" type="button" id="ownAskYes">Set ${p.change.length}</button><button class="btn sm" type="button" id="ownAskNo">Back</button></p>`;
+    $("#ownAskYes").onclick = () => void save(p);
+    $("#ownAskNo").onclick = () => { zone.innerHTML = ""; pick.hidden = false; lead.hidden = false; };
+    $("#ownAskYes").focus();
   };
 }
 /* set the status of one card (press and hold its status) or of every selected card; which ones
@@ -334,12 +364,13 @@ function statusModal(ids){
   const ST = window.BinderStatus, cur = ST.shared(l), one = l.length===1;
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="stTitle">
     <h2 id="stTitle">Status of ${one ? esc(l[0].name||"this card") : `${l.length} cards`}</h2>
-    <p class="lead">Tap ${one?"its":"their"} new status. It saves straight away.</p>
+    <p class="lead">Tap ${one?"its":"their"} new status.${one?" It saves straight away.":" You'll be asked before more than one card changes."}</p>
     <div class="statuspick">${STATUSES.map(([v,lab])=>`<button class="btn${v==="listed"?" primary":""}" type="button" data-setstatus="${v}" aria-pressed="${v===cur}">${esc(lab)}${v==="sold"?"…":""}${v===cur?` <small>· now</small>`:""}</button>`).join("")}</div>
     <p class="hint">Sold opens Quick sell, to record what ${one?"it":"they"} sold for.</p>
+    <div class="askzone"></div>
     <div class="mfoot"><button class="btn" type="button" data-mclose>Cancel</button></div>
   </div></div>`;
-  $(".statuspick").onclick = async e => {
+  $(".statuspick").onclick = e => {
     const b = e.target.closest("[data-setstatus]"); if(!b) return;
     const p = ST.plan(l, b.dataset.setstatus);
     if(p.status==="sold"){
@@ -348,14 +379,24 @@ function statusModal(ids){
       const left = ST.leftAlone(p); if(left) toast(`Quick sell has ${p.change.length} of ${l.length} cards. Left as they were: ${left}.`);
       return;
     }
+    const q = ST.ask(p);
+    if(!q) return void save(p);
+    const zone = $(".askzone"), hide = [$(".statuspick"), $("#stTitle ~ .lead"), $("#stTitle ~ .hint")];
+    hide.forEach(x=>x.hidden = true);
+    zone.innerHTML = `<p class="confirm">${esc(q)} <button class="btn sm primary" type="button" id="stAskYes">Change ${p.change.length}</button><button class="btn sm" type="button" id="stAskNo">Back</button></p>`;
+    $("#stAskYes").onclick = () => void save(p);
+    $("#stAskNo").onclick = () => { zone.innerHTML = ""; hide.forEach(x=>x.hidden = false); };
+    $("#stAskYes").focus();
+  };
+  async function save(p){
     const was = new Map(l.map(c=>[c.id, ST.statusOf(c)]));
-    document.querySelectorAll("[data-setstatus]").forEach(x=>x.disabled=true);
+    document.querySelectorAll("[data-setstatus],#stAskYes,#stAskNo").forEach(x=>x.disabled=true);
     const res = await Promise.allSettled(p.change.map(id => S.db.doc("cards/"+id).update({status:p.status, updatedAt:nowISO()})));
     const done = p.change.filter((_,i)=>res[i].status==="fulfilled"), failed = p.change.length-done.length;
     closeModal(); if(S.pick) endPick();
     if(failed && !done.length){ console.error(res.find(r=>r.status==="rejected")?.reason); return writeErr(res.find(r=>r.status==="rejected")?.reason); }
     toast(ST.summary(p, done.length) + (failed ? ` ${failed} didn't save. Try them again.` : ""), done.length ? {label:"Undo", run:()=>void undoStatus(done, was)} : null);
-  };
+  }
 }
 async function undoStatus(ids, was){
   const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).update({status:was.get(id)||"binder", updatedAt:nowISO()})));
@@ -421,7 +462,7 @@ function renderMainInner(){
       <div class="pageinfo">
         <span><b>${filled}</b> of ${n} pockets filled${pageCards.length!==filled?` · ${pageCards.length} cards`:""}</span>
         <span>Page value <b>${money(pst.val)}</b></span>
-        <span class="hint">${n}-pocket pages. Tap a card to price it or move it. Tap an empty pocket to add one. Tap Photos to flip through every picture full screen. Swipe left or right on the page to flip pages. Press and hold a card to quick sell it, set its status (list it for sale) or move it to another binder, or to select several to sell, list, price for guests, move, mark as placeholders, duplicate or delete. Press and hold a card's status badge to change just its status.${keyHint(n)}</span>
+        <span class="hint">${n}-pocket pages. Tap a card to price it or move it. Tap an empty pocket to add one. Tap Photos to flip through every picture full screen. Swipe left or right on the page to flip pages. Press and hold a card to quick sell it, set its status (list it for sale) or move it to another binder, or to select several (or a whole page or binder at once) to sell, list, price for guests, move, mark as placeholders, duplicate or delete. Press and hold a card's status badge to change just its status.${keyHint(n)}</span>
       </div>
     </aside></div>`;
 }
@@ -475,7 +516,7 @@ const SORTS = {
 };
 function renderList(m){
   const q = S.q.trim().toLowerCase();
-  let list = S.scope==="all" ? ledgerCards() : S.binderId==="__loose" ? looseCards() : cardsIn(S.binderId);
+  let list = S.scope==="all" ? binderCards() : S.binderId==="__loose" ? looseCards() : cardsIn(S.binderId);
   const base = list, nf = window.BinderFilter.count(S.filt);
   if(q) list = list.filter(c => [c.name,c.set,c.setCode,c.number,c.rarity,c.variant,c.artist,c.notes].join(" ").toLowerCase().includes(q));
   if(nf) list = list.filter(c => window.BinderFilter.match(c, S.filt, valueOf(c)));
@@ -511,7 +552,7 @@ function renderList(m){
    Placeholders filter: only the List view has placeholders and owned cards side by side). */
 function filterPane(list, F=S.filt, pre="ff", pane="filtPane", statuses=STATUSES, o={}){
   const uniq = a => [...new Set(a.filter(Boolean))].sort((x,y)=>x.localeCompare(y));
-  const sets = uniq(list.map(window.BinderFilter.setOf)), rars = uniq(list.map(c=>c.rarity));
+  const sets = uniq(list.map(window.BinderFilter.setOf)), rars = uniq(list.map(c=>c.rarity)), arts = uniq(list.map(c=>(c.artist||"").trim()));
   const years = uniq(list.map(c=>/^\d{4}/.test(c.released||"") ? c.released.slice(0,4) : ""));
   const sel = (id, v, any, opts) => `<select id="${id}"><option value="">${any}</option>${opts.map(o=>{ const [val,lab]=Array.isArray(o)?o:[o,o]; return `<option value="${esc(val)}" ${String(v)===String(val)?"selected":""}>${esc(lab)}</option>`; }).join("")}</select>`;
   const nOwner = v => list.filter(c=>(c.owner||"")===v).length, nPh = list.filter(window.BinderFilter.isPlaceholder).length;
@@ -519,6 +560,7 @@ function filterPane(list, F=S.filt, pre="ff", pane="filtPane", statuses=STATUSES
     <fieldset class="field full"><legend>Owner</legend><div class="filtowners">${OWNERS.map(([v,l])=>`<label><input type="checkbox" data-fowner="${esc(v)}" ${F.owners.includes(v)?"checked":""}> ${esc(l)} <span class="hint">${nOwner(v)}</span></label>`).join("")}</div></fieldset>
     <div class="field"><label for="${pre}_set">Set</label>${sel(pre+"_set", F.set, "Any set", sets)}</div>
     <div class="field"><label for="${pre}_rarity">Rarity</label>${sel(pre+"_rarity", F.rarity, "Any rarity", rars)}</div>
+    <div class="field"><label for="${pre}_artist">Illustrator</label>${sel(pre+"_artist", F.artist, "Any illustrator", arts)}</div>
     <div class="field"><label for="${pre}_status">Status</label>${sel(pre+"_status", F.status, "Any status", statuses)}</div>
     ${o.placeholders ? `<div class="field"><label for="${pre}_ph">Placeholders</label>${sel(pre+"_ph", F.ph, "Any", [["only",`Placeholders only (${nPh})`],["none",`No placeholders (${list.length-nPh})`]])}</div>` : ""}
     <div class="field"><label for="${pre}_yFrom">Released</label><span class="filtrange">${sel(pre+"_yFrom", F.yFrom, "From any", years)}<span>to</span>${sel(pre+"_yTo", F.yTo, "Any", years)}</span></div>
@@ -529,7 +571,7 @@ function filterPane(list, F=S.filt, pre="ff", pane="filtPane", statuses=STATUSES
 }
 function filtersFrom(pre, pane){
   const v = id => $("#"+pre+"_"+id)?.value ?? "", el = $("#"+pane);
-  return {owners:el ? [...el.querySelectorAll("[data-fowner]:checked")].map(x=>x.dataset.fowner) : [], set:v("set"), rarity:v("rarity"), status:v("status"), ph:v("ph"), yFrom:v("yFrom"), yTo:v("yTo"), vMin:v("vMin"), vMax:v("vMax")};
+  return {owners:el ? [...el.querySelectorAll("[data-fowner]:checked")].map(x=>x.dataset.fowner) : [], set:v("set"), rarity:v("rarity"), artist:v("artist"), status:v("status"), ph:v("ph"), yFrom:v("yFrom"), yTo:v("yTo"), vMin:v("vMin"), vMax:v("vMax")};
 }
 function readFilters(){ S.filt = filtersFrom("ff", "filtPane"); store.set("filt", S.filt); }
 
@@ -638,17 +680,18 @@ function guestPriceModal(ids){
   const GP = window.BinderGuestPrice, l = ids.map(id => S.cards.find(c => c.id===id)).filter(Boolean); if(!l.length) return;
   const one = l.length===1 ? l[0] : null, v = one ? valueOf(one) : null;
   const plan = window.BinderStatus.plan(l, "listed"), cant = l.length - plan.change.length - plan.same;
-  S.gp = l.map(c => c.id); S.gpBusy = false; S.gpJob = null;
+  S.gp = l.map(c => c.id); S.gpBusy = false; S.gpJob = null; S.gpEach = null;
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="gpTitle">
     <h2 id="gpTitle">Price for guests: ${one ? esc(one.name||"this card") : `${l.length} cards`}</h2>
     <p class="lead">Guests see this price instead of the market value. The market price is still tracked${v!=null?` (market now ${money(v)})`:""}.</p>
-    <div class="form"><div class="field"><label for="gp_price">Price for guests (CAD)</label><input id="gp_price" class="mono" inputmode="decimal" autocomplete="off" value="${esc(GP.sameText(l))}" placeholder="e.g. 3.00"></div></div>
+    <div class="form"><div class="field"><label for="gp_price">Price for guests (CAD)</label><input id="gp_price" class="mono" inputmode="decimal" autocomplete="off" value="${esc(GP.sameText(l))}" placeholder="e.g. 3.00"></div>${roundButtons()}<p class="hint" id="gpEach" role="status" hidden></p></div>
     ${plan.change.length ? `<label style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="gp_list" checked> Also list them for sale (guests only see listed cards): ${plan.change.length}</label>` : ""}
     ${cant ? `<p class="hint">${cant} can't be listed (placeholders or sold).</p>` : ""}
     <p class="hint">A blank box shows guests the market value, rounded up to the dollar.</p>
     <p class="hint" id="gpProg" role="status" aria-live="polite" hidden></p>
     <div class="formfoot"><span>${l.some(c => GP.priceOf(c)!=null) ? `<button class="btn sm ghost" type="button" id="gpClear">Use market price</button>` : ""}</span><span style="display:flex;gap:8px"><button class="btn sm" type="button" id="gpCancel" data-mclose>Cancel</button><button class="btn sm primary" type="button" id="gpSave">Save</button></span></div>
   </div></div>`;
+  $("#gp_price").addEventListener("input", () => { S.gpEach = null; const n = $("#gpEach"); if(n){ n.hidden = true; n.textContent = ""; } });
   $("#gp_price").addEventListener("keydown", e => { if(e.key==="Enter"){ e.preventDefault(); void guestPricePicked(false); } });
   setTimeout(() => $("#gp_price")?.focus(), 30);
 }
@@ -656,9 +699,15 @@ async function guestPricePicked(clear){
   if(S.gpBusy) return;
   if(S.gpJob) return void guestPriceRun(S.gpJob);
   const GP = window.BinderGuestPrice, ids = S.gp || []; if(!ids.length) return closeModal();
+  const cards = ids.map(id => S.cards.find(c => c.id===id)).filter(Boolean);
+  if(!clear && S.gpEach && !($("#gp_price")?.value || "").trim()){
+    const {prices, skipped} = GP.roundEach(cards, valueOf, S.gpEach, S.rounding.direction), ownCards = cards.filter(c => c.id in prices);
+    if(!ownCards.length) return toast("None of these cards has a market value yet.");
+    const change = $("#gp_list")?.checked ? window.BinderStatus.plan(ownCards, "listed").change : [];
+    return void guestPriceRun({ids:ownCards.map(c => c.id), r:{guestPrice:null}, prices, skipped, step:S.gpEach, direction:S.rounding.direction, change, total:ownCards.length});
+  }
   const r = clear ? {guestPrice:null} : GP.fromInput($("#gp_price")?.value);
   if(r.error) return toast(r.error);
-  const cards = ids.map(id => S.cards.find(c => c.id===id)).filter(Boolean);
   const listIt = !clear && r.guestPrice!=null && !!$("#gp_list")?.checked, change = listIt ? window.BinderStatus.plan(cards, "listed").change : [];
   return void guestPriceRun({ids, r, change, total: ids.length});
 }
@@ -670,13 +719,13 @@ async function guestPriceRun(job){
   S.gpBusy = true; if(card) card.setAttribute("aria-busy", "true");
   for(const sel of ["#gp_price", "#gp_list", "#gpSave", "#gpClear", "#gpCancel"]) off(sel, true);
   if(prog){ prog.hidden = false; prog.textContent = B.progressText(job.savedBefore || 0, job.total); }
-  const res = await B.run(job.ids, id => S.db.doc("cards/"+id).update({guestPrice: job.r.guestPrice, ...(job.change.includes(id) ? {status:"listed"} : {}), updatedAt: nowISO()}),
+  const res = await B.run(job.ids, id => S.db.doc("cards/"+id).update({guestPrice: job.prices ? job.prices[id] : job.r.guestPrice, ...(job.change.includes(id) ? {status:"listed"} : {}), updatedAt: nowISO()}),
     { onProgress: (n, t) => { const p = $("#gpProg"); if(p) p.textContent = B.progressText((job.savedBefore || 0) + n, job.total); } });
   S.gpBusy = false; $("#modalRoot .mcard")?.removeAttribute("aria-busy");
   const again = B.retryJob(job, res);
   if(!again){
-    S.gp = S.gpJob = null; closeModal(); if(S.pick) endPick();
-    toast(GP.words(job.total, job.r.guestPrice) + (job.change.length ? ` · ${job.change.length} listed for sale` : ""));
+    S.gp = S.gpJob = null; S.gpEach = null; closeModal(); if(S.pick) endPick();
+    toast((job.prices ? GP.eachWords(job.total, job.step, job.direction) + (job.skipped ? ` · ${job.skipped} without a market value left as they were` : "") : GP.words(job.total, job.r.guestPrice)) + (job.change.length ? ` · ${job.change.length} listed for sale` : ""));
     return;
   }
   console.error(again.error);
@@ -818,7 +867,7 @@ async function doQuickSell(card, bundleOpts){
     const pid = rid(), at = nowISO();
     const note = bundle ? `Bundle of ${bundle.count} · ${money(bundle.total, cur)} together` : "Quick sell";
     const price = {id:pid, at, type:"mysale", amount, currency:cur, date, where, note};
-    const sale = {amount, currency:cur, soldCAD, cost: cb.cost!=null ? Math.round(cb.cost*100)/100 : null, basis:cb.basis, profit: cb.cost!=null ? Math.round((soldCAD-cb.cost)*100)/100 : null, date, where, at, priceId:pid, from:{binderId:c.binderId||null, page:c.page||null, slot:c.slot||null}, ...(bundle?{bundle}:{})};
+    const sale = window.BinderSales.record({amount, currency:cur, soldCAD, cost:cb.cost, basis:cb.basis, date, where, at, priceId:pid, from:{binderId:c.binderId||null, page:c.page||null, slot:c.slot||null}, bundle});
     jobs.push({c, sale, ops:{add:[price], fields:{status:"sold", binderId:null, page:null, slot:null, sale, updatedAt:nowISO()}}});
   });
   if(!jobs.length || (bundle && jobs.length!==rowsIn.length)){ go.disabled=false; return; }
@@ -1047,38 +1096,260 @@ async function bulkBuyUndo(btn, list){
 }
 
 /* ---------- trade evaluator ----------
-   A trade with a dealer worked out before agreeing to it (public/trade.js): what the dealer gives
+   Trades with dealers worked out before agreeing to them (public/trade.js): what the dealer gives
    (any card, looked up in the card database with its prices, or typed in) and what I give (cards I
    own, or typed in), graded or not, and cash, with the trade percentage each side's cards are taken
-   at. Nothing is saved to the ledger until it's recorded (below); the trade being worked out is
-   kept in this browser until Start over. */
+   at. Nothing is saved to the ledger until a trade is recorded (below).
+   Several trades can be open at once, each a tab with an optional customer (public/trades.js).
+   Editors' open trades are saved on the server a moment after each change (api/open-trades), so
+   every device they sign in on shows them, and an open dialog follows changes made elsewhere; a
+   copy is always kept in this browser (bl:trades) and saved when the server answers again. View-only
+   accounts can work trades out, kept in this browser only. */
 const TR_SIDES = ["dealer","mine"];
 const TR_NAME = {dealer:"Dealer gives", mine:"I give"};
+/* The open trades, and which one is in front. TR is that trade, so what works on one trade works on the open one. */
+const TRADES = {list:[], active:null, init:false};
+/* Any card and the Trade dealer's search look in TCGdex's English catalog or TCGplayer's Japanese one; the choice is kept and shared by both. */
+const FL = {v: store.get("findLang","en")==="ja" ? "ja" : "en"};
+const findLangHTML = where => `<div class="seg find-lang" role="group" aria-label="Look in which language" data-flang-in="${where}"><button type="button" data-flang="en"${where==="find" ? ' data-find="lang"' : ""} aria-pressed="${FL.v==="en"}">English</button><button type="button" data-flang="ja"${where==="find" ? ' data-find="lang"' : ""} aria-pressed="${FL.v==="ja"}">Japanese</button></div>`;
+/* The sets Scan cards looks in, per language, kept on the device (public/scansets.js), and the sets there are to choose from. */
+const SCANSETS = {chosen:window.BinderScanSets.saved(store.get("scanSets", null)), lists:{en:null, ja:null}, busy:{}, error:"", open:false};
+const scanSetsPick = list => { SCANSETS.chosen = {...SCANSETS.chosen, [FL.v]:list}; store.set("scanSets", SCANSETS.chosen); };
+function setFindLang(v){
+  if(v===FL.v) return;
+  FL.v = v; store.set("findLang", v);
+  document.querySelectorAll("[data-flang]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.flang===FL.v)));
+  if(BULK.open){ SCANSETS.error = ""; bulkSetsRender(); void bulkSetsLoad(); }
+  if(FIND.open && FIND.mode==="any"){ FIND.any.q = null; anyRun(); }
+  if(TR && $("#tr_card")){ TRS = {...TRS, q:"", hits:[], error:""}; if(TR.q.dealer.trim()) trSearch(); else trResults("dealer"); }
+}
 let TR = null;
+const TRP = new Set();    // trades with changes the server hasn't got yet
+const TRDISC = new Set(); // trades discarded here that the server hasn't been told about yet
+const TRGONE = new Set(); // trades closed on this device since the page opened: their echoes are ignored
+const TRNOTES = new Map(); // trade id -> {mine}: my copy, which lost to another device's changes
+const TRFULL = new Set(); // trades the server turned away for being one too many: sent again once one closes
 /* The dealer side's search of the card database: the text it's for, its hits, and whether it's on its way. */
 let TRS = {seq:0, t:0, q:"", busy:false, error:"", hits:[]};
-const trBlank = () => ({dealer:{pct:"100", cash:"", items:[]}, mine:{pct:"100", cash:"", items:[]}, q:{dealer:"", mine:""}});
+const trBlank = n => ({...window.BinderTrades.blank(n), id:rid(), q:{dealer:"", mine:""}});
+const trById = id => TRADES.list.find(t => t.id===id) || null;
 const trCard = id => id ? S.cards.find(c => c.id===id) : null;
-const trAny = () => !!TR && TR_SIDES.some(k => TR[k].items.length || TR[k].cash.trim() || (TR[k].pct.trim() && TR[k].pct.trim()!=="100"));
-/* The trade kept in this browser, if any (trade.js restore). Cards of mine that are gone, sold or
-   traded since are left out, but only once the ledger is loaded: before then (or with no server) a
-   card can't be told apart from one that's gone. */
-function trLoad(){
-  const ownedIds = S.mode==="ready" ? new Set(S.cards.filter(owned).map(c => c.id)) : null;
-  const t = window.BinderTrade.restore(store.get("trade", null), ownedIds, GRADERS);
-  for(const k of TR_SIDES) t[k].items.forEach(it => { it.key = rid(); });
-  return {...t, q:{dealer:"", mine:""}};
+const trMyValue = c => window.BinderTrade.myCardValue(window.BinderGuestPrice.priceOf(c), valueOf(c));
+/* Whether open trades are kept on the server: for people who can edit, with the ledger loaded. */
+const trServer = () => !!S.db && canEdit() && S.mode==="ready" && !!window.ledgerApi;
+/* Whether this account's trades go to the server once it answers: an editor, or not known yet (the server didn't answer when the page opened). */
+const trMaySave = () => !S.me || canEdit();
+const trApi = (method, id, body) => window.ledgerApi.call(method, "api/open-trades" + (id ? "/" + encodeURIComponent(id) : ""), body);
+const trIsId = id => typeof id==="string" && /^[A-Za-z0-9_-]{1,64}$/.test(id);
+/* A trade as kept in the mirror or sent by the server ({id, n, customer, dealer, mine, version}), ready for the dialog (trade.js restore). */
+function trNorm(raw){
+  const r = window.BinderTrade.restore(raw, null, GRADERS);
+  for(const k of TR_SIDES) r[k].items.forEach(it => { it.key = rid(); });
+  return {id:raw.id, n:raw.n, customer:String(raw.customer || "").slice(0, window.BinderTrades.MAX_CUSTOMER), ...r, q:{dealer:"", mine:""}, version:Number.isInteger(raw.version) ? raw.version : 0};
 }
-function trSave(){
-  if(!TR) return;
-  const side = k => ({pct:TR[k].pct, cash:TR[k].cash, items:TR[k].items.map(({key, lookState, ...it}) => it)});
-  store.set("trade", {dealer:side("dealer"), mine:side("mine")});
+/* A server copy replacing a trade here keeps the card searches typed on this device. */
+const trKeepQ = (fresh, old) => { if(old) fresh.q = old.q; return fresh; };
+const trFromView = v => trNorm({id:v.id, n:v.number, customer:v.customer, dealer:v.dealer, mine:v.mine, version:v.version});
+/* What a trade holds, for telling whether two copies differ. */
+const trContent = t => { const {baseVersion, ...w} = window.BinderTrades.toWire(t); return JSON.stringify(w); };
+/* The copy kept in this browser (localStorage bl:trades): every trade, which is in front, and what the server hasn't got yet. */
+function trMirror(){
+  store.set("trades", {
+    active:TRADES.active,
+    trades:TRADES.list.map(t => { const {baseVersion, ...w} = window.BinderTrades.toWire(t); return {...w, id:t.id, n:t.n, version:t.version}; }),
+    pending:[...TRP], discards:[...TRDISC],
+  });
 }
+/* Starts from the copy in this browser; a trade kept by the earlier version (bl:trade) becomes an open trade. */
+function trInit(){
+  if(TRADES.init) return;
+  TRADES.init = true;
+  const BT = window.BinderTrades, m = store.get("trades", null);
+  const list = [];
+  for(const raw of Array.isArray(m?.trades) ? m.trades : []){
+    if(raw && typeof raw==="object" && trIsId(raw.id) && list.length<BT.MAX && !list.some(t => t.id===raw.id)) list.push(trNorm({...raw, n:Number.isInteger(raw.n) && raw.n>0 ? raw.n : BT.nextNumber(list)}));
+  }
+  for(const id of Array.isArray(m?.pending) ? m.pending : []) if(list.some(t => t.id===id)) TRP.add(id);
+  for(const id of Array.isArray(m?.discards) ? m.discards : []) if(trIsId(id)) TRDISC.add(id);
+  const old = store.get("trade", null);
+  if(old!=null && list.length<BT.MAX){
+    const t = BT.fromLegacy(old, BT.nextNumber(list), null, GRADERS);
+    if(t){ const n = trNorm({...t, id:rid()}); list.push(n); TRP.add(n.id); }
+    try{ localStorage.removeItem("bl:trade"); }catch(_){}
+  }
+  if(!list.length) list.push(trBlank(1));
+  TRADES.list = list;
+  TRADES.active = list.some(t => t.id===m?.active) ? m.active : list[0].id;
+  TR = trById(TRADES.active);
+  trMirror();
+}
+/* Cards of mine that are gone, sold or traded since are left out of every open trade, but only once the ledger is loaded: before then (or with no server) a card can't be told apart from one that's gone. */
+function trPrune(){
+  if(S.mode!=="ready") return;
+  const own = new Set(S.cards.filter(owned).map(c => c.id));
+  for(const t of TRADES.list){
+    const keep = t.mine.items.filter(it => !it.cardId || own.has(it.cardId));
+    if(keep.length!==t.mine.items.length){ t.mine.items = keep; trChanged(t); if(t===TR && $("#tr_card")) trShow(true); }
+  }
+}
+/* A change to a trade: kept in this browser at once and, for editors, saved on the server a moment later.
+   Made while the server can't be reached (or before the ledger is loaded), it's marked as not saved yet,
+   and trStart sends it once the server answers, after a reload too. */
+function trChanged(t=TR){
+  // a late answer for a trade that's been discarded, recorded or replaced must not save it again
+  if(!t || trById(t.id)!==t) return;
+  if(trMaySave() && (t.version>0 || TRP.has(t.id) || !window.BinderTrades.isEmpty(t))){ TRP.add(t.id); if(trServer()) trSaver.changed(t); }
+  trMirror(); trTabs(); trStatus();
+}
+/* Once the ledger is loaded and the account known, open trades kept here are picked up and the ones the server hasn't got are sent: without the dialog being opened, so a reload doesn't leave them waiting. */
+let trStarted = false;
+function trStart(){
+  if(trStarted || !trServer()) return;
+  trStarted = true;
+  trInit(); trSendDiscards(); trPrune(); trSendPending();
+}
+const trSaver = window.BinderTrades.createSaver({
+  put: (id, wire) => trApi("PUT", id, wire),
+  del: id => trApi("DELETE", id),
+  onSaved: (id, v) => { const t = trById(id); if(!t || v.version<t.version) return; t.version = v.version; t.n = v.number; trMirror(); trTabs(); },
+  onStatus: id => { if(trSaver.status(id)==="saved") TRP.delete(id); else if(trById(id)) TRP.add(id); trMirror(); trTabs(); trStatus(); },
+  onConflict: id => void trConflict(id),
+  onClosed: id => trClosedElsewhere(id),
+  onInvalid: () => toast("This trade can't be saved as it is: shorten it. It stays on this device."),
+  onDenied: () => { toast("This trade can't be saved with this account: it stays on this device."); trRecheckAccount(); },
+  onFull: id => { TRFULL.add(id); toast(`At most ${window.BinderTrades.MAX} trades can be open on the server at once: record or discard one, and this one saves.`); },
+});
+/* Trades with changes the server hasn't got are sent (again): after a reload, or when the server answers. */
+function trSendPending(){ if(trServer()) for(const t of TRADES.list) if(TRP.has(t.id) && trSaver.status(t.id)==="saved") trSaver.changed(t); }
+/* A trade turned away for being one too many is sent again once another one closes. */
+function trRetryFull(){
+  if(!trServer()) return;
+  for(const id of [...TRFULL]){ TRFULL.delete(id); const t = trById(id); if(t && TRP.has(id)) trSaver.changed(t); }
+}
+/* A discard the server answered: done (or given up), unless this account may not (null), when it waits for one that may, after a reload too. */
+function trDiscarded(id, gone){
+  if(gone===null) return trRecheckAccount();
+  TRDISC.delete(id); trMirror(); if(gone) trRetryFull();
+}
+function trSendDiscards(){
+  if(!trServer()) return;
+  for(const id of [...TRDISC]) void trSaver.discard(id).then(gone => trDiscarded(id, gone));
+}
+/* The server refused this account a save or discard: ask who it is now, so an account that's view-only now keeps its trades in this browser only. */
+let trAsking = false;
+function trRecheckAccount(){
+  if(trAsking || !window.ledgerApi) return;
+  trAsking = true;
+  window.ledgerApi.call("GET","api/auth/me").then(r => { S.me = r; renderBanner(); }, () => {}).finally(() => { trAsking = false; trTabs(); trStatus(); });
+}
+/* The server's trades against this device's (trades.js reconcile). `fresh`: the dialog just opened, so empty trades never started are tidied away (unless that's all there is). */
+function trApply(views, fresh, since){
+  const BT = window.BinderTrades, had = new Set(TRADES.list);
+  const r = BT.reconcile(TRADES.list, views.filter(v => !TRGONE.has(v.id) && !TRDISC.has(v.id)), TRP, since);
+  const mineById = new Map(TRADES.list.map(t => [t.id, t]));
+  // a trade the server has at the version this device has is the same trade: keep the object (and its focus)
+  let list = r.trades.map(t => had.has(t) ? t : mineById.get(t.id)?.version===t.version ? mineById.get(t.id) : trKeepQ(trNorm(t), mineById.get(t.id)));
+  for(const c of r.conflicts){
+    // a save of this trade is on its way: it finds out itself if the server moved on
+    if(trSaver.status(c.id)==="saving"){ list = list.map(t => t.id===c.id ? c.mine : t); continue; }
+    trSaver.forget(c.id); TRP.delete(c.id);
+    const theirs = list.find(t => t.id===c.id);
+    if(theirs && trContent(c.mine)!==trContent(theirs)) TRNOTES.set(c.id, {mine:c.mine});
+  }
+  for(const t of r.closed){ trSaver.forget(t.id); TRP.delete(t.id); TRGONE.add(t.id); toast(`${BT.label(t)} was recorded or discarded on another device.`); }
+  if(r.closed.length) trRetryFull();
+  if(fresh){ const used = list.filter(t => t.version>0 || TRP.has(t.id) || !BT.isEmpty(t)); if(used.length) list = used; }
+  trSet(list);
+  trPrune(); trSendPending();
+}
+/* Replaces the trades; the one in front stays in front if it's still there, else the next one is. */
+function trSet(list){
+  const was = TRADES.active, old = TRADES.list, prev = TR;
+  if(!list.length) list = [trBlank(1)];
+  TRADES.list = list;
+  if(!list.some(t => t.id===was)){
+    const next = window.BinderTrades.afterClose(old, was);
+    TRADES.active = list.some(t => t.id===next) ? next : list[0].id;
+    trResetSearch();
+  }
+  TR = trById(TRADES.active);
+  trMirror();
+  if(TR===prev){ trTabs(); trStatus(); } else trShow(true);
+}
+async function trSync(fresh){
+  if(!trServer()) return;
+  // the versions as the list is asked for: a trade saved for the first time meanwhile isn't closed elsewhere
+  const since = new Map(TRADES.list.map(t => [t.id, t.version]));
+  let r;
+  try{ r = await trApi("GET"); }catch(_){ return; }
+  trApply(Array.isArray(r?.trades) ? r.trades : [], fresh, since);
+}
+/* Another device changed this one while this one had changes of its own: its version is shown, mine can be kept. */
+async function trConflict(id){
+  const mine = trById(id); trSaver.forget(id); TRP.delete(id);
+  if(!mine) return;
+  let views;
+  try{ views = (await trApi("GET")).trades || []; }catch(_){ trSaver.changed(mine); return; }
+  const v = views.find(x => x.id===id);
+  if(!v) return trClosedElsewhere(id);
+  const theirs = trKeepQ(trFromView(v), mine);
+  if(trContent(mine)!==trContent(theirs)) TRNOTES.set(id, {mine});
+  trSet(TRADES.list.map(t => t.id===id ? theirs : t));
+  if(!$("#tr_card")) toast(`${window.BinderTrades.label(theirs)} was changed on another device; open the trade evaluator to see it.`);
+}
+function trClosedElsewhere(id){
+  const t = trById(id); if(!t) return;
+  trSaver.forget(id); TRGONE.add(id);
+  const lab = window.BinderTrades.label(t);
+  trRemove(id); trShow(true);
+  toast(`${lab} was recorded or discarded on another device.`);
+  trRetryFull();
+}
+/* Takes a trade out of the open ones; the next one is in front after (an empty Trade 1 when it was the last). */
+function trRemove(id){
+  const next = window.BinderTrades.afterClose(TRADES.list, id);
+  TRADES.list = TRADES.list.filter(t => t.id!==id);
+  TRP.delete(id); TRNOTES.delete(id);
+  if(!TRADES.list.length){ const b = trBlank(1); TRADES.list.push(b); TRADES.active = b.id; }
+  else if(TRADES.active===id) TRADES.active = next;
+  TR = trById(TRADES.active);
+  trResetSearch(); trMirror();
+}
+/* A trade the server may have is taken off it too; discarded while it can't be reached, that waits in this browser (bl:trades discards) until it answers, after a reload too. */
+function trDiscard(t){
+  TRGONE.add(t.id);
+  if(trMaySave() && (t.version>0 || TRP.has(t.id))){
+    TRDISC.add(t.id);
+    if(trServer()) void trSaver.discard(t.id).then(gone => trDiscarded(t.id, gone));
+    else trSaver.forget(t.id);
+  } else trSaver.forget(t.id);
+  trRemove(t.id);
+}
+/* Changes made on other devices while the page is open. */
+window.addEventListener("binder:opentrade", ev => {
+  if(!TRADES.init || !trServer()) return;
+  const {id, trade} = ev.detail || {};
+  if(!trIsId(id) || TRGONE.has(id) || TRDISC.has(id) || (id===TRADES.active && $("#rt_card"))) return;
+  // a trade with changes of its own finds out when it's saved (409 and 410)
+  if(TRP.has(id)) return;
+  const local = trById(id);
+  if(!trade){ if(local && local.version>0) trClosedElsewhere(id); else trRetryFull(); return; }
+  if(local ? trade.version<=local.version : TRADES.list.length>=window.BinderTrades.MAX) return;
+  const fresh = trKeepQ(trFromView(trade), local);
+  trSet(local ? TRADES.list.map(t => t.id===id ? fresh : t) : [...TRADES.list, fresh].sort((a, b) => a.n-b.n));
+  trPrune();
+});
+window.addEventListener("binder:reconnected", () => { if(!TRADES.init || !trServer()) return; trSaver.retryAll(); trSendDiscards(); void trSync(false); });
 const trPct = k => window.BinderTrade.percent(TR[k].pct) ?? 100;
-/* My cards to add: the cards I own, each once. */
+/* Copies of one card (same printing, variant and grade, both still held) are listed once, at the first one's place. */
+const sameCopy = window.BinderCopies.sameCopy({same:window.BinderStack.same, gradeLabel:(g, n) => window.BinderTrade.gradeLabel(g, n), held, owned});
+const copiesNote = window.BinderCopies.note;
+/* My cards to add: the ones I own and have listed for sale, outside binders hidden from guests, each once
+   (with how many copies): [{card, copies}]. */
 function trCandidates(){
   const taken = new Set(TR.mine.items.map(it => it.cardId).filter(Boolean));
-  return window.BinderSearch.search(S.cards.filter(c => owned(c) && !taken.has(c.id)), TR.q.mine, {limit:6, order:SORTS.loc}).map(r => r.card);
+  const mine = S.cards.filter(c => owned(c) && window.BinderTrade.offered(c, c.binderId ? binderById(c.binderId) : null) && !taken.has(c.id)).sort(window.BinderStack.order);
+  return window.BinderSearch.search(mine, TR.q.mine, {limit:6, order:SORTS.loc, same:sameCopy});
 }
 const trLookups = () => !!window.ledgerApi && S.mode!=="nodb";
 /* The dealer's side looks for any card in the card database (src/application/catalog/search-any-card.ts), a moment after typing stops. */
@@ -1090,7 +1361,7 @@ function trSearch(){
   const seq = TRS.seq;
   TRS.t = setTimeout(async () => {
     try{
-      const r = await window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q));
+      const r = await window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v);
       if(seq!==TRS.seq) return;
       TRS = {...TRS, q, busy:false, error:"", hits:(r.hits || []).slice(0, 8)};
     }catch(err){
@@ -1108,13 +1379,13 @@ function trResults(k){
     el.innerHTML = !trLookups() ? `<p class="hint tr-none">Card lookups aren't available here. Type the card in instead.</p>`
       : TRS.busy && !hits.length ? `<p class="hint tr-none">Looking it up…</p>`
       : TRS.error ? `<p class="hint tr-none warn-text">${esc(TRS.error)} Type the card in instead.</p>`
-      : !hits.length ? `<p class="hint tr-none">No card by that name in the card database. Check the spelling, try just the Pokémon's name, or type it in.</p>`
+      : !hits.length ? `<p class="hint tr-none">No ${FL.v==="ja" ? "Japanese card" : "card"} by that name in ${FL.v==="ja" ? "TCGplayer's Japanese catalog" : "the card database"}. Check the spelling, try just the Pokémon's name, or type it in.</p>`
       : hits.map((h, i) => `<button class="tr-hit" type="button" data-trlook="${i}">${h.thumb?`<img class="thumb" src="${esc(h.thumb)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}<span class="bb-what"><b>${esc(h.name)}</b><span class="hint">${esc(`${h.set} · ${cardNo(h)}`)}</span></span></button>`).join("");
     return;
   }
   const list = trCandidates();
-  el.innerHTML = list.length ? list.map(c => { const g = window.BinderTrade.gradeLabel(c.grader, c.grade), v = valueOf(c); return `<button class="tr-hit" type="button" data-trpick="${esc(c.id)}">${shown(c)?`<img class="thumb" src="${imgURL(shown(c))}" alt="">`:`<span class="thumb"></span>`}<span class="bb-what"><b>${esc(c.name||"Unnamed card")}</b><span class="hint">${esc([metaLine(c), c.variant, g].filter(Boolean).join(" · "))}</span><span class="hint">${esc(locShort(c))}</span></span><span class="mono tr-hitv">${esc(money(v))}</span></button>`; }).join("")
-    : `<p class="hint tr-none">None of your cards match (cards already in the trade aren't listed).</p>`;
+  el.innerHTML = list.length ? list.map(({card:c, copies}) => { const g = window.BinderTrade.gradeLabel(c.grader, c.grade), v = trMyValue(c).value; return `<button class="tr-hit" type="button" data-trpick="${esc(c.id)}">${shown(c)?`<img class="thumb" src="${imgURL(shown(c))}" alt="">`:`<span class="thumb"></span>`}<span class="bb-what"><b>${esc(c.name||"Unnamed card")}</b><span class="hint">${esc([metaLine(c), c.variant, g].filter(Boolean).join(" · "))}</span><span class="hint">${esc(locShort(c) + copiesNote(copies))}</span></span><span class="mono tr-hitv">${esc(money(v))}</span></button>`; }).join("")
+    : `<p class="hint tr-none">None of your cards for sale match. Only cards listed for sale are offered, and not ones in binders hidden from guests (cards already in the trade aren't listed either).</p>`;
 }
 const trInput = (it, f, label, extra="") => `<input data-trf="${f}" value="${esc(it[f])}" aria-label="${esc(label)}" autocomplete="off" ${extra}>`;
 function trItemHTML(k, it, i){
@@ -1156,29 +1427,104 @@ function trSideHTML(k){
   return `<section class="tr-side" data-trside="${k}" aria-labelledby="tr_h_${k}">
     <h3 id="tr_h_${k}">${TR_NAME[k]} <span class="hint" data-trhead></span></h3>
     <div class="tr-add">
-      <input type="search" data-trq="${k}" value="${esc(TR.q[k])}" placeholder="${mine ? "Add one of your cards: name, set or number" : "Find any card: name, set or number"}" aria-label="${mine ? "Find one of your cards to give" : "Find the dealer's card in the card database"}" autocomplete="off" spellcheck="false" enterkeyhint="done">
-      <button class="btn sm" type="button" data-tradd="${k}">+ Type in a card</button>
+      <input type="search" data-trq="${k}" value="${esc(TR.q[k])}" placeholder="${mine ? "Add one of your cards for sale: name, set or number" : "Find any card: name, set or number"}" aria-label="${mine ? "Find one of your cards for sale to give" : "Find the dealer's card in the card database"}" autocomplete="off" spellcheck="false" enterkeyhint="done">
+      ${mine ? "" : findLangHTML("trade")}
+      <button class="btn sm" type="button" data-tradd="${k}">+ Type in a card</button>${mine || trLookups() ? `<button class="btn sm" type="button" data-trscan="${k}" title="Scan several cards with the camera and add them here">Scan cards</button>` : ""}
       <div class="tr-res" data-trres="${k}"></div>
     </div>
     <div class="tr-list" data-trlist="${k}"></div>
     <div class="tr-opts">
-      <div class="field"><label for="tr_cash_${k}">${mine ? "Cash I add" : "Cash from the dealer"}</label><input id="tr_cash_${k}" class="mono" data-trs="cash" value="${esc(TR[k].cash)}" type="text" inputmode="decimal" placeholder="$0.00" autocomplete="off"></div>
-      <div class="field"><label for="tr_pct_${k}">${mine ? "Dealer takes my cards at" : "Dealer's cards count at"}</label><span class="tr-pctin"><input id="tr_pct_${k}" class="mono" data-trs="pct" value="${esc(TR[k].pct)}" type="text" inputmode="decimal" placeholder="100" autocomplete="off"><span>%</span></span></div>
+      <div class="field"><label for="tr_cash_${k}">${mine ? "Cash I add" : "Cash from the dealer"}</label><input id="tr_cash_${k}" class="mono" data-trs="cash" value="${esc(TR[k].cash)}" maxlength="${window.BinderTrades.MAX_FIELD}" type="text" inputmode="decimal" placeholder="$0.00" autocomplete="off"></div>
+      <div class="field"><label for="tr_pct_${k}">${mine ? "Dealer takes my cards at" : "Dealer's cards count at"}</label><span class="tr-pctin"><input id="tr_pct_${k}" class="mono" data-trs="pct" value="${esc(TR[k].pct)}" maxlength="${window.BinderTrades.MAX_FIELD}" type="text" inputmode="decimal" placeholder="100" autocomplete="off"><span>%</span></span></div>
     </div>
   </section>`;
 }
+/* The tabs: each open trade's customer (else Trade N) and what's in it, a dot when it hasn't reached the server. */
+function trTabs(){
+  const el = $("#tr_tabs"); if(!el) return;
+  const BT = window.BinderTrades, had = document.activeElement?.dataset?.trtab;
+  el.innerHTML = TRADES.list.map(t => {
+    const sel = t.id===TRADES.active, unsaved = trSaveState(t)==="unsaved";
+    return `<button class="tr-tab" type="button" role="tab" id="tr_tab_${esc(t.id)}" data-trtab="${esc(t.id)}" aria-selected="${sel}" aria-controls="tr_panel" tabindex="${sel ? 0 : -1}"><b>${esc(BT.label(t))}</b><span class="hint">${esc(BT.summary(t))}</span>${unsaved ? `<span class="tr-unsaved" role="img" aria-label="Not saved yet"></span>` : ""}</button>`;
+  }).join("");
+  if(had) $(`#tr_tab_${had}`)?.focus();
+  const full = TRADES.list.length>=BT.MAX, nw = $("#tr_new");
+  nw.disabled = full;
+  nw.title = full ? `At most ${BT.MAX} open trades: record or discard one first` : "Start another trade without losing this one";
+}
+/* Whether a trade is saved: on the server for editors ("" for an empty one never saved), in this browser for view-only
+   accounts; for an editor (or an account not known yet) while the server can't be reached, its changes aren't saved yet. */
+function trSaveState(t){
+  if(trServer()) return t.version===0 && !TRP.has(t.id) ? "" : trSaver.status(t.id);
+  if(!trMaySave()) return "local";
+  return TRP.has(t.id) ? "unsaved" : "";
+}
+function trStatus(){
+  const el = $("#tr_status"); if(!el || !TR) return;
+  const st = trSaveState(TR);
+  el.textContent = {local:"Kept in this browser only.", saved:"Saved", saving:"Saving…", unsaved:"Not saved yet: kept on this device, it'll save when the server answers.", invalid:"This trade can't be saved as it is: shorten it (kept on this device).", denied:"This trade can't be saved with this account (kept on this device).", "":""}[st];
+  el.dataset.state = st;
+}
+/* The note under the tabs when another device's version of the trade is showing instead of mine. */
+function trNote(){
+  const el = $("#tr_note"); if(!el) return;
+  el.innerHTML = TRNOTES.has(TR.id) ? `${esc(`${window.BinderTrades.label(TR)} was changed on another device; showing that version.`)} <button class="btn sm" type="button" data-trkeep>Keep mine</button>` : "";
+}
+function trResetSearch(){ clearTimeout(TRS.t); TRS = {seq:TRS.seq+1, t:0, q:"", busy:false, error:"", hits:[]}; }
+/* Shows the trade in front: tabs, customer, both sides, notes. `keep` holds the focus on the same field (the trade changed under it). */
+function trShow(keep){
+  const card = $("#tr_card"); if(!card || !TR) return;
+  const a = document.activeElement;
+  const was = keep && a && card.contains(a) ? {id:a.id, side:a.closest("[data-trside]")?.dataset.trside, q:a.dataset.trq!=null, f:a.dataset.trf, i:[...(a.closest("[data-trlist]")?.children || [])].indexOf(a.closest(".tr-item")), pos:a.selectionStart} : null;
+  trTabs();
+  $("#tr_customer").value = TR.customer;
+  $("#tr_sides").innerHTML = trSideHTML("dealer") + trSideHTML("mine");
+  $("#tr_panel").setAttribute("aria-labelledby", "tr_tab_" + TR.id);
+  TR_SIDES.forEach(trList); trRefresh(); trNote(); trStatus();
+  // the search boxes keep their results: the dealer's is looked up again only when this trade's query has none yet (a switch cleared them)
+  const dq = TR.q.dealer.trim();
+  trResults("mine");
+  if(dq && !TRS.busy && TRS.q!==dq) trSearch(); else trResults("dealer");
+  $("#tr_tab_" + TR.id)?.scrollIntoView?.({block:"nearest", inline:"nearest"});
+  if(was){
+    const el = (was.id && document.getElementById(was.id)) || (was.q ? $(`[data-trside="${was.side}"] [data-trq]`) : was.f ? $(`[data-trlist="${was.side}"] .tr-item:nth-child(${was.i + 1}) [data-trf="${was.f}"]`) : null);
+    if(el){ el.focus(); if(was.pos!=null) try{ el.setSelectionRange(was.pos, was.pos); }catch(_){} }
+  }
+}
+function trSwitch(id){
+  if(id===TRADES.active || !trById(id)) return;
+  TRADES.active = id; TR = trById(id);
+  trResetSearch(); trMirror(); trShow();
+}
+function trNewTrade(){
+  const BT = window.BinderTrades;
+  if(TRADES.list.length>=BT.MAX) return;
+  const t = trBlank(BT.nextNumber(TRADES.list));
+  TRADES.list.push(t);
+  trSwitch(t.id);
+  $("#tr_customer")?.focus();
+}
 function tradeModal(){
-  TR = trLoad();
+  trInit(); trSendDiscards(); trPrune(); trSendPending();
+  const BT = window.BinderTrades;
+  TR = trById(TRADES.active);
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard tr-card" id="tr_card" role="dialog" aria-modal="true" aria-labelledby="trTitle">
     <h2 id="trTitle">Trade evaluator</h2>
-    <p class="lead">Find the dealer's cards (any card, with today's price, or PriceCharting's for its grade) and yours, add cash, and put in the dealer's percentage ("your cards at 80%"). Values are in CAD. Nothing changes in your ledger until you record the trade, and it stays here until you start over.</p>
-    <div class="tr-sides">${trSideHTML("dealer")}${trSideHTML("mine")}</div>
+    <p class="lead">Find the dealer's cards (any card, with today's price, or PriceCharting's for its grade) and yours, add cash, and put in the dealer's percentage ("your cards at 80%"). Values are in CAD. Nothing changes in your ledger until you record the trade. Open several at once, one per customer: ${trServer() ? "each stays open here, on every device you sign in on, until you record or discard it." : "each stays in this browser until you record or discard it."}</p>
+    <div class="tr-tabbar"><div class="tr-tabs" id="tr_tabs" role="tablist" aria-label="Open trades"></div><button class="btn sm" type="button" id="tr_new">+ New trade</button></div>
+    <p class="tr-conflict" id="tr_note" role="status"></p>
+    <div id="tr_panel" role="tabpanel">
+      <div class="field tr-cust"><label for="tr_customer">Customer (optional)</label><input id="tr_customer" maxlength="${BT.MAX_CUSTOMER}" autocomplete="off" placeholder="Who is this trade with?"></div>
+      <div class="tr-sides" id="tr_sides"></div>
+    </div>
     <section class="tr-sum" id="tr_sum" aria-live="polite" aria-label="Breakdown"></section>
-    <div class="mfoot"><button class="btn ghost" type="button" id="tr_clear">Start over</button><button class="btn" type="button" data-mclose>Close</button>${S.db && canEdit() ? `<button class="btn primary" type="button" id="tr_record" title="Add the dealer's cards to your ledger and mark yours Traded">Record trade…</button>` : ""}</div>
+    <div class="mfoot"><span class="hint tr-status" id="tr_status" aria-live="polite"></span><button class="btn ghost" type="button" id="tr_clear">Discard trade</button><button class="btn" type="button" data-mclose>Close</button>${S.db && canEdit() ? `<button class="btn primary" type="button" id="tr_record" title="Add the dealer's cards to your ledger and mark yours Traded">Record trade…</button>` : ""}</div>
   </div></div>`;
   const card = $("#tr_card");
   const onEdit = e => {
-    const t = e.target, side = t.closest("[data-trside]")?.dataset.trside; if(!side) return;
+    const t = e.target;
+    if(t.id==="tr_customer"){ TR.customer = t.value; trChanged(); return; }
+    const side = t.closest("[data-trside]")?.dataset.trside; if(!side) return;
     if(t.dataset.trq!=null){ TR.q[side] = t.value; if(side==="dealer") trSearch(); else trResults(side); return; }
     if(t.dataset.trs){
       TR[side][t.dataset.trs] = t.value;
@@ -1192,60 +1538,86 @@ function tradeModal(){
       if((f==="grader" || f==="grade") && it.look) trLookPrice(it);
     }
     if(it && t.matches("[data-trprint]") && it.look?.printings){ it.look.pi = +t.value; trLookPrice(it); }
-    trSave(); trRefresh();
+    trChanged(); trRefresh();
   };
   card.addEventListener("input", onEdit);
   card.addEventListener("change", e => { if(e.target.matches("select")) onEdit(e); });
   card.addEventListener("click", e => {
     const t = e.target;
+    const tab = t.closest("[data-trtab]"); if(tab) return trSwitch(tab.dataset.trtab);
+    if(t.closest("#tr_new")) return trNewTrade();
+    if(t.closest("[data-trkeep]")){
+      const n = TRNOTES.get(TR.id); TRNOTES.delete(TR.id);
+      if(n){ TR.customer = n.mine.customer; TR.dealer = n.mine.dealer; TR.mine = n.mine.mine; trChanged(); trShow(); }
+      return;
+    }
+    const fl = t.closest("[data-flang]"); if(fl) return setFindLang(fl.dataset.flang);
     const pk = t.closest("[data-trpick]"); if(pk) return trAddCard(pk.dataset.trpick);
     const lk = t.closest("[data-trlook]"); if(lk) return trAddLooked(TRS.hits[+lk.dataset.trlook]);
     const ra = t.closest("[data-trretry]"); if(ra){ const it = trItemOf(ra); if(it){ it.lookState = null; void trLookLoad(it); } return; }
     const ad = t.closest("[data-tradd]"); if(ad) return trAddTyped(ad.dataset.tradd);
-    const dl = t.closest("[data-trdel]"); if(dl){ const [k, key] = dl.dataset.trdel.split(":"); TR[k].items = TR[k].items.filter(x => x.key!==key); trList(k); trResults(k); trSave(); trRefresh(); return; }
-    const ev = t.closest("[data-treven]"); if(ev){ const k = ev.dataset.treven, r = window.BinderTrade.evaluate(TR); TR[k].cash = window.BinderTrade.addCash(TR[k].cash, r.even.cash); $(`#tr_cash_${k}`).value = TR[k].cash; trSave(); trRefresh(); return; }
+    const sc = t.closest("[data-trscan]"); if(sc) return bulkOpen({kind:"trade", side:sc.dataset.trscan, tradeId:TR.id});
+    const dl = t.closest("[data-trdel]"); if(dl){ const [k, key] = dl.dataset.trdel.split(":"); TR[k].items = TR[k].items.filter(x => x.key!==key); trList(k); trResults(k); trChanged(); trRefresh(); return; }
+    const ev = t.closest("[data-treven]"); if(ev){ const k = ev.dataset.treven, r = window.BinderTrade.evaluate(TR); TR[k].cash = window.BinderTrade.addCash(TR[k].cash, r.even.cash); $(`#tr_cash_${k}`).value = TR[k].cash; trChanged(); trRefresh(); return; }
     if(t.closest("#tr_record")) return trRecordModal();
-    if(t.closest("#tr_clear")){ if(!trAny() || confirm("Start over? This trade is cleared.")){ TR = trBlank(); TRS = {...TRS, q:"", hits:[], busy:false, error:""}; TRS.seq++; trSave(); TR_SIDES.forEach(k => { $(`#tr_cash_${k}`).value = ""; $(`#tr_pct_${k}`).value = "100"; $(`[data-trq="${k}"]`).value = ""; trList(k); trResults(k); }); trRefresh(); } return; }
+    if(t.closest("#tr_clear")){
+      if(BT.isEmpty(TR) || confirm(`Discard ${BT.label(TR)}? Its cards, cash and percentages are cleared.`)){ trDiscard(TR); trShow(); }
+      return;
+    }
   });
   card.addEventListener("keydown", e => {
+    const tab = e.target.closest?.("[data-trtab]");
+    if(tab){
+      const ids = TRADES.list.map(t => t.id), i = ids.indexOf(tab.dataset.trtab), n = ids.length;
+      const j = e.key==="ArrowRight" ? (i + 1) % n : e.key==="ArrowLeft" ? (i - 1 + n) % n : e.key==="Home" ? 0 : e.key==="End" ? n - 1 : -1;
+      if(j>=0){ e.preventDefault(); trSwitch(ids[j]); $(`#tr_tab_${ids[j]}`)?.focus(); }
+      return;
+    }
     const k = e.target.dataset?.trq; if(k==null) return;
     if(e.key==="Enter"){
       e.preventDefault();
-      if(k==="mine"){ const first = trCandidates()[0]; if(first) trAddCard(first.id); }
+      if(k==="mine"){ const first = trCandidates()[0]; if(first) trAddCard(first.card.id); }
       else if(!TRS.busy && TRS.q===TR.q.dealer.trim() && TRS.hits[0]) trAddLooked(TRS.hits[0]);
     }
     else if(e.key==="Escape" && TR.q[k]){ e.preventDefault(); e.stopPropagation(); e.target.value = ""; TR.q[k] = ""; if(k==="dealer") trSearch(); else trResults(k); }
   });
-  TR_SIDES.forEach(trList); trRefresh();
+  trShow();
+  void trSync(true);
 }
 const trItemOf = el => { const [k, key] = (el.closest("[data-tritem]")?.dataset.tritem || "").split(":"); return k && TR[k] ? TR[k].items.find(x => x.key===key) : null; };
-function trAddCard(id){
-  const c = trCard(id); if(!c) return;
-  const v = valueOf(c);
+const trFull = k => TR[k].items.length >= window.BinderTrades.MAX_SIDE_CARDS && (toast(`A side of a trade holds at most ${window.BinderTrades.MAX_SIDE_CARDS} cards.`), true);
+function trAddCard(id, o={}){
+  const c = trCard(id); if(!c || trFull("mine")) return;
+  const v = trMyValue(c).value;
   TR.mine.items.push({key:rid(), cardId:c.id, look:null, name:c.name||"", grader:c.grader||"Raw", grade:c.grade||"", value:v==null ? "" : v.toFixed(2), valueFrom:"", pct:""});
-  TR.q.mine = ""; const q = $(`[data-trq="mine"]`); q.value = "";
-  trList("mine"); trResults("mine"); trSave(); trRefresh();
-  q.focus();
+  const q = $(`[data-trq="mine"]`);
+  if(o.focus!==false){ TR.q.mine = ""; q.value = ""; }
+  trList("mine"); trResults("mine"); trChanged(); trRefresh();
+  if(o.focus!==false) q.focus();
 }
 function trAddTyped(k){
+  if(trFull(k)) return;
   const it = {key:rid(), cardId:null, look:null, name:"", grader:"Raw", grade:"", value:"", valueFrom:"", pct:""};
-  TR[k].items.push(it); trList(k); trSave(); trRefresh();
+  TR[k].items.push(it); trList(k); trChanged(); trRefresh();
   $(`[data-tritem="${k}:${it.key}"] [data-trf="name"]`)?.focus();
 }
 /* A card from the card database for the dealer's side: added straight away, its prices following. */
-function trAddLooked(hit){
-  if(!hit) return;
+function trAddLooked(hit, o={}){
+  if(!hit || trFull("dealer")) return;
   const look = {...window.BinderTrade.lookFrom(hit, null), printings:null};
   const it = {key:rid(), cardId:null, look, name:[look.name, look.number].filter(Boolean).join(" "), grader:"Raw", grade:"", value:"", valueFrom:"", pct:""};
   TR.dealer.items.push(it);
-  TR.q.dealer = ""; const q = $(`[data-trq="dealer"]`); q.value = ""; trSearch();
-  trList("dealer"); trSave(); trRefresh();
-  q.focus();
+  const q = $(`[data-trq="dealer"]`);
+  if(o.focus!==false){ TR.q.dealer = ""; q.value = ""; trSearch(); }
+  trList("dealer"); trChanged(); trRefresh();
+  if(o.focus!==false) q.focus();
 }
 /* Today's prices for a looked-up card (src/application/catalog/show-any-card.ts), each printing's and its graded ones. */
 async function trLookLoad(it){
   const L = it.look; if(!L || it.lookState?.busy) return;
-  it.lookState = {busy:true, error:""}; trRefresh();
+  // the trade this card is in: the answer lands there, even if another trade is in front by then
+  const t = TR, here = () => t===TR && !!$("#tr_card");
+  it.lookState = {busy:true, error:""}; if(here()) trRefresh();
   try{
     if(!trLookups()) throw new Error("Card lookups aren't available here.");
     const card = await window.ledgerApi.call("GET", "api/lookup/cards/" + encodeURIComponent(L.id));
@@ -1253,24 +1625,32 @@ async function trLookLoad(it){
     L.printings = got.printings; L.pi = got.pi; L.number = L.number || got.number;
     if(!L.thumb && typeof card?.image==="string") L.thumb = card.image;
     it.lookState = null;
-    if(!it.value.trim() || it.valueFrom) trLookPrice(it, false);
+    if(!it.value.trim() || it.valueFrom) trLookPrice(it, false, t);
   }catch(err){
     it.lookState = {busy:false, error:err.message || "The card database didn't answer."};
   }
-  if(!TR || !TR.dealer.items.includes(it)) return;
-  // its row again with the printings; the inputs keep what's typed (the same item)
-  const el = $(`[data-tritem="dealer:${it.key}"]`), had = el?.contains(document.activeElement) ? document.activeElement.dataset.trf : null;
-  if(el){ const i = TR.dealer.items.indexOf(it); el.outerHTML = trItemHTML("dealer", it, i); if(had) $(`[data-tritem="dealer:${it.key}"] [data-trf="${had}"]`)?.focus(); }
-  trSave(); trRefresh();
+  if(trById(t.id)!==t){
+    // the trade was closed meanwhile (nothing to do), or another device's version replaced this object: ask again for its row
+    const next = trById(t.id)?.dealer.items.find(x => x.look?.id===L.id && !x.look.printings);
+    if(next) void trLookLoad(next);
+    return;
+  }
+  if(!t.dealer.items.includes(it)) return;
+  if(here()){
+    // its row again with the printings; the inputs keep what's typed (the same item)
+    const el = $(`[data-tritem="dealer:${it.key}"]`), had = el?.contains(document.activeElement) ? document.activeElement.dataset.trf : null;
+    if(el){ const i = TR.dealer.items.indexOf(it); el.outerHTML = trItemHTML("dealer", it, i); if(had) $(`[data-tritem="dealer:${it.key}"] [data-trf="${had}"]`)?.focus(); }
+  }
+  trChanged(t); if(here()) trRefresh();
 }
 /* A looked-up card's value as its printing, grader and grade, when there's a price for it. */
-function trLookPrice(it, refresh=true){
+function trLookPrice(it, refresh=true, t=TR){
   if(!it.look?.printings) return;
   const lv = window.BinderTrade.lookValue(it.look, it.grader, it.grade);
   const was = it.value;
   Object.assign(it, window.BinderTrade.followLook(it, lv));
-  const inp = $(`[data-tritem="dealer:${it.key}"] [data-trf="value"]`); if(inp && it.value!==was) inp.value = it.value;
-  if(refresh){ trSave(); trRefresh(); }
+  if(t===TR){ const inp = $(`[data-tritem="dealer:${it.key}"] [data-trf="value"]`); if(inp && it.value!==was) inp.value = it.value; }
+  if(refresh){ trChanged(t); if(t===TR) trRefresh(); }
 }
 /* Each card's trade value and notes, each side's heading, and the breakdown. */
 function trRefresh(){
@@ -1284,7 +1664,7 @@ function trRefresh(){
       el.querySelector("[data-trv]").innerHTML = v==null ? `<span class="warn-text">No value</span>` : p===100 ? esc(money(v)) : `${esc(BT.pctText(p))}% → <b>${esc(money(BT.cardTrade(v, p)))}</b>`;
       el.dataset.state = v==null ? "novalue" : "";
       const notes = [], c = trCard(it.cardId), L = it.look;
-      if(c){ const now = valueOf(c); if(now!=null && v!=null && Math.abs(now - v) >= 0.005) notes.push(esc(`Its value in your ledger: ${money(now)}.`)); else if(now==null) notes.push(esc("No price in your ledger: put in its value.")); }
+      if(c){ const t = BT.myCardNote(v, window.BinderGuestPrice.priceOf(c), valueOf(c), money); if(t) notes.push(esc(t)); }
       if(L){
         if(it.lookState?.busy) notes.push(esc("Getting today's prices…"));
         else if(it.lookState?.error) notes.push(`<span class="warn-text">${esc(`Couldn't get its prices: ${it.lookState.error}`)}</span> <button class="btn sm" type="button" data-trretry>Try again</button>`);
@@ -1395,7 +1775,7 @@ function trRecordModal(){
     <div class="rt-list">${mine.length ? mine.map(giveRow).join("") : `<p class="hint">No cards${s.gaveCash?`, ${esc(money(s.gaveCash))} cash`:""}.</p>`}</div>
     <div class="rt-opts">
       <div class="field"><label for="rt_date">Date</label><input id="rt_date" type="date" value="${today()}"></div>
-      <div class="field"><label for="rt_with">Traded with <span class="hint">(optional)</span></label><input id="rt_with" type="text" maxlength="100" placeholder="Dealer or shop" autocomplete="off"></div>
+      <div class="field"><label for="rt_with">Traded with <span class="hint">(optional)</span></label><input id="rt_with" type="text" maxlength="100" placeholder="Dealer or shop" autocomplete="off" value="${esc(TR.customer)}"></div>
     </div>
     <p class="rt-problem warn-text" id="rt_problem" role="status"></p>
     <div class="mfoot"><button class="btn ghost" type="button" id="rt_back">← Back to the trade</button><button class="btn primary" type="button" id="rt_go">Record trade</button></div>
@@ -1410,15 +1790,47 @@ function trRecordModal(){
 async function trRecord(items){
   const go = $("#rt_go"); if(!go || go.disabled || TRR.busy) return;
   TRR.busy = true; go.disabled = true; go.textContent = "Recording…";
-  const id = rid();
-  const mine = TR.mine.items.map(it => { const c = trCard(it.cardId); if(!c || !owned(c)) return null; const cb = costBasis(c); return {cardId:c.id, cost:cb.cost, basis:cb.basis}; });
-  const body = window.BinderTrade.recordBody(TR, {id, date:$("#rt_date").value || today(), at:nowISO(), who:$("#rt_with").value.trim(), newId:rid, mine, lands:items.map(x => TRR.land[x.it.key]), owner:newCardOwner});
+  const t = TR, id = rid();
+  // a save of this trade still on its way must land before the server closes it, or it would open it again
+  let openTradeId = trServer() ? t.id : null;
+  if(openTradeId){
+    await trSaver.settle(openTradeId);
+    // the server's copy must still be the one this device has: another device may have changed (or closed) it, and recording mine would close that newer version unseen
+    let views = null;
+    try{ views = (await trApi("GET")).trades; }catch(_){}
+    if(!Array.isArray(views)){
+      // the server can't be asked, so it can't be trusted to take the record either
+      TRR.busy = false; go.textContent = "Record trade"; go.disabled = false;
+      toast("The server didn't answer, so nothing was recorded. Try again in a moment.");
+      return;
+    }
+    const theirs = Array.isArray(views) ? views.find(v => v.id===openTradeId) : null;
+    // a sync meanwhile may have replaced this device's copy: the current one is what counts
+    const cur = trById(t.id);
+    if(!cur || cur!==t || (Array.isArray(views) && ((theirs && theirs.version!==cur.version) || (!theirs && cur.version>0)))){
+      if(!cur) trClosedElsewhere(t.id);
+      else if(Array.isArray(views) && ((theirs && theirs.version!==cur.version) || (!theirs && cur.version>0))){ if(theirs) await trConflict(cur.id); else trClosedElsewhere(cur.id); }
+      else toast(`${window.BinderTrades.label(cur)} changed on another device; check it and record again.`);
+      TRR = null; tradeModal();
+      return;
+    }
+    trSaver.forget(openTradeId);
+    if(Array.isArray(views) && !theirs) openTradeId = null; // the server never got this one
+  }
+  const mine = t.mine.items.map(it => { const c = trCard(it.cardId); if(!c || !owned(c)) return null; const cb = costBasis(c); return {cardId:c.id, cost:cb.cost, basis:cb.basis}; });
+  const body = window.BinderTrade.recordBody(t, {id, date:$("#rt_date").value || today(), at:nowISO(), who:$("#rt_with").value.trim(), newId:rid, mine, lands:items.map(x => TRR.land[x.it.key]), owner:newCardOwner});
+  if(openTradeId) body.openTradeId = openTradeId;
   try{ await S.db.trade(body); }
-  catch(e){ TRR.busy = false; go.textContent = "Record trade"; go.disabled = false; writeErr(e); return; }
-  TR = trBlank(); TRS = {...TRS, q:"", hits:[], busy:false, error:""}; TRS.seq++; trSave(); TRR = null;
+  catch(e){ TRR.busy = false; go.textContent = "Record trade"; go.disabled = false; if(openTradeId) trChanged(t); writeErr(e); return; }
+  // the server closed the open trade with the record; this device lets go of it too
+  const others = TRADES.list.length>1;
+  TRGONE.add(t.id); trRemove(t.id); TRR = null;
+  if(openTradeId) trRetryFull();
   closeModal();
   toast(`Trade recorded: ${body.received.length} card${body.received.length===1?"":"s"} in, ${body.given.length} traded away`, {label:"Undo", run:()=>void undoTrade(id)});
   render();
+  // another open trade is next
+  if(others) tradeModal();
 }
 /* Undo a recorded trade (the server puts everything back, src/domain/ledger/trade.ts undoTrade). */
 async function undoTrade(id, ask){
@@ -1471,6 +1883,7 @@ function renderDrawer(force){
   if(!force && root.dataset.showing===S.sel && $("#cardForm")){ if(S.sel!=="__new") refreshParts(c); return; }
   S.priceTouched=false; S.moveTouched=false; S.watchTouched=false; S.gpTouched=false; root.dataset.showing=S.sel; resetLookup();
   const isNew = S.sel==="__new";
+  const sealed = window.BinderSealed.isSealed(c);
   const sets = [...new Set(S.cards.map(x=>x.set).filter(Boolean))].sort();
   const codes = [...new Set(S.cards.map(x=>x.setCode).filter(Boolean))].sort();
   root.innerHTML = `<div class="scrim" data-close></div>
@@ -1485,25 +1898,25 @@ function renderDrawer(force){
       ${!isNew && W.onWatchlist(c) ? watchSection(c) : ""}
       ${photoSection(c)}
       <form class="sec" id="cardForm" autocomplete="off">
-        <h3>Card details</h3>
+        <h3>${sealed?"Sealed product details":"Card details"}</h3>
         <div class="form">
-          <div class="field full"><label for="f_name">Pokémon / card name</label><input id="f_name" name="name" value="${esc(c.name)}" placeholder="e.g. Alolan Exeggutor" required></div>
+          <div class="field full"><label for="f_name">${sealed?"Product name":"Pokémon / card name"}</label><input id="f_name" name="name" value="${esc(c.name)}" placeholder="e.g. Alolan Exeggutor" required></div>
           <div class="field full"><label for="f_set">Set</label><input id="f_set" name="set" list="dl_sets" value="${esc(c.set)}" placeholder="e.g. 30th Celebration"></div>
-          <div class="field"><label for="f_setCode">Set code</label><input id="f_setCode" class="mono" name="setCode" list="dl_codes" value="${esc(c.setCode)}" placeholder="30C, MEP, SVI"></div>
+          ${sealed?`<div class="field"><label for="f_sealedType">Product type</label><select id="f_sealedType" name="sealedType">${opt(window.BinderSealed.TYPES.map(t=>[t.value,t.label]), c.sealedType||"other")}</select></div>`:`<div class="field"><label for="f_setCode">Set code</label><input id="f_setCode" class="mono" name="setCode" list="dl_codes" value="${esc(c.setCode)}" placeholder="30C, MEP, SVI"></div>
           <div class="field"><label for="f_number">Number</label><input id="f_number" class="mono" name="number" value="${esc(c.number)}" placeholder="129/128"></div>
           <div class="field full detailshint" id="detailsHint" aria-live="polite" hidden></div>
           ${isNew?"":missingDetails(c)}
           <div class="field"><label for="f_rarity">Rarity</label><input id="f_rarity" name="rarity" list="dl_rar" value="${esc(c.rarity)}"></div>
-          <div class="field"><label for="f_variant">Variant / stamp</label><input id="f_variant" name="variant" value="${esc(c.variant)}" placeholder="Reverse holo, 30th stamp…"></div>
-          <div class="field"><label for="f_language">Language</label><select id="f_language" name="language">${opt(LANGS,c.language||"English")}</select></div>
+          <div class="field"><label for="f_variant">Variant / stamp</label><input id="f_variant" name="variant" value="${esc(c.variant)}" placeholder="Reverse holo, 30th stamp…"></div>`}
+          ${sealed?`<div class="field"><label for="f_language">Language</label><select id="f_language" name="language" disabled>${opt(LANGS,c.language||"English")}</select><span class="hint">Set when it was added (its TCGplayer catalog)</span></div>`:`<div class="field"><label for="f_language">Language</label><select id="f_language" name="language">${opt(LANGS,c.language||"English")}</select></div>
           <div class="field"><label for="f_condition">Condition</label><select id="f_condition" name="condition">${opt(CONDITIONS,c.condition||"Near Mint")}</select></div>
           <div class="field"><label for="f_grader">Graded by</label><select id="f_grader" name="grader">${opt(GRADERS,c.grader||"Raw")}</select></div>
           <div class="field"><label for="f_grade">Grade</label><input id="f_grade" class="mono" name="grade" value="${esc(c.grade)}" placeholder="10, 9.5…"></div>
           <div class="field"><label for="f_artist">Illustrator</label><input id="f_artist" name="artist" value="${esc(c.artist)}"></div>
-          <div class="field"><label for="f_released">Released</label><input id="f_released" class="mono" value="${esc(c.released)}" readonly placeholder="${S.sel==="__new"?"Filled in after saving":"Not found yet"}" title="When the card's set came out, from TCGdex. Used to sort a binder by release date."></div>
+          <div class="field"><label for="f_released">Released</label><input id="f_released" class="mono" value="${esc(c.released)}" readonly placeholder="${S.sel==="__new"?"Filled in after saving":"Not found yet"}" title="When the card's set came out, from TCGdex. Used to sort a binder by release date."></div>`}
           <div class="field"><label for="f_status">Status</label><select id="f_status" name="status">${opt(STATUSES,c.status||"binder")}</select></div>
           <div class="field"><label for="f_owner">Owner</label><select id="f_owner" name="owner">${opt(OWNERS,c.owner||"")}</select></div>
-          <div class="field full"${!isNew && W.onWatchlist(c)?" hidden":""}><label class="phswitch"><input type="checkbox" id="f_placeholder" role="switch" ${c.placeholder?"checked":""}><span><b>Placeholder</b> <span class="hint">Holds this pocket for a card you don't have yet. Its price is tracked but not counted in your totals.${isNew?"":" Saves straight away."}</span></span></label></div>
+          ${sealed?"":`<div class="field full"${!isNew && W.onWatchlist(c)?" hidden":""}><label class="phswitch"><input type="checkbox" id="f_placeholder" role="switch" ${c.placeholder?"checked":""}><span><b>Placeholder</b> <span class="hint">Holds this pocket for a card you don't have yet. Its price is tracked but not counted in your totals.${isNew?"":" Saves straight away."}</span></span></label></div>`}
           <div class="field full"><label for="f_notes">Notes</label><textarea id="f_notes" name="notes" placeholder="Centering, where you pulled it, trade notes…">${esc(c.notes)}</textarea></div>
         </div>
         <datalist id="dl_sets">${sets.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>
@@ -1582,6 +1995,41 @@ function renderPriceSummary(c){
   box.innerHTML = `<span class="stat"><span class="k">Current value</span></span><span class="big">${money(v)}</span><span class="sub">${esc(basis)}${google}</span>
     <dl class="kv"><dt>Paid</dt><dd>${money(pd)}</dd>${sd!=null?`<dt>Sold for</dt><dd>${money(sd)}</dd>`:""}${gain!=null?`<dt>${si?`Profit ${BASIS_LABEL[si.basis]}`:"Unrealized"}</dt><dd class="${gain>=0?"pos":"neg"}">${gain>=0?"+":""}${money(gain)}</dd>`:""}<dt>Entries</dt><dd>${prices(c).length}</dd></dl>`;
 }
+/* How the round buttons round (set under Administration → Prices); read again when the page comes back into view */
+async function loadRounding(){
+  const GP = window.BinderGuestPrice;
+  try{
+    const next = GP.rounding(await window.ledgerApi.call("GET","api/pricing/rounding"));
+    if(next.increment===S.rounding.increment && next.direction===S.rounding.direction) return;
+    S.rounding = next;
+    if(S.mode==="ready" && S.sel && S.sel!=="__new" && $("#gpSec") && !S.gpTouched) refreshParts(selCard(), {gp:true});
+  }catch(_){ /* keep what the page has */ }
+}
+/* The round buttons: to the next dollar and to the administrator's step, up or down (guestprice.js) */
+function roundButtons(){
+  const GP = window.BinderGuestPrice;
+  return `<div class="btns gpround">${GP.steps(S.rounding).map(step => `<button class="btn sm ghost" type="button" data-gpround="${step}">${GP.roundLabel(step, S.rounding.direction)}</button>`).join("")}</div>`;
+}
+/* Fills the price box with the amount rounded; a blank box starts from the market value, and with several cards each gets its own */
+function roundGuestPrice(step){
+  const GP = window.BinderGuestPrice, dir = S.rounding.direction, modal = !!$("#gp_price"), box = $(modal ? "#gp_price" : "#g_price"); if(!box) return;
+  const cards = modal ? (S.gp||[]).map(id => S.cards.find(c => c.id===id)).filter(Boolean) : [selCard()].filter(Boolean);
+  if(!modal) S.gpTouched = true;
+  const note = $("#gpEach"), hideNote = () => { S.gpEach = null; if(note){ note.hidden = true; note.textContent = ""; } };
+  const n = GP.parse(box.value);
+  if(Number.isNaN(n)) return toast(GP.fromInput(box.value).error);
+  if(n!=null){ box.value = GP.round(n, step, dir).toFixed(2); return hideNote(); }
+  if(cards.length>1){
+    const {prices, skipped} = GP.roundEach(cards, valueOf, step, dir), got = Object.keys(prices).length;
+    if(!got) return toast("None of these cards has a market value yet.");
+    S.gpEach = step;
+    if(note){ note.hidden = false; note.textContent = GP.eachNote(got, skipped, step, dir); }
+    return;
+  }
+  const v = cards.length ? valueOf(cards[0]) : null, r = v==null ? null : GP.round(v, step, dir);
+  if(r==null) return toast("Type a price to round: this card has no market value yet.");
+  box.value = r.toFixed(2); hideNote();
+}
 /* Price for guests, in a card's details: what guests see instead of the market value */
 function guestPriceSection(c){
   const GP = window.BinderGuestPrice, p = GP.priceOf(c), v = valueOf(c), listed = (c.status||"binder")==="listed" && !c.placeholder;
@@ -1589,6 +2037,7 @@ function guestPriceSection(c){
     <p class="hint">Guests see this instead of the market value${v!=null?` (now ${money(v)})`:""}. Blank: the market value, rounded up to the dollar.${listed?"":" They only see it while the card is Listed for sale."}</p>
     <div class="watchform">
       <div class="field"><label for="g_price">Price for guests (CAD)</label><input id="g_price" class="mono" inputmode="decimal" autocomplete="off" placeholder="e.g. 3.00" value="${p!=null?esc(p.toFixed(2)):""}"></div>
+      ${roundButtons()}
       <div class="btns"><button class="btn sm primary" type="button" id="btnGpSave">Save price</button>${p!=null ? `<button class="btn sm ghost" type="button" id="btnGpClear">Use market price</button>` : ""}</div>
     </div>
   </div>`;
@@ -1714,7 +2163,8 @@ function readPriceFields(pre){
 }
 function readForm(){
   const f = $("#cardForm"); const o = {};
-  ["name","set","setCode","number","rarity","variant","language","condition","grader","grade","artist","status","owner","notes"].forEach(k => { o[k] = (f.elements[k].value||"").trim(); });
+  // A sealed item's form has no set code, number, grade… : only the fields that are there are read.
+  ["name","set","setCode","number","rarity","variant","language","condition","grader","grade","artist","status","owner","notes","sealedType"].forEach(k => { const el = f.elements[k]; if(el) o[k] = (el.value||"").trim(); });
   return o;
 }
 
@@ -1725,7 +2175,7 @@ const SRC = {pricecharting:"PriceCharting", tcgplayer:"TCGplayer", cardmarket:"C
 const isLinked = p => !!p && (p.source==="pricecharting" || p.source==="tcgplayer") && !!p.id;
 const dailyPrices = c => (Array.isArray(c.prices)?c.prices:[]).filter(p=>p.auto && typeof p.amount==="number").sort((a,b)=>(a.date||"").localeCompare(b.date||""));
 const picChoice = c => !c.officialImageId
-  ? `<p class="hint" style="margin:0">The official high-resolution picture is added automatically once the card is found in the card database or on a price site.</p>`
+  ? `<p class="hint" style="margin:0">${window.BinderSealed.isSealed(c) ? "The official picture is added automatically from TCGplayer." : "The official high-resolution picture is added automatically once the card is found in the card database or on a price site."}</p>`
   : `<div class="seg" role="group" aria-label="Picture to show"><button type="button" data-pic="official" aria-pressed="${shown(c)===c.officialImageId}">Official image</button><button type="button" data-pic="photo" aria-pressed="${shown(c)!==c.officialImageId}" ${c.imageId?"":"disabled title=\"Add a photo below first\""}>Your photo</button></div>`;
 function sparkline(list){
   if(list.length < 2) return "";
@@ -1735,8 +2185,8 @@ function sparkline(list){
   return `<figure class="spark"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Daily price from ${esc(first.date)} to ${esc(last.date)}: ${esc(money(first.amount))} to ${esc(money(last.amount))}"><polyline points="${pts}"/></svg>
     <figcaption><span>${esc(first.date)}<b>${esc(money(first.amount))}</b></span><span>low ${esc(money(lo))} · high ${esc(money(hi))}</span><span>${esc(last.date)}<b>${esc(money(last.amount))}</b></span></figcaption></figure>`;
 }
-function candList(list, from){
-  if(!list || !list.length) return `<p class="hint">Nothing found. Try a different search, like the card name and number.</p>`;
+function candList(list, from, empty){
+  if(!list || !list.length) return `<p class="hint">${esc(empty || "Nothing found. Try a different search, like the card name and number.")}</p>`;
   return `<ul class="cands">${list.map((x,i)=>`<li>${x.thumb?`<img src="${esc(x.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:`<span class="thumb"></span>`}<div><b>${esc(x.title)}</b><span>${esc(x.set||"")}${x.number?` · #${esc(x.number)}`:""}</span><span>${esc(SRC[x.source]||x.source)}${x.usd!=null?` · US$${Number(x.usd).toFixed(2)}`:""}${x.url?` · <a href="${esc(x.url)}" target="_blank" rel="noopener">view</a>`:""}</span></div><button class="btn sm primary" type="button" data-cand="${from}:${i}">Use this</button></li>`).join("")}</ul>`;
 }
 const productLine = l => `<p class="autoline"><a href="${esc(l.url||"#")}" target="_blank" rel="noopener">${esc(SRC[l.source])}: ${esc(l.title||"")}${l.set?` · ${esc(l.set)}`:""}</a> <span class="chip">${l.linkedBy==="user"?"you chose this":"matched automatically"}</span></p>`;
@@ -1764,39 +2214,66 @@ function quoteText(e){
   return ` (US$${Number(e.usd).toFixed(2)}${e.where?` from ${e.where}`:""}${others.length?`; ${others.join(", ")}`:""})`;
 }
 const graded = c => !!c.grader && c.grader!=="Raw" && !!String(c.grade||"").trim();
+/** The card uses TCGplayer's price alone when it has one (pricing.prefer); TCGplayer turned off for it. */
+const prefersTcg = c => c.pricing?.prefer==="tcgplayer";
+const tcgOff = p => p?.pair?.source==="tcgplayer" && !!p.pair.off;
 /** The latest automatic price, what it is, and how the card's value follows from it. */
 function latestLine(c, last){
   const at = `Latest ${esc(money(last.amount))}`, on = ` on ${esc(last.date)}${esc(quoteText(last))}`;
   if(last.grade) return `${at}${on} for this ${esc(c.grader)} ${esc(c.grade)} card. A graded card is valued at PriceCharting's price for its grade, or the nearest grade it has, updated every day; the last 30 days are kept.`;
   const cond = window.BinderCondition.factor(c)!==1 ? `, so ${esc(money(window.BinderCondition.adjust(c, last)))} for this ${esc(c.condition)} copy (${Math.round(window.BinderCondition.factor(c)*100)}%)` : "";
   const ungraded = graded(c) ? ` PriceCharting has no graded price for this card${pcReady()?"":" (it isn't set up on this server)"}, so its ungraded price is used.` : "";
-  return `${at} near mint${on}${cond}. ${methodText()} Updated every day; the last 30 days are kept.${ungraded}`;
+  return `${at} near mint${on}${cond}. ${methodText(c)} Updated every day; the last 30 days are kept.${ungraded}`;
 }
 /* How daily prices are worked out (Administration → Prices; public/blend.js), in a sentence. */
 const priceMethod = () => window.BinderBlend.settings(S.pricing?.priceMethod);
-function methodText(){
+function methodText(c){
+  if(c && prefersTcg(c) && !graded(c)) return "TCGplayer's price is used for this card (PriceCharting's on a day TCGplayer has none), instead of the method set under Administration → Prices.";
   const m = priceMethod(), w = m.weights, t = m.tolerance;
   if(m.method==="highest") return `The higher of PriceCharting's and TCGplayer's prices is used, unless it's more than ${t}% from PriceCharting's; then PriceCharting's is.`;
   if(m.method==="pricecharting") return "PriceCharting's price is used (TCGplayer's when it has none).";
   const total = w.pricecharting + w.tcgplayer, share = x => total > 0 ? Math.round(x / total * 100) : 50;
   return `It's a blend: PriceCharting ${share(w.pricecharting)}%, TCGplayer ${share(w.tcgplayer)}%, leaving out a source more than ${t}% from PriceCharting's price.`;
 }
+/** The card's choice of TCGplayer's price alone, and the way back. Not for graded cards or when TCGplayer is turned off for the card. */
+function preferLine(c){
+  if(graded(c) || tcgOff(c.pricing) || !prefersTcg(c)) return "";
+  return `<p class="hint pairline">TCGplayer's price is used for this card when it has one. <button class="btn sm ghost" type="button" data-pr="prefermethod">Use both prices again</button></p>`;
+}
 function autoInfo(c){
   const p = c.pricing || null, daily = dailyPrices(c), last = daily[daily.length-1];
   const busy = S.priceBusy===c.id ? `<p class="hint">Working…</p>` : "";
-  if(isLinked(p)) return `${productLine(p)}${pairInfo(p)}
+  // A sealed item is priced at TCGplayer's market price for the product it was added with, and at the
+  // PriceCharting product the person chose (its pair), combined by the price method.
+  if(window.BinderSealed.isSealed(c)){
+    const what = p && isLinked(p) ? `<a href="${esc(p.url||"#")}" target="_blank" rel="noopener">${esc(p.title||c.name||"its product")}</a>` : "";
+    const pc = p?.pair?.source==="pricecharting" && p.pair.id && !p.pair.off ? p.pair : null;
+    const pcLine = pc ? `${productLine(pc)}${pc.error?`<p class="hint pairline">${esc(pc.error)}</p>`:""}`
+      : pcReady() ? `<p class="hint pairline">PriceCharting: no product chosen, so only TCGplayer's price is used.</p>`
+      : `<p class="hint pairline">PriceCharting isn't set up on this server, so only TCGplayer's price is used.</p>`;
+    const both = last && Object.keys(last.quotes||{}).length>1 ? ` ${esc(methodText())}` : "";
+    return `${what ? `<p class="autoline">TCGplayer market price for ${what}${p.checkedAt?` · checked ${esc(String(p.checkedAt).slice(0,10))}`:""}</p>` : `<p class="autoerr">Not linked to a TCGplayer product, so it isn't priced. Add it again with Add sealed.</p>`}
+    ${pcLine}
+    ${last?`<p class="hint" style="margin:4px 0 0">Latest ${esc(money(last.amount))} on ${esc(last.date)}${esc(quoteText(last))}.${both} Updated every day; the last 30 days are kept.</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
+    ${p?.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
+    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button>${pcReady()&&what&&held(c)?`<button class="btn sm" type="button" data-pr="pick">${pc?"Change":"Choose"} PriceCharting product</button>`:""}${pc&&held(c)?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use PriceCharting</button>`:""}</div>`;
+  }
+  if(isLinked(p)) return `${productLine(p)}${pairInfo(p)}${preferLine(c)}
     ${last?`<p class="hint" style="margin:4px 0 0">${latestLine(c, last)}</p>`:`<p class="hint" style="margin:4px 0 0">No price yet.</p>`}
     ${p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${sparkline(daily)}${busy}
-    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button><button class="btn sm" type="button" data-pr="pick">Change match</button>${p.pair&&p.pair.id&&!p.pair.off?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use ${esc(SRC[p.pair.source])}</button>`:""}<button class="btn sm ghost" type="button" data-pr="off">Turn off</button></div>`;
+    <div class="links"><button class="btn sm" type="button" data-pr="refresh">Update now</button><button class="btn sm" type="button" data-pr="pick">Change match</button>${p.pair&&p.pair.id&&!p.pair.off?`<button class="btn sm ghost" type="button" data-pr="pairoff">Don't use ${esc(SRC[p.pair.source])}</button>`:""}${!prefersTcg(c)&&!graded(c)&&!tcgOff(p)?`<button class="btn sm ghost" type="button" data-pr="prefertcg">Use TCGplayer's price</button>`:""}<button class="btn sm ghost" type="button" data-pr="off">Turn off</button></div>`;
   if(p && p.source==="off") return `<p class="hint" style="margin:0">Automatic pricing is off for this card, so its value comes from the prices you log.</p>${busy}<div class="links"><button class="btn sm" type="button" data-pr="auto">Turn it back on</button></div>`;
   if(p && p.source==="none") return `${last?`<p class="hint" style="margin:0 0 4px">Latest ${esc(money(last.amount))} near mint on ${esc(last.date)}${esc(quoteText(last))}, from the card database's prices.</p>${sparkline(daily)}`:""}<p class="autoerr">${pcReady()?"No certain match on PriceCharting. If one of these is the card, choose it.":"PriceCharting isn't set up on this server, and the card database has no price for this card."}</p>${p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${candList(p.candidates||[], "stored")}${busy}<div class="links"><button class="btn sm" type="button" data-pr="pick">Search</button><button class="btn sm ghost" type="button" data-pr="off">Turn off</button></div>`;
   return `<p class="hint" style="margin:0">This card is matched to PriceCharting and to the card database's TCGplayer product at the next daily update, and priced from their prices. You can do it now.</p>${p&&p.error?`<p class="autoerr">${esc(p.error)}</p>`:""}${busy}<div class="links"><button class="btn sm primary" type="button" data-pr="refresh">Find its price now</button><button class="btn sm" type="button" data-pr="pick">Choose the match</button></div>`;
 }
-const pickerQuery = c => S.pickQ ?? [c.name, String(c.number||"").split("/")[0]].filter(Boolean).join(" ");
+const pickerQuery = c => S.pickQ ?? (window.BinderSealed.isSealed(c) ? window.BinderSealed.pcQuery(c) : [c.name, String(c.number||"").split("/")[0]].filter(Boolean).join(" "));
 function pickerHTML(c){
   const r = S.pickRes;
-  return `<div class="picker"><p class="hint" style="margin:0 0 6px">Choose the card's PriceCharting product, or the TCGplayer product the card database names for it. Its price is compared with the other one's, and the higher is used.${pcReady()?"":" PriceCharting isn't set up on this server, so only the card database's product is offered."}</p><form class="search" id="pickForm" role="search"><input id="pickQ" type="search" value="${esc(pickerQuery(c))}" aria-label="Search PriceCharting"><button class="btn sm" type="submit">Search</button></form>
-    ${r==="loading"?`<p class="hint">Searching PriceCharting…</p>`:r&&r.error?`<p class="autoerr">${esc(r.error)}</p>`:Array.isArray(r)?candList(r,"search"):""}
+  const sealed = window.BinderSealed.isSealed(c);
+  const lead = sealed ? `Choose this item's PriceCharting product. Its price is combined with TCGplayer's: ${esc(methodText())} Every item of this TCGplayer product gets it.`
+    : `Choose the card's PriceCharting product, or the TCGplayer product the card database names for it. Its price is compared with the other one's, and the higher is used.${pcReady()?"":" PriceCharting isn't set up on this server, so only the card database's product is offered."}`;
+  return `<div class="picker"><p class="hint" style="margin:0 0 6px">${lead}</p><form class="search" id="pickForm" role="search"><input id="pickQ" type="search" value="${esc(pickerQuery(c))}" aria-label="Search PriceCharting"><button class="btn sm" type="submit">Search</button></form>
+    ${r==="loading"?`<p class="hint">Searching PriceCharting…</p>`:r&&r.error?`<p class="autoerr">${esc(r.error)}</p>`:Array.isArray(r)?candList(r,"search",sealed?"Nothing found. Try the set and product type, like Surging Sparks booster box.":undefined):""}
     <button class="btn sm ghost" type="button" data-pr="cancel">Close search</button></div>`;
 }
 const autoSection = c => `<div class="sec" id="autoSec"><h3>Automatic price</h3><div id="autoInfo">${autoInfo(c)}</div><div id="pickZone">${S.pricePick===c.id?pickerHTML(c):""}</div></div>`;
@@ -1807,6 +2284,7 @@ async function priceCall(method, url, body){
   catch(e){ toast(e?.message || "That didn't work. Try again."); throw e; }
 }
 const PAIR = {pairoff:"off", pairauto:"auto"};
+const PREFER = {prefertcg:"tcgplayer", prefermethod:"method"};
 const OUTCOME = {updated:"Price updated", needsMatch:"No certain match found. Choose one from the list.", noPrice:"Matched, but the site has no price for it yet.", failed:"The price site didn't answer. It'll try again tomorrow.", skipped:"Sold and traded cards aren't priced automatically.", off:"Automatic pricing turned off"};
 async function priceAction(kind, c, arg){
   if(!c || S.sel==="__new") return;
@@ -1815,9 +2293,11 @@ async function priceAction(kind, c, arg){
   S.priceBusy=c.id; renderAutoInfo();
   try{
     const r = kind==="refresh" ? await priceCall("POST", "api/pricing/refresh/"+encodeURIComponent(c.id))
-      : await priceCall("POST", "api/pricing/link/"+encodeURIComponent(c.id), kind==="link" ? arg : PAIR[kind] ? {pair:PAIR[kind]} : {source:kind});
+      : await priceCall("POST", "api/pricing/link/"+encodeURIComponent(c.id), kind==="link" ? arg : PAIR[kind] ? {pair:PAIR[kind]} : PREFER[kind] ? {prefer:PREFER[kind]} : {source:kind});
     if(kind==="link"){ S.pricePick=null; S.pickRes=null; renderPicker(); }
-    toast(kind==="auto" && r.outcome==="updated" ? "Automatic pricing is back on" : OUTCOME[r.outcome] || "Done");
+    const many = r.items>1 ? `${kind==="pairoff" ? "Removed from" : "Saved for"} ${r.items} items of this product. ` : "";
+    if(PREFER[kind]) return void toast(kind==="prefertcg" ? "Now priced from TCGplayer when it has a price" : "Priced by the ledger's method again");
+    toast(many + (kind==="auto" && r.outcome==="updated" ? "Automatic pricing is back on" : OUTCOME[r.outcome] || "Done"));
   }catch(_){}
   finally{ S.priceBusy=null; renderAutoInfo(); }
 }
@@ -1866,25 +2346,26 @@ function scheduleLookup(){
   DL.t = setTimeout(runLookup, 650);
 }
 async function runLookup(){
-  const name = fieldVal("f_name"), number = fieldVal("f_number");
-  if(!name || !number || !DETAIL_FIELDS.some(lookupOwns)) return;
+  const name = fieldVal("f_name"), number = fieldVal("f_number"), language = fieldVal("f_language");
+  if(!name || !number || !DETAIL_FIELDS.some(lookupOwns) || !window.BinderLanguage.looksUp(language)) return;
+  const lang = window.BinderLanguage.param(language);
   const set = lookupOwns("set") ? "" : fieldVal("f_set"), setCode = lookupOwns("setCode") ? "" : fieldVal("f_setCode");
-  const key = [name, number, set, setCode].join("|").toLowerCase(); if(key===DL.key) return;
+  const key = [name, number, set, setCode, lang].join("|").toLowerCase(); if(key===DL.key) return;
   DL.key = key; const seq = ++DL.seq;
   detailsHint(`<span class="hint">Looking up ${esc(name)} ${esc(number)}…</span>`);
   try{
-    const q = new URLSearchParams({name, number}); if(set) q.set("set", set); if(setCode) q.set("setCode", setCode);
+    const q = new URLSearchParams({name, number, lang}); if(set) q.set("set", set); if(setCode) q.set("setCode", setCode);
     const r = await window.ledgerApi.call("GET", "api/cards/lookup?"+q);
     if(seq!==DL.seq || !$("#cardForm")) return;
     DL.res = Array.isArray(r?.matches) ? r.matches : [];
     if(DL.res.length===1) return applyDetails(DL.res[0]);
-    if(!DL.res.length) return detailsHint(`<span class="hint">${esc(name)} ${esc(number)} isn't in the card database (TCGdex). Fill in the rest by hand; brand-new and some promo cards take a while to appear.</span>`);
+    if(!DL.res.length) return detailsHint(`<span class="hint">${esc(name)} ${esc(number)} isn't in ${lang==="ja" ? "TCGplayer's Japanese catalog" : "the card database (TCGdex)"}. Fill in the rest by hand; brand-new and some promo cards take a while to appear.</span>`);
     detailsHint(`<p class="hint" style="margin:0 0 6px">${DL.res.length} cards are ${esc(name)} ${esc(number)}. Which one is yours?</p>
       <div class="dchoices">${DL.res.map((m,i)=>`<button type="button" class="dchoice" data-dpick="${i}">${m.thumb?`<img src="${esc(m.thumb)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}<span class="dtxt"><b>${esc(m.set)}</b><span class="mono">${esc([m.setCode, m.number+(m.total?`/${m.total}`:"")].filter(Boolean).join(" "))}</span><span class="hint">${esc([m.rarity, m.artist].filter(Boolean).join(" · "))}</span></span></button>`).join("")}</div>
       <p class="hint" style="margin:6px 0 0">Or add the set size to the number (like 51/162), or type the set code.</p>`);
   }catch(e){
     if(seq!==DL.seq) return; DL.key = "";
-    detailsHint(`<span class="hint">${e?.code==="upstream_error" || e?.code==="unavailable" ? "The card database didn't answer. Fill in the rest by hand, or change the number to try again." : esc(e?.message || "Couldn't look the card up.")}</span>`);
+    detailsHint(`<span class="hint">${e?.code==="unavailable" && lang==="ja" ? esc(e.message) : e?.code==="upstream_error" || e?.code==="unavailable" ? "The card database didn't answer. Fill in the rest by hand, or change the number to try again." : esc(e?.message || "Couldn't look the card up.")}</span>`);
   }
 }
 function applyDetails(m){
@@ -1894,8 +2375,8 @@ function applyDetails(m){
     el.value = vals[f]; DL.auto[f] = vals[f]; el.classList.add("autofilled"); filled.push(f);
   }
   if(filled.length){ S.dirty = true; syncSaveButton(); }
-  const what = [m.set, m.setCode, m.rarity, m.artist].filter(Boolean).join(" · ");
-  detailsHint(`<span class="dok">${filled.length?"Filled in from TCGdex":"Matches TCGdex"}: <b>${esc(what)}</b></span>${filled.length?` <button type="button" class="btn sm ghost" data-dundo>Undo</button>`:""}`);
+  const what = [m.set, m.setCode, m.rarity, m.artist].filter(Boolean).join(" · "), src = window.BinderLanguage.ofId(m.id)==="ja" ? "TCGplayer's Japanese catalog" : "TCGdex";
+  detailsHint(`<span class="dok">${filled.length?"Filled in from "+src:"Matches "+src}: <b>${esc(what)}</b></span>${filled.length?` <button type="button" class="btn sm ghost" data-dundo>Undo</button>`:""}`);
 }
 function undoDetails(){
   for(const f of DETAIL_FIELDS){ const el=$("#"+DETAIL_INPUTS[f]); if(el && DL.auto[f] && el.value===DL.auto[f]){ el.value=""; el.classList.remove("autofilled"); } }
@@ -1906,18 +2387,19 @@ const lookedUpThisWeek = c => c.details?.checkedAt && Date.now()-Date.parse(c.de
 /* cards looked up before the current checks are looked up again straight away (same rule as the server) */
 const DETAILS_VERSION = 3;
 const detailsOutdated = c => { const d = c.details; return !!d?.checkedAt && d.v!==DETAILS_VERSION && (!!d.id || d.result==="notFound" || d.result==="several"); };
-const wantsDetails = c => c.name && c.number && (!c.language || /^en/i.test(c.language)) && (detailsOutdated(c) || [...DETAIL_FIELDS,"released"].some(f=>!String(c[f]??"").trim()) && !lookedUpThisWeek(c));
+/* also a card whose match is from the other language's catalog (same rule as the server) */
+const wantsDetails = c => !!(c.name && c.number && window.BinderLanguage.looksUp(c.language) && (detailsOutdated(c) || [...DETAIL_FIELDS,"released"].some(f=>!String(c[f]??"").trim()) && !lookedUpThisWeek(c))) || window.BinderLanguage.matchedOtherCatalog(c);
 function detailsSettingsHTML(){
   const st = S.detailsRun || {}, last = st.lastRun, n = S.cards.filter(wantsDetails).length;
   return `<div class="sec" style="margin-top:18px;border-top:1px solid var(--line-2);padding-top:14px" id="sDetails">
     <h3>Card details</h3>
-    <p class="hint" style="margin:0 0 8px">New cards get their set, set code, rarity, illustrator and release date from TCGdex, a free card database, and then their price and picture, as soon as they're added. Only empty fields are filled; what you type always stays.</p>
+    <p class="hint" style="margin:0 0 8px">New cards get their set, set code, rarity, illustrator and release date as soon as they're added: English cards from TCGdex, a free card database, and Japanese cards from TCGplayer's Japanese catalog (the illustrator from TCGdex's Japanese cards). Then they get their price and picture. Only empty fields are filled; what you type always stays.</p>
     ${st.running?`<p><b>Filling in now:</b> ${st.done||0} of ${st.total||0} cards…</p>`:last?`<p style="margin:0 0 6px">Last fill-in: ${last.filled||0} card${last.filled===1?"":"s"} filled${last.several?` · ${last.several} with several matches (open them to choose)`:""}${last.notFound?` · ${last.notFound} not in the database`:""}${last.error?` · ${last.error} failed`:""}</p>`:""}
-    ${n?`<p class="hint" style="margin:0">${n} card${n===1?" has":"s have"} blank details: Update all cards → Details looks ${n===1?"it":"them"} up again.</p>`:""}
+    ${n?`<p class="hint" style="margin:0">${n} card${n===1?"":"s"} need${n===1?"s":""} ${n===1?"its":"their"} details looked up or filled in: Update all cards → Details looks ${n===1?"it":"them"} up again.</p>`:""}
   </div>`;
 }
 /* Settings → Update all cards: everything, or only prices, pictures or details, for every card now */
-const wantsDetailsNow = c => c.name && c.number && (!c.language || /^en/i.test(c.language)) && (detailsOutdated(c) || [...DETAIL_FIELDS,"released"].some(f=>!String(c[f]??"").trim()));
+const wantsDetailsNow = c => !!(c.name && c.number && window.BinderLanguage.looksUp(c.language) && (detailsOutdated(c) || [...DETAIL_FIELDS,"released"].some(f=>!String(c[f]??"").trim()))) || window.BinderLanguage.matchedOtherCatalog(c);
 function updateAllHTML(){
   const U = window.BinderUpdateAll, st = pricingStatus(), dr = S.detailsRun || {};
   const n = {all:S.cards.length, prices:S.cards.filter(held).length, pictures:S.cards.filter(U.needsPicture).length, details:S.cards.filter(wantsDetailsNow).length};
@@ -2059,6 +2541,18 @@ async function changePrices(id, ops, fields={}){ return guard(()=> S.db.doc("car
 async function addPrice(){
   const c = selCard(); const p = readPriceFields("n"); if(!p) return;
   p.id = rid(); p.at = nowISO();
+  if(p.type==="mysale" && c.status==="traded") return void toast("A traded card can't be sold.");
+  if(p.type==="mysale" && owned(c)){
+    // Recorded like Quick sell: the sale keeps its price, profit and pocket, and can be undone.
+    const soldCAD = Math.round(toCAD(p)*100)/100, cb = costBasis(c);
+    const sale = window.BinderSales.record({amount:p.amount, currency:p.currency, soldCAD, cost:cb.cost, basis:cb.basis, date:p.date, where:p.where, at:p.at, priceId:p.id, from:{binderId:c.binderId||null, page:c.page||null, slot:c.slot||null}});
+    if(await changePrices(c.id, {add:[p]}, {status:"sold", binderId:null, page:null, slot:null, sale})){
+      S.priceTouched=false; if(S.sel===c.id) closeDrawer();
+      toast(`Sold ${c.name||"card"} for ${money(soldCAD)}${sale.profit!=null?` · profit ${signed(sale.profit)}`:""}`, {label:"Undo", run:()=>void undoSale(c.id)});
+      render();
+    }
+    return;
+  }
   const fields = {};
   if(p.type==="mysale") fields.status="sold";
   if(p.type==="listed" && (c.status||"binder")==="binder") fields.status="listed";
@@ -2092,7 +2586,7 @@ function fixPastModal(id){
 }
 function renderFixPast(){
   const c = S.cards.find(x=>x.id===FP?.id), box = $("#fpPreview"); if(!c || !box) return;
-  const r = window.BinderPastPrices.keepOnly(c.prices, [...FP.keep], priceMethod());
+  const r = window.BinderPastPrices.keepOnly(c.prices, [...FP.keep], priceMethod(), c.pricing?.prefer);
   $("#fpSave").disabled = !r.rows.length;
   if(!FP.keep.size){ box.innerHTML = `<p class="hint">Keep at least one source; to stop automatic prices, use <b>Turn off</b> instead.</p>`; $("#fpSave").disabled = true; return; }
   if(!r.rows.length){ box.innerHTML = `<p class="hint">Nothing changes: no daily price used ${esc([...window.BinderPastPrices.sources(c.prices)].filter(k=>!FP.keep.has(k)).map(k=>window.BinderPastPrices.NAME[k]||k).join(" or ") || "the sources left out")}.</p>`; return; }
@@ -2102,7 +2596,7 @@ function renderFixPast(){
 async function saveFixPast(){
   const c = S.cards.find(x=>x.id===FP?.id); if(!c) return;
   const before = c.prices || [];
-  const r = window.BinderPastPrices.keepOnly(before, [...FP.keep], priceMethod());
+  const r = window.BinderPastPrices.keepOnly(before, [...FP.keep], priceMethod(), c.pricing?.prefer);
   if(!r.rows.length) return;
   $("#fpSave").disabled = true;
   const diff = window.BinderPriceOps.diff;
@@ -2244,18 +2738,22 @@ async function deleteCard(){
     toast(`Deleted ${c.name||"card"}`); closeDrawer();
   }
 }
+/** Delete the photos of cards just deleted, except ones another remaining card still uses. */
+async function dropPhotos(gone){
+  if(!S.assets) return;
+  const goneIds = gone.map(c=>c.id);
+  const left = S.cards.filter(c=>!goneIds.includes(c.id));
+  const imgs = [...new Set(gone.filter(c=>c.imageId).map(c=>c.imageId))].filter(img=>!left.some(c=>c.imageId===img));
+  for(const img of imgs){ try{ await delAsset(img); }catch(e){} }
+  for(const c of gone) if(c.officialImageId){ try{ await delAsset(c.officialImageId); }catch(e){} }
+}
 async function deletePicked(){
   const ids = [...(S.pick||[])]; if(!ids.length) return;
   if(!S.db){ toast("Saving isn't available in this view."); return; }
   const gone = S.cards.filter(c=>ids.includes(c.id));
   const res = await Promise.allSettled(ids.map(id => S.db.doc("cards/"+id).delete()));
   const okIds = ids.filter((_,i)=>res[i].status==="fulfilled"), failed = ids.length-okIds.length;
-  if(S.assets){
-    const left = S.cards.filter(c=>!okIds.includes(c.id));
-    const imgs = [...new Set(gone.filter(c=>okIds.includes(c.id) && c.imageId).map(c=>c.imageId))].filter(img=>!left.some(c=>c.imageId===img));
-    for(const img of imgs){ try{ await delAsset(img); }catch(e){} }
-    for(const c of gone) if(okIds.includes(c.id) && c.officialImageId){ try{ await delAsset(c.officialImageId); }catch(e){} }
-  }
+  await dropPhotos(gone.filter(c=>okIds.includes(c.id)));
   if(failed){ const err = res.find(r=>r.status==="rejected")?.reason; console.error(err);
     S.pick = new Set(ids.filter(id=>!okIds.includes(id))); S.pickConfirm=false; S.kb=null; renderMain();
     toast(okIds.length ? `Deleted ${okIds.length}. ${failed} couldn't be deleted.` : (err?.code==="invalid_argument"||err?.code==="not_granted" ? "Those cards weren't deleted. You may only have view access." : "Couldn't delete. Check your connection and try again."));
@@ -2409,7 +2907,7 @@ function binderModal(id){
       <div class="field"><label for="b_name">Name</label><input id="b_name" value="${esc(b.name)}" maxlength="40" placeholder="e.g. Vintage holos" autocomplete="off"></div>
       <div class="field"><label>Colour</label><div class="swatches" id="b_colors">${BINDER_COLORS.map(c=>`<button type="button" style="--c:${c}" data-color="${c}" aria-pressed="${(b.color||BINDER_COLORS[0])===c}" aria-label="Colour ${c}"></button>`).join("")}</div></div>
       <div class="field"><label for="b_owner">Owner</label><select id="b_owner">${opt(OWNERS, b.owner||"")}</select><span class="hint" id="b_ownerHint"></span></div>
-      <div class="field"><label class="phswitch"><input type="checkbox" id="b_guestHidden" role="switch" ${b.hiddenFromGuests?"checked":""}><span><b>Hide from guests</b> <span class="hint">Guests from the QR code don't see this <span id="b_guestWhat">${what()}</span> or where its cards are. Its cards listed for sale still show in their list.</span></span></label></div>
+      <div class="field"><label class="phswitch"><input type="checkbox" id="b_guestHidden" role="switch" ${b.hiddenFromGuests?"checked":""}><span><b>Hide from guests</b> <span class="hint">Guests from the QR code don't see this <span id="b_guestWhat">${what()}</span> or where its cards are. Its cards listed for sale still show in their list, but aren't offered in trades.</span></span></label></div>
       <div class="field" id="b_pocketsF"><label for="b_pockets">Pockets per page</label><select id="b_pockets">${[4,9,12,16].map(p=>`<option value="${p}" ${p===n?"selected":""}>${p}-pocket</option>`).join("")}</select><span class="hint">Cards keep their order: changing this moves them onto pages of the new size, empty pockets too (9 to 4: pockets 5–9 of page 1 go to pages 2 and 3).</span></div>
     </div>
     <div class="mfoot" style="justify-content:space-between"><span id="bDelZone"></span>
@@ -2424,11 +2922,23 @@ function binderModal(id){
     $("#b_guestWhat").textContent = what();
     const ow = {"":"Justin", Both:"Megan and Justin"}[$("#b_owner").value] ?? $("#b_owner").value;
     $("#b_ownerHint").textContent = `Cards you add to it start as ${ow}'s${isNew?"":"; the cards already in it keep their owner"}.`;
-    $("#bDelZone").innerHTML = isNew ? "" : count ? `<span class="hint">Move or delete its ${count} cards to remove this ${what()}.</span>` : `<button class="btn sm danger" type="button" id="bDel">Delete ${what()}</button>`;
+    $("#bDelZone").innerHTML = isNew ? "" : `<button class="btn sm danger" type="button" id="bDel">Delete ${what()}</button>`;
     const del = $("#bDel");
-    if(del) del.onclick = () => {
-      $("#bDelZone").innerHTML = `<span class="confirm">Delete ${esc(b.name)}? <button class="btn sm danger solid" type="button" id="bDelYes">Delete</button></span>`;
-      $("#bDelYes").onclick = async () => { if(await guard(()=> S.db.doc("binders/"+id).delete())){ closeModal(); S.binderId = sortedBinders().find(x=>x.id!==id)?.id || null; persistNav(); toast(`${kind==="case"?"Display case":"Binder"} deleted`); render(); } };
+    if(del) del.onclick = () => confirmDel();
+  };
+  // Asks first, counting the cards that go with it now; if the server says the binder changed, asks again with the new count.
+  const confirmDel = serverCount => {
+    const gone = cardsIn(id), n = Number.isInteger(serverCount) ? serverCount : gone.length, say = window.BinderDelete.confirmation(esc(b.name), gone, n), s = n===1 ? "" : "s";
+    $("#bDelZone").innerHTML = `<span class="confirm">${say.question} <button class="btn sm danger solid" type="button" id="bDelYes">${say.button}</button><button class="btn sm" type="button" id="bDelNo">Keep</button></span>`;
+    $("#bDelNo").onclick = () => sync();
+    $("#bDelYes").onclick = async () => {
+      if(!S.db){ toast("Saving isn't available in this view."); return; }
+      let r;
+      // The server counts the cards again; if it holds another number, it says so and the question is asked again with that number.
+      try{ r = await S.db.deleteBinder(id, n); }catch(e){ writeErr(e); return confirmDel(e?.code==="conflict" ? e.cards : undefined); }
+      await dropPhotos(gone.filter(c=>(r?.deleted||[]).includes(c.id)));
+      closeModal(); S.binderId = sortedBinders().find(x=>x.id!==id)?.id || null; persistNav();
+      toast(n ? `${kind==="case"?"Display case":"Binder"} deleted with its ${n} card${s}` : `${kind==="case"?"Display case":"Binder"} deleted`); render();
     };
   };
   $("#b_owner").onchange = () => sync();
@@ -2544,6 +3054,130 @@ function masterSetModal(color){
   loadSets(); sync();
   setTimeout(()=>q.focus(), 30);
 }
+/* ---------- add sealed product ----------
+   Search TCGplayer's catalog (src/application/catalog/search-sealed-products.ts) by set and name, or every set
+   by name alone (search-all-sealed-products.ts), pick the
+   product, and add it (one row per item) to a display case, "Sealed" by default. Each item is a card
+   document (public/sealed.js) priced every day at TCGplayer's market price for its product. */
+function sealedModal(){
+  const SL = window.BinderSealed;
+  const M = {sets:null, set:null, res:null, pick:null, busy:false, setsFor:null, open:false};
+  const cases = S.binders.filter(isCase);
+  const here = isCase(curBinder()) ? curBinder() : null;
+  const caseId0 = (cases.find(b=>/^sealed$/i.test(b.name||"")) || here || cases[0] || null)?.id || "__new";
+  $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="slTitle">
+    <h2 id="slTitle">Add sealed product</h2>
+    <p class="lead">Booster boxes, Elite Trainer Boxes, packs and tins, found in TCGplayer's catalog and priced at its market price every day. Leave the set blank to search every set. You can add its PriceCharting product in its details afterwards.</p>
+    <div class="form slform" style="grid-template-columns:1fr 1fr">
+      <div class="field"><label for="sl_lang">Language</label><select id="sl_lang"><option value="en">English</option><option value="ja">Japanese</option></select></div>
+      <div class="field"><label for="sl_set">Set <span class="hint">(optional)</span></label><input id="sl_set" maxlength="120" list="sl_sets" placeholder="Any set (e.g. Surging Sparks)" autocomplete="off" autocapitalize="words"><datalist id="sl_sets"></datalist></div>
+      <div class="field full"><label for="sl_q">Name <span class="hint">(words, like greninja or booster box)</span></label><div class="slfind"><input id="sl_q" maxlength="80" placeholder="e.g. booster box" autocomplete="off" enterkeyhint="search"><button class="btn" type="button" id="slFind">Find</button></div></div>
+    </div>
+    <div id="slOut" aria-live="polite"></div>
+    <div id="slMake" hidden>
+      <div class="form slform" style="grid-template-columns:1fr 1fr">
+        <div class="field full"><b id="slPicked"></b> <span id="slPrice" class="hint"></span></div>
+        <div class="field"><label for="sl_type">Type</label><select id="sl_type">${opt(SL.TYPES.map(t=>[t.value,t.label]),"other")}</select></div>
+        <div class="field"><label for="sl_count">How many</label><input id="sl_count" type="number" inputmode="numeric" min="1" max="10" value="1"></div>
+        <div class="field"><label for="sl_paid">Paid (CAD) per item</label><input id="sl_paid" class="mono" inputmode="decimal" placeholder="e.g. 119.99" autocomplete="off"></div>
+        <div class="field"><label for="sl_date">Paid on</label><input id="sl_date" type="date" value="${today()}"></div>
+        <div class="field"><label for="sl_owner">Owner</label><select id="sl_owner">${opt(OWNERS, newCardOwner(caseId0==="__new"?null:caseId0))}</select></div>
+        <div class="field"><label for="sl_case">Put in</label><select id="sl_case">${cases.map(b=>`<option value="${esc(b.id)}" ${b.id===caseId0?"selected":""}>${esc(b.name)}</option>`).join("")}<option value="__new" ${caseId0==="__new"?"selected":""}>New display case: Sealed</option></select></div>
+      </div>
+    </div>
+    <div class="mfoot"><button class="btn" type="button" data-mclose>Cancel</button><button class="btn primary" type="button" id="slAdd" hidden></button></div>
+  </div></div>`;
+  const lang = $("#sl_lang"), setIn = $("#sl_set"), qIn = $("#sl_q"), out = $("#slOut");
+  const say = (html, err) => { out.innerHTML = html ? `<p class="hint${err?" err":""}">${html}</p>` : ""; };
+  const count = () => Math.max(1, Math.min(10, Math.floor(+$("#sl_count").value) || 1));
+  const sync = () => {
+    $("#slFind").disabled = M.busy;
+    const add = $("#slAdd"); add.hidden = !M.pick;
+    $("#slMake").hidden = !M.pick;
+    if(M.pick){ const n = count(); add.disabled = M.busy; add.textContent = M.busy ? "Adding…" : n===1 ? "Add 1 item" : `Add ${n} items`; }
+  };
+  const loadSets = async () => {
+    const l = lang.value; M.sets = null; M.set = null; M.setsFor = l; $("#sl_sets").innerHTML = "";
+    try{ const r = await window.ledgerApi.call("GET", `api/sealed/sets?lang=${l}`); if(M.setsFor!==l) return; M.sets = r.sets || []; }
+    catch(err){ if(M.setsFor===l) say(esc(err?.message || "TCGplayer's sets didn't load. Try again."), true); return; }
+    $("#sl_sets").innerHTML = M.sets.map(x=>`<option value="${esc(x.name)}">${esc([x.code, x.released?.slice(0,4)].filter(Boolean).join(" · "))}</option>`).join("");
+  };
+  const setNamed = () => {
+    const v = setIn.value.trim().toLowerCase(); if(!v || !M.sets) return null;
+    return M.sets.find(x=>x.name.toLowerCase()===v) || M.sets.find(x=>x.set.toLowerCase()===v) || null;
+  };
+  const results = r => {
+    M.res = r.products;
+    const ix = r.indexed, note = M.open ? SL.gatheringNote(ix) : "", gathering = note ? `<p class="hint">${esc(note)}</p>` : "";
+    if(!r.products.length){ out.innerHTML = `<p class="hint">${M.open ? (ix && !ix.ready ? "None found yet. Try fewer words." : "No sealed products in any set match that. Try fewer words.") : `No sealed products in ${esc(r.set.set)} match that. Try fewer words.`}</p>${gathering}`; return; }
+    out.innerHTML = `<ul class="sealres">${r.products.map((p,i)=>`<li><button type="button" class="sealpick" data-sp="${i}" aria-pressed="false"><img src="${esc(p.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="sealtxt"><b>${esc(p.name)}</b><span class="hint">${esc(SL.resultLine(p, M.open))}</span></span></button></li>`).join("")}</ul>${r.more?`<p class="hint">Showing the first ${r.products.length}. Add words to the name to narrow it.</p>`:""}${gathering}`;
+  };
+  const find = async () => {
+    if(M.busy) return;
+    if(!setIn.value.trim()){
+      const path = SL.openSearchPath(lang.value, qIn.value);
+      if(!path){ M.pick = null; sync(); return say("Type some words of the name, or pick a set.", true); }
+      M.open = true; M.set = null; M.pick = null; M.busy = true; sync(); say("Looking in TCGplayer's catalog…");
+      try{
+        const r = await window.ledgerApi.call("GET", path);
+        M.busy = false; results(r);
+      }catch(err){ M.busy = false; say(esc(err?.message || "That didn't work. Try again."), true); }
+      return sync();
+    }
+    M.open = false;
+    const set = setNamed();
+    if(!set){ M.pick = null; sync(); return say(M.sets ? "Pick a set from the list." : "TCGplayer's sets haven't loaded yet. Try again in a moment.", true); }
+    M.set = set; M.pick = null; M.busy = true; sync(); say("Looking in TCGplayer's catalog…");
+    try{
+      const r = await window.ledgerApi.call("GET", `api/sealed/products?lang=${lang.value}&set=${set.id}&q=${encodeURIComponent(qIn.value.trim())}`);
+      M.busy = false; M.set = r.set; results(r);
+    }catch(err){ M.busy = false; say(esc(err?.message || "That didn't work. Try again."), true); }
+    sync();
+  };
+  const make = async () => {
+    if(!M.pick || M.busy) return;
+    const p = M.pick, n = count(), paidText = $("#sl_paid").value.trim().replace(/[$,\s]/g,"");
+    const paid = paidText==="" ? null : Number(paidText);
+    if(paid!==null && (!Number.isFinite(paid) || paid<0 || paid>100000000)) return toast("Paid is a number of dollars, like 119.99.");
+    const owner = $("#sl_owner").value, at = nowISO();
+    M.busy = true; sync();
+    let caseId = $("#sl_case").value;
+    if(caseId==="__new"){
+      caseId = rid();
+      if(!await guard(()=> S.db.collection("binders").doc(caseId).set({name:"Sealed", color:BINDER_COLORS[S.binders.length % BINDER_COLORS.length], kind:"case", owner, order:Math.max(0,...S.binders.map(x=>x.order||0))+1, createdAt:at}))){ M.busy = false; return sync(); }
+    }
+    const docs = SL.newItems({product:p, set:M.set, lang:lang.value, type:$("#sl_type").value, paid, date:$("#sl_date").value || today(), owner, binderId:caseId, count:n, at, rid});
+    let added = 0;
+    for(const d of docs) if(await guard(()=> S.db.collection("cards").doc(rid()).set(d))) added++;
+    M.busy = false;
+    if(!added) return sync();
+    toast(added===n ? `Added ${n===1?"":n+" × "}${p.name} to ${binderById(caseId)?.name || "Sealed"}. Looking up its price and picture…` : `${added} of ${n} added. Try the rest again.`);
+    closeModal(); S.binderId = caseId; S.page = 1; persistNav(); render();
+  };
+  out.addEventListener("click", e => {
+    const b = e.target.closest("[data-sp]"); if(!b || !M.res) return;
+    const p = M.res[+b.dataset.sp]; if(!p) return;
+    M.pick = p;
+    out.querySelectorAll("[data-sp]").forEach(x=>x.setAttribute("aria-pressed", x===b));
+    $("#slPicked").textContent = p.name; $("#sl_type").value = p.type;
+    const price = $("#slPrice"); price.textContent = "";
+    if(M.open && p.set){
+      M.set = p.set;
+      // The open search has no prices: ask for this product's in its own set. Adding never waits for it.
+      window.ledgerApi.call("GET", SL.pricePath(lang.value, p)).then(r => {
+        if(M.pick===p) price.textContent = SL.priceText(r, p.productId);
+      }).catch(()=>{});
+    }
+    sync(); $("#slMake").scrollIntoView({block:"nearest"});
+  });
+  lang.onchange = () => { M.pick = null; M.res = null; out.innerHTML = ""; loadSets(); sync(); };
+  setIn.addEventListener("input", () => { M.pick = null; M.res = null; out.innerHTML = ""; sync(); });
+  for(const el of [setIn, qIn]) el.addEventListener("keydown", e => { if(e.key==="Enter"){ e.preventDefault(); find(); } });
+  $("#sl_count").oninput = sync;
+  $("#slFind").onclick = find; $("#slAdd").onclick = make;
+  loadSets(); sync();
+  setTimeout(()=>setIn.focus(), 30);
+}
 /* ---------- cards to check ----------
    What the nightly check against TCGdex (src/application/catalog/fill-card-details.ts) found wrong with a card, plus cards
    without a certain price match. The same rules as status.txt (src/domain/cards/attention.ts, detailsProblem). */
@@ -2558,6 +3192,7 @@ const CHECK_KINDS = [
   {k:"disagree", h:"Price sources disagree"}
 ];
 function cardChecks(c){
+  if(window.BinderSealed.isSealed(c)) return [];
   const out = [], d = c.details;
   if(d && d.v===DETAILS_VERSION && c.checksIgnored!==checkIdentity(c)){
     if(d.filedUnder && normLabel(c.set)===normLabel(d.filedUnder.as)) out.push({k:"set", title:"Filed under the wrong set", text:`Filed under ${d.filedUnder.name}, but ${c.name} ${c.number} is from ${d.set}${c.released?` (${c.released.slice(0,4)})`:""}.`});
@@ -2952,7 +3587,7 @@ const arrDrop = e => {
 };
 document.addEventListener("pointerup", arrDrop);
 document.addEventListener("pointercancel", arrDrop);
-addEventListener("beforeunload", e => { if((S.view==="arrange" && arrDirty()) || unsaved() || bbTyped()){ e.preventDefault(); e.returnValue = ""; } });
+addEventListener("beforeunload", e => { if((S.view==="arrange" && arrDirty()) || unsaved() || bbTyped() || (BULK.open && BULK.rows.length)){ e.preventDefault(); e.returnValue = ""; } });
 
 /* ---------- sort a binder ----------
    Puts every card of a binder in order (release date or price) from page 1, pocket 1 with no
@@ -3224,11 +3859,11 @@ function importModal(){
 
 /* ---------- CSV ---------- */
 async function exportCSV(){
-  const cols = ["Binder","Page","Pocket","Name","Set","Set code","Number","Rarity","Variant","Language","Condition","Graded by","Grade","Illustrator","Status","Owner","Placeholder","Value (CAD)","Value basis","Paid (CAD)","Sold for (CAD)","Price entries","Notes"];
+  const cols = ["Binder","Page","Pocket","Name","Set","Set code","Number","Rarity","Variant","Language","Condition","Graded by","Grade","Illustrator","Status","Owner","Placeholder","Value (CAD)","Value basis","Paid (CAD)","Sold for (CAD)","Price entries","Notes","Kind","Sealed type","TCGplayer product","PriceCharting product"];
   const q = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; };
   const rows = ledgerCards().sort((a,b)=> SORTS.loc(a)<SORTS.loc(b)?-1:1).map(c => {
     const lp = latestOf(c,["comp","market"]);
-    return [binderById(c.binderId)?.name||"", c.page||"", c.slot||"", c.name, c.set, c.setCode, c.number, c.rarity, c.variant, c.language, c.condition, c.grader, c.grade, c.artist, (STATUSES.find(s=>s[0]===(c.status||"binder"))||[,""])[1], c.owner||"", c.placeholder?"yes":"", valueOf(c)?.toFixed(2)??"", lp?`${lp.type} ${lp.date} ${lp.where||""}`.trim():"", paidOf(c)?.toFixed(2)??"", soldOf(c)?.toFixed(2)??"", prices(c).map(p=>`${p.date} ${p.type} ${p.amount} ${p.currency}${p.where?" @"+p.where:""}`).join(" | "), c.notes].map(q).join(",");
+    return [binderById(c.binderId)?.name||"", c.page||"", c.slot||"", c.name, c.set, c.setCode, c.number, c.rarity, c.variant, c.language, c.condition, c.grader, c.grade, c.artist, (STATUSES.find(s=>s[0]===(c.status||"binder"))||[,""])[1], c.owner||"", c.placeholder?"yes":"", valueOf(c)?.toFixed(2)??"", lp?`${lp.type} ${lp.date} ${lp.where||""}`.trim():"", paidOf(c)?.toFixed(2)??"", soldOf(c)?.toFixed(2)??"", prices(c).map(p=>`${p.date} ${p.type} ${p.amount} ${p.currency}${p.where?" @"+p.where:""}`).join(" | "), c.notes, window.BinderSealed.isSealed(c)?"sealed":"", window.BinderSealed.isSealed(c)?window.BinderSealed.typeLabel(c.sealedType):"", window.BinderSealed.isSealed(c)?window.BinderSealed.ref(c.pricing):"", window.BinderSealed.isSealed(c)?window.BinderSealed.pcRef(c.pricing):""].map(q).join(",");
   });
   const csv = [cols.join(","), ...rows].join("\n");
   if(!S.downloads) return toast("Downloads aren't available in this view.");
@@ -3254,6 +3889,10 @@ const CI_COLS = [
   {k:"grade", h:"Grade", a:["score"], d:"Number from 1 to 10, halves allowed (9.5). Only for graded cards."},
   {k:"artist", h:"Illustrator", a:["artist","illustratedby"], d:"The card's illustrator."},
   {k:"placeholder", h:"Placeholder", a:["proxy","wanted","needed","notowned"], d:"yes holds the pocket for a card you don't have yet: its price is tracked but not counted in your totals. Blank or no means you have it."},
+  {k:"kind", h:"Kind", a:["itemkind"], d:"Sealed for a sealed product (booster box, ETB…); blank for a card."},
+  {k:"sealedType", h:"Sealed type", a:["producttype"], d:"Booster box, Elite Trainer Box, Booster pack, Tin, Collection box or Other. Blank means Other."},
+  {k:"tcgProduct", h:"TCGplayer product", a:["tcgplayerid"], d:"For sealed items: the TCGplayer set and product ids as set/product, like 23821/609716, so its daily price is found. Export fills it in."},
+  {k:"pcProduct", h:"PriceCharting product", a:["pricechartingid"], d:"For sealed items: the PriceCharting product id, like 7012345, whose price is combined with TCGplayer's. Export fills it in."},
   {k:"owner", h:"Owner", a:["ownedby","whose","belongsto"], d:"Megan, Justin, Maiya or Both (Megan and Justin). Blank means not set."},
   {k:"status", h:"Status", a:["state"], d:STATUSES.map(s=>s[1]).join(", ")+". Blank means In binder. Short forms like listed, grading and sold work."},
   {k:"paid", h:"Paid", a:["paidcad","pricepaid","cost","boughtfor"], d:"What you paid, e.g. 12.50. Logged as an “I paid” price entry."},
@@ -3367,6 +4006,30 @@ function ciValidate(P, o){
       if(/^\d{1,2}(\.5)?$/.test(gn) && +gn>=1 && +gn<=10){ d.grade = String(+gn); if(d.grader==="Raw") W("Grade is filled in but Graded by is Raw. Set Graded by to PSA, CGC, BGS, TAG or ACE."); }
       else E(`Grade “${g}” should be a number from 1 to 10, like 9 or 9.5.`);
     } else if(d.grader!=="Raw") W(`Graded by is ${d.grader} but Grade is blank.`);
+    const kindRaw = cell("kind"), typeRaw = cell("sealedType"), prodRaw = cell("tcgProduct"), prodPc = cell("pcProduct");
+    if(norm(kindRaw)==="sealed"){
+      const SL = window.BinderSealed;
+      d.kind = "sealed";
+      d.sealedType = typeRaw ? SL.typeOf(typeRaw) : "other";
+      if(!d.sealedType){ E(`Sealed type “${typeRaw}” isn't recognised. Use ${SL.TYPES.map(t=>t.label).join(", ")}.`); d.sealedType = "other"; }
+      if(prodRaw){
+        const ref = SL.parseRef(prodRaw);
+        if(!ref) E("TCGplayer product should look like 23821/609716 (the set's id, a slash, the product's id).");
+        else d.pricing = SL.pricingFor({groupId:ref.groupId, productId:ref.productId, name:d.name, set:d.set}, nowISO());
+      }
+      if(prodPc){
+        const pcId = SL.parsePcRef(prodPc);
+        if(!pcId) E("PriceCharting product should be its id, a number like 7012345.");
+        else if(!d.pricing) W("PriceCharting product ignored: a sealed item needs its TCGplayer product too.");
+        else d.pricing.pair = SL.pcPairFor(pcId, nowISO());
+      }
+      // A sealed item has no condition, grade or other card-only details.
+      const cardOnly = ["setCode","number","rarity","variant","artist","grade"].some(k=>d[k]) || !!cell("condition") || d.grader!=="Raw";
+      for(const k of ["setCode","number","rarity","variant","artist","grade"]) d[k] = "";
+      d.condition = ""; d.grader = "Raw"; d.placeholder = false;
+      if(cardOnly) W("A sealed item has no set code, number, rarity, variant, condition, grade or illustrator, so those are left blank.");
+    } else if(kindRaw && norm(kindRaw)!=="card") E(`Kind “${kindRaw}” should be Sealed, or blank for a card.`);
+    else if(typeRaw || prodRaw || prodPc) W(`${[typeRaw&&CI_H.sealedType, prodRaw&&CI_H.tcgProduct, prodPc&&CI_H.pcProduct].filter(Boolean).join(" and ")} ignored: Kind isn't Sealed.`);
     const curRaw = cell("currency"), cur = curRaw ? CUR_SYN[norm(curRaw)] : "CAD";
     if(curRaw && !cur) E(`Currency “${curRaw}” isn't recognised. Use CAD or USD.`);
     const addP = (aK, dK, wK, type) => {
@@ -3386,8 +4049,13 @@ function ciValidate(P, o){
       if(!stRaw) d.status = "sold";
       else if(!["sold","traded"].includes(d.status)){ W(`Sold for is filled in, so Status changes from ${(STATUSES.find(s=>s[0]===d.status)||[,""])[1]} to Sold.`); d.status = "sold"; }
     }
-    const bn = cell("binder"), pg = cell("page"), sl = cell("slot");
-    if(!bn){ if(pg||sl) W("Binder is blank, so Page and Pocket are ignored. The card goes under Not in a binder."); }
+    let bn = cell("binder"), pg = cell("page"), sl = cell("slot");
+    const goneToSales = ["sold","traded"].includes(d.status);
+    if(goneToSales && (bn||pg||sl)){
+      W(`Status is ${d.status==="sold"?"Sold":"Traded"}, so it isn't put in a binder: ${r.prices.some(p=>p.type==="mysale") ? "it goes to the Sales tab" : "it goes under Not in a binder (there's no Sold for price to show it on the Sales tab)"}.`);
+      bn = pg = sl = "";
+    }
+    if(!bn){ if((pg||sl) && !goneToSales) W("Binder is blank, so Page and Pocket are ignored. The card goes under Not in a binder."); }
     else {
       const key = bkeyOf(bn), b = exist.get(key);
       if(b){ r.bkey = "id:"+b.id; r.bname = b.name; }
@@ -3460,7 +4128,7 @@ async function ciLoad(f){
 }
 function ciCheck(){ if(!CI.P) return; CI.res = ciValidate(CI.P, CI.o); ciRenderRes(); }
 function ciWhere(r){
-  if(!r.bkey) return "Not in a binder";
+  if(!r.bkey) return ["sold","traded"].includes(r.data?.status) && r.prices.some(p => p.type === "mysale") ? "Sales tab" : "Not in a binder";
   if(!r.page || !r.slot) return `${r.bname}${r.isNew?" (new)":""}`;
   return `${r.bname}${r.isNew?" (new)":""} · p${r.page} · #${r.slot}${r.auto?" · next empty":""}${r.replaceId?` · replaces ${r.replaceName}`:""}`;
 }
@@ -3703,7 +4371,7 @@ document.addEventListener("click", e => {
   if(suppressClick){ suppressClick=false; if(t.closest("[data-card]")){ e.preventDefault(); return; } }
   if(S.pick){
     if(t.closest("#pickCancel")) return endPick();
-    if(t.closest("#pickAll")){ const allOn = S.shown.every(id=>S.pick.has(id)); S.shown.forEach(id=> allOn?S.pick.delete(id):S.pick.add(id)); S.pickConfirm=false; S.kb=null; return renderMain(); }
+    const pa = t.closest("[data-pickall]"); if(pa){ const sc = pickScopes().buttons.find(x=>x.scope===pa.dataset.pickall); if(sc) togglePick(sc.ids); return renderMain(); }
     if(t.closest("#pickDel")){ S.pickConfirm=true; return renderMain(); }
     if(t.closest("#pickDelNo")){ S.pickConfirm=false; return renderMain(); }
     if(t.closest("#pickDelYes")) return void deletePicked();
@@ -3719,7 +4387,7 @@ document.addEventListener("click", e => {
     const pcd = t.closest("#main [data-card]");
     if(pcd){ togglePick(idsOf(pcd)); if(!S.pick.size) return endPick(); return renderMain(); }
     if(t.closest("#main [data-empty],#main [data-caseadd]")) return;
-    if(t.closest("[data-binder],#btnAdd,#btnImport")){ S.pick=null; S.pickConfirm=false; }
+    if(t.closest("[data-binder],#btnAdd,#btnAddSealed,#btnImport")){ S.pick=null; S.pickConfirm=false; }
   }
   if(S.swap){
     if(t.closest("#swapCancel")){ S.swap = null; return renderMain(); }
@@ -3729,7 +4397,7 @@ document.addEventListener("click", e => {
   const cp = t.closest("[data-copy]"); if(cp && cp.dataset.copy!==S.sel){ openCard(cp.dataset.copy); return; }
   if(t.closest("#btnSwap")){ const c = selCard(); if(c){ if(!discardOk()) return; S.swap = {id:c.id}; if(PV.open || SV.open){ closeViews(); render(); } closeDrawer(); renderMain(); } return; }
   const ar = t.closest("#arrList .arrrow"); if(ar && !t.closest("button,.arrhandle")) return arrTap(+ar.dataset.i);
-  if(t.closest("#vPages,#vList,#vArrange,[data-binder],#btnAdd,#btnFind,#btnPricing,#btnSelling") && S.view==="arrange" && arrDirty() && !t.closest("#vArrange")){
+  if(t.closest("#vPages,#vList,#vArrange,[data-binder],#btnAdd,#btnScanCards,#btnAddSealed,#btnFind,#btnPricing,#btnSelling") && S.view==="arrange" && arrDirty() && !t.closest("#vArrange")){
     if(!confirm("Leave without saving the new order?")) return;
     ARR = null;
   }
@@ -3753,7 +4421,9 @@ document.addEventListener("click", e => {
   if(t.closest("#btnFind")) return openFind();
   if(t.closest("#btnPricing")) return PV.open ? closePricing() : openPricing();
   if(t.closest("#btnSelling")) return SV.open ? closeSelling() : openSelling();
+  if(t.closest("#btnScanCards")){ const b = curBinder(); if(b) bulkOpen({kind:"binder", binderId:b.id}); return; }
   if(t.closest("#btnAdd")) return openNew();
+  if(t.closest("#btnAddSealed")) return sealedModal();
   if(t.closest("#btnImport")) return importModal();
   if(t.closest("#btnCsvImport")) return csvImportModal();
   if(t.closest("#btnBulkBuy")) return bulkBuyModal();
@@ -3793,6 +4463,7 @@ document.addEventListener("click", e => {
   if(t.closest("#btnWatchSave")) return void saveWatch();
   if(t.closest("#btnWatchStop")) return void saveWatch(true);
   if(t.closest("#btnGotIt")) return void gotWatched();
+  const rb = t.closest("[data-gpround]"); if(rb) return void roundGuestPrice(Number(rb.dataset.gpround));
   if(t.closest("#gpSave")) return void guestPricePicked(false);
   if(t.closest("#gpClear")) return void guestPricePicked(true);
   if(t.closest("#btnGpSave")) return void saveGuestPrice();
@@ -3826,10 +4497,10 @@ document.addEventListener("input", e => {
   if(e.target.id==="f_placeholder" && S.sel!=="__new") return;
   if(e.target.closest("#cardForm")){ S.dirty=true; syncSaveButton(); if(e.target.id==="f_name") $("#dTitle").textContent = e.target.value || "New card";
     if(e.target.classList.contains("autofilled")) e.target.classList.remove("autofilled");
-    if(/^f_(name|number|set|setCode)$/.test(e.target.id)) scheduleLookup(); }
+    if(/^f_(name|number|set|setCode|language)$/.test(e.target.id)) scheduleLookup(); }
   if(e.target.id==="q"){ S.q=e.target.value; clearTimeout(S._qt); S._qt=setTimeout(renderMain,120); }
   if(e.target.id==="ff_vMin" || e.target.id==="ff_vMax"){ readFilters(); clearTimeout(S._qt); S._qt=setTimeout(renderMain,250); }
-  if(e.target.id==="findQ"){ FIND.q=e.target.value; findRun(); }
+  if(e.target.id==="findQ"){ FIND.q=e.target.value; FIND.scanned=null; findRun(); }
   if(e.target.id==="arrQ" && ARR?.place){ ARR.place.q = e.target.value; ARR.place.hi = 0; renderPlaceRes(); }
   if(e.target.closest("#priceSec")) S.priceTouched=true;
   if(e.target.closest("#moveSec")){ S.moveTouched=true; updateMoveNote(); }
@@ -3851,6 +4522,22 @@ document.addEventListener("change", e => {
   if(e.target.closest("#priceSec")) S.priceTouched=true;
   if(e.target.closest("#moveSec")) S.moveTouched=true;
   if(e.target.id==="f_placeholder" && S.sel!=="__new") return void switchPlaceholder(e.target);
+  if(e.target.id==="f_status" && e.target.value==="sold"){
+    // Sold is recorded with its price by Quick sell, which takes the card out of its binder.
+    const c = selCard();
+    if(c && held(c)){
+      e.target.value = c.status || "binder";
+      if(S.sel==="__new") return void toast("Save the card first, then use Quick sell.");
+      if(c.placeholder) return void toast("A placeholder can't be sold.");
+      if(W.onWatchlist(c)) return void toast("It's on your watchlist: tap I got it when you have it, then sell it.");
+      if(unsaved()) return void toast("Save or discard your changes first, then choose Sold.");
+      return void quickSellModal([c.id]);
+    }
+    if(c && c.status==="traded"){
+      e.target.value = "traded";
+      return void toast("A traded card can't be sold.");
+    }
+  }
   if(e.target.closest("#cardForm")){ S.dirty=true; syncSaveButton(); }
   if(e.target.matches && e.target.matches("input[data-photo]")){ const f=e.target.files && e.target.files[0]; if(f){ takePhotoFile(f); try{ e.target.value=""; }catch(_){} } }
   if(e.target.id==="caseSort"){ S.caseSort = e.target.value; store.set("caseSort", S.caseSort); renderMain(); return; }
@@ -3868,6 +4555,7 @@ const keyCtx = el => ({lightbox:LB.open, modal:!!$("#modalRoot").innerHTML, typi
 document.addEventListener("pointerdown", () => pocketCancel(), true);
 window.addEventListener("blur", () => pocketCancel());
 document.addEventListener("keydown", e => {
+  if(BULK.open){ if(e.key==="Escape"){ e.preventDefault(); bulkClose(); } return; }
   if(PK.pending && !window.BinderKeys.holds(e) && (FIND.open || window.BinderKeys.shortcut(e) !== "pocket")) pocketCancel();
   if(FIND.open) return findKey(e);
   const k = window.BinderKeys.shortcut(e);
@@ -3960,7 +4648,7 @@ function updateMoveNote(){
 /* Find (button, "/" or Ctrl+K, the last two on Any card): type a Pokémon name, set, set code or number; each match can be shown where
    it sits (binder page, Not in a binder, or Sales) or opened full screen. Matching is in search.js. */
 /* mode "mine": your cards (search.js); "any": any card, from the card database (Any card, below) */
-const FIND = {open:false, q:"", res:[], i:0, back:null, mode:"mine", any:{q:null, busy:false, error:"", more:false, seq:0, t:0}, look:null};
+const FIND = {open:false, q:"", res:[], i:0, back:null, mode:"mine", any:{q:null, busy:false, error:"", more:false, seq:0, t:0}, look:null, scanned:null};
 const FOUND_MS = 6000;
 const reduceMotion = () => !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 const isTyping = t => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
@@ -3979,12 +4667,14 @@ function openFind(mode){
     <div class="find-card" role="dialog" aria-modal="true" aria-label="Find a card">
       <div class="find-bar">
         <label class="search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="findQ" type="search" value="${esc(FIND.q)}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Find a card" aria-describedby="findNote" aria-controls="findList"></label>
+        <button type="button" class="btn sm" data-find="scan" title="Scan a card with the camera" aria-label="Scan a card"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg> Scan</button>
         <button type="button" class="btn ghost" data-find="close">Close</button>
       </div>
       <div class="find-modes"><div class="seg" role="group" aria-label="Look in">
         <button type="button" data-find="mode" data-mode="mine" title="The cards in your ledger">Your cards</button>
         <button type="button" data-find="mode" data-mode="any" title="Any Pokémon card, from the card database: its picture and today's prices, without adding it">Any card</button>
-      </div></div>
+      </div>${findLangHTML("find")}</div>
+      <div class="find-scan" id="findScan" hidden></div>
       <p class="find-note hint" id="findNote" aria-live="polite"></p>
       <ul class="find-list" id="findList" aria-label="Matching cards"></ul>
       <div class="find-look" id="findLook" hidden></div>
@@ -3995,36 +4685,41 @@ function openFind(mode){
 }
 function closeFind(restoreFocus=true){
   if(!FIND.open) return;
+  scanEnd(); FIND.scanned = null;
   FIND.open = false; FIND.look = null; clearTimeout(FIND.any.t); FIND.any.seq++; FIND.any.busy = false; $("#findRoot").innerHTML = ""; document.documentElement.style.overflow = "";
   const b = FIND.back; FIND.back = null;
   if(restoreFocus && b && document.contains(b)) try{ b.focus({preventScroll:true}); }catch(_){}
 }
 function findRun(){
   if(FIND.mode==="any") return anyRun();
-  FIND.res = window.BinderSearch ? window.BinderSearch.search(S.cards, FIND.q, {limit:50, order:SORTS.loc}) : [];
+  FIND.res = window.BinderSearch ? window.BinderSearch.search(S.cards.slice().sort(window.BinderStack.order), FIND.q, {limit:50, order:SORTS.loc, same:sameCopy}) : [];
   FIND.i = 0; findRender();
 }
 function findRender(){
   const list = $("#findList"), note = $("#findNote"); if(!list) return;
   document.querySelectorAll("#findRoot [data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode===FIND.mode)));
-  $("#findQ").placeholder = FIND.mode==="any" ? "Any card: name, set or number" : "Name, set, set code or number";
+  const fl = document.querySelector("#findRoot [data-flang-in=find]"); if(fl) fl.hidden = FIND.mode!=="any";
+  $("#findQ").placeholder = FIND.mode==="any" ? "Any card: name, set or number" : "Name, set, set code, number or illustrator";
   list.setAttribute("aria-label", FIND.mode==="any" ? "Cards in the card database" : "Matching cards");
-  list.hidden = !!FIND.look; note.hidden = !!FIND.look; $("#findLook").hidden = !FIND.look;
+  // Scan a card's panel is built once (scanOpen) and only shown or hidden here: re-rendering it would detach the camera's video.
+  const scanning = SCAN.open; $("#findScan").hidden = !scanning;
+  list.hidden = !!FIND.look || scanning; note.hidden = !!FIND.look || scanning; $("#findLook").hidden = !FIND.look || scanning;
+  if(scanning) return scanSync();
   if(FIND.look) return lookRender();
   if(FIND.mode==="any") return anyRender();
   const q = FIND.q.trim(), n = FIND.res.length;
   const keys = window.matchMedia && matchMedia("(pointer: fine)").matches ? " · Enter shows it, Shift+Enter opens it full screen" : "";
-  note.textContent = !q ? (S.cards.length ? `Type a Pokémon name, a set (Base Set), a set code (PBS) or a number (7/15). ${S.cards.length} cards to look through.` : "No cards yet.")
+  note.textContent = !q ? (S.cards.length ? `Type a Pokémon name, a set (Base Set), a set code (PBS), a number (7/15) or an illustrator (Arita). ${S.cards.length} cards to look through.` : "No cards yet.")
     : !n ? `No card matches “${q}”. Try fewer words, a set code like PBS, or a number like 7/15.`
     : `${n===50?"The best 50 matches":`${n} match${n===1?"":"es"}`}${keys}`;
-  list.innerHTML = FIND.res.map(({card:c}, k) => {
+  list.innerHTML = FIND.res.map(({card:c, copies}, k) => {
     const w = whereIs(c), pic = shown(c);
     const st = c.status && c.status!=="binder" && c.status!=="sold" ? ` · ${(STATUSES.find(x=>x[0]===c.status)||[,""])[1]}` : "";
     const meta = [c.set, [c.setCode, c.number].filter(Boolean).join(" ")].filter(Boolean).join(" · ") || "No set yet";
     return `<li class="find-item" id="fi${k}" data-fi="${k}">
-      <button type="button" class="find-main" data-find="show" data-fi="${k}" aria-label="${esc(`${c.name||"Unnamed card"}, ${meta}, ${w.label}. ${w.act}`)}">
+      <button type="button" class="find-main" data-find="show" data-fi="${k}" aria-label="${esc(`${c.name||"Unnamed card"}, ${meta}, ${w.label}${copiesNote(copies)}. ${w.act}`)}">
         ${pic?`<img class="thumb" src="${imgURL(pic)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}
-        <span class="find-txt"><b>${esc(c.name||"Unnamed card")}</b><span class="mono">${esc(meta)}</span><span class="find-loc">${esc(w.label + st)}</span></span>
+        <span class="find-txt"><b>${esc(c.name||"Unnamed card")}</b><span class="mono">${esc(meta)}</span><span class="find-loc">${esc(w.label + st + copiesNote(copies))}</span></span>
       </button>
       <span class="find-acts"><button type="button" class="btn sm" data-find="show" data-fi="${k}">${esc(w.act)}</button><button type="button" class="btn sm" data-find="full" data-fi="${k}" ${pic?"":`disabled title="No picture of this card yet"`}>Full screen</button></span>
     </li>`;
@@ -4068,7 +4763,7 @@ function showCard(id){
   toast(`${c.name||"Card"}: ${w.label}`);
 }
 function findKey(e){
-  if(e.key==="Escape"){ e.preventDefault(); return FIND.look ? lookBack() : closeFind(); }
+  if(e.key==="Escape"){ e.preventDefault(); if(SCAN.open) return scanClose(); return FIND.look ? lookBack() : closeFind(); }
   if(e.target.id!=="findQ") return;
   const n = FIND.res.length;
   if(e.key==="ArrowDown" || e.key==="ArrowUp"){ if(!n || FIND.look) return; e.preventDefault(); FIND.i = (FIND.i + (e.key==="ArrowDown" ? 1 : -1) + n) % n; return findSync(); }
@@ -4085,7 +4780,8 @@ function findKey(e){
    worked out as the daily update would, fill in a moment later. Nothing is saved until Add: with a binder open, Add to <binder> puts the card in its next empty pocket;
    otherwise Add to a binder opens the new card form filled in. */
 function findMode(mode){
-  if(mode===FIND.mode && !FIND.look) return;
+  const scanning = SCAN.open; if(scanning) scanClose(false);
+  if(mode===FIND.mode && !FIND.look && !scanning) return;
   FIND.mode = mode; FIND.look = null; FIND.i = 0; FIND.res = [];
   // A search still on its way is for the other mode: it's dropped.
   clearTimeout(FIND.any.t); FIND.any.seq++; FIND.any.busy = false;
@@ -4103,9 +4799,10 @@ function anyRun(){
 async function anySearch(){
   const q = FIND.q.trim(), seq = ++FIND.any.seq;
   if(!q) return;
+  if(FIND.scanned?.partial) FIND.scanned = null;
   FIND.any.busy = true; findRender();
   try{
-    const r = await window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q));
+    const r = await window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v);
     if(seq!==FIND.any.seq || !FIND.open || FIND.mode!=="any") return;
     FIND.any = {...FIND.any, q, busy:false, error:"", more:!!r.more}; FIND.res = r.hits || []; FIND.i = 0;
   }catch(err){
@@ -4116,13 +4813,19 @@ async function anySearch(){
 }
 const cardNo = window.BinderLookup.cardNo;
 function anyRender(){
-  const list = $("#findList"), note = $("#findNote"), q = FIND.q.trim(), n = FIND.res.length, a = FIND.any;
+  const list = $("#findList"), note = $("#findNote"), q = FIND.q.trim(), n = FIND.res.length, a = FIND.any, sc = FIND.scanned;
+  const special = window.BinderScan.scanNote(sc);
+  if(special !== null){ note.classList.remove("err"); list.innerHTML = ""; note.textContent = special; return; }
   note.classList.toggle("err", !!a.error && !a.busy);
-  note.textContent = !q ? "Look up any Pokémon card, yours or not: type its name, and its set or number to narrow it (charizard base set 4, pikachu 58/102). You'll see its picture and today's prices; nothing is added to your ledger."
+  const text = !q ? "Look up any Pokémon card, yours or not: type its name, and its set or number to narrow it (charizard base set 4, pikachu 58/102)" + (FL.v==="ja" ? "" : ", or the set code and number printed on the card (SCR 141)") + ". You'll see its picture and today's prices; nothing is added to your ledger."
     : a.busy && !n ? "Looking it up…"
     : a.error ? a.error
-    : !n ? `No card named “${q}” in the card database. Check the spelling, or try just the Pokémon's name.`
+    : !n ? `No ${FL.v==="ja" ? "Japanese " : ""}card named “${q}” in ${FL.v==="ja" ? "TCGplayer's Japanese catalog" : "the card database"}. Check the spelling, or try just the Pokémon's name.`
     : `${a.more ? `The first ${n} cards` : `${n} card${n===1?"":"s"}`}${a.busy ? " · looking up…" : ""}. Choose one for its prices.`;
+  // A scanned card: what was read comes first, and what to do when nothing matches it.
+  note.textContent = !sc ? text : `${window.BinderScan.readLead(sc)}: ${sc.read}. ` + (!n && !a.busy && !a.error
+    ? `No card with that number. If a digit is wrong, fix it in the box.${sc.lang && sc.lang!==FL.v ? ` It looks like a ${sc.lang==="ja" ? "Japanese" : "English"} card: try that language above.` : ""}`
+    : text);
   list.innerHTML = FIND.res.map((c, k) => `<li class="find-item" id="fi${k}" data-fi="${k}">
       <button type="button" class="find-main" data-find="look" data-fi="${k}" aria-label="${esc(`${c.name}, ${c.set} ${cardNo(c)}. Show its prices`)}">
         ${c.thumb?`<img class="thumb" src="${esc(c.thumb)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}
@@ -4135,7 +4838,7 @@ function anyRender(){
 async function lookOpen(k){
   const hit = FIND.res[k]; if(!hit) return;
   FIND.i = k;
-  const look = FIND.look = {id:hit.id, hit, card:null, priced:false, picked:false, pi:0, error:"", priceError:""};
+  const look = FIND.look = {id:hit.id, hit, card:null, priced:false, picked:false, pi:0, error:"", priceError:"", scanned:!!FIND.scanned && !FIND.scanned.partial};
   findRender(); $("#findLook [data-find=back]")?.focus();
   // The prices are worked out meanwhile; the details come first.
   void lookPrices(look);
@@ -4163,6 +4866,7 @@ async function lookPrices(look){
 }
 function lookRefresh(look){
   if(FIND.look!==look) return;
+  if(window.BinderLookup.shouldHold(document.activeElement?.id, look.held)){ look.held = true; return; }
   const ae = document.activeElement, back = ae?.dataset?.find==="back", keep = ae?.dataset?.find==="watch" || ae?.dataset?.find==="watchsave" || ae?.dataset?.find==="watchcancel" ? ae.dataset.find : "";
   // A Watch threshold being typed survives an answer arriving: its text, focus and caret.
   const buy = ae?.id==="lw_buy" ? {v:ae.value, s:ae.selectionStart, e:ae.selectionEnd} : null;
@@ -4191,8 +4895,9 @@ function lookRender(){
     return;
   }
   const p = c.printings[L.pi] || c.printings[0];
-  const lb = lookBinder();
-  const addBtn = lb ? `<button type="button" class="btn primary sm look-add" data-find="add" title="${esc(isCase(lb) ? `Adds it to ${lb.name}` : `Adds it to the next empty pocket of ${lb.name}`)}"${L.adding?" disabled":""}>+ Add to ${esc(lb.name)}</button>` : `<button type="button" class="btn primary sm" data-find="add">+ Add to a binder</button>`;
+  const lb = lookBinder(), tb = lookTarget(L);
+  const addBtn = tb ? `<button type="button" class="btn primary sm look-add" data-find="add" title="${esc(isCase(tb) ? `Adds it to ${tb.name}` : `Adds it to the next empty pocket of ${tb.name}`)}"${L.adding?" disabled":""}>+ Add to ${esc(tb.name)}</button>` : `<button type="button" class="btn primary sm" data-find="add">+ Add to a binder</button>`;
+  const addPick = S.binders.length ? `<span class="look-addto"><label for="lk_bin" class="sr-only">Binder to add it to</label><select id="lk_bin"${L.adding?" disabled":""}>${lb?"":`<option value=""${tb?"":" selected"}>New card form</option>`}${sortedBinders().map(b=>binderOpt(b, tb?.id)).join("")}</select>${addBtn}</span>` : addBtn;
   const srcs = x => [x.tcgplayer && `TCGplayer ${money(x.tcgplayer.usd,"USD")}`, x.pricecharting && x.pricecharting.usd!=null && `PriceCharting ${money(x.pricecharting.usd,"USD")}`].filter(Boolean).join(" · ") || "No prices";
   const meta = [c.set, c.setCode, cardNo(c)].filter(Boolean).join(" · ");
   const about = [c.rarity, c.artist && `Illus. ${c.artist}`, c.released && `Released ${dLabel(c.released)}`].filter(Boolean).join(" · ");
@@ -4206,7 +4911,8 @@ function lookRender(){
         ${priced ? `<div class="look-price"><span class="hint">Worth today${c.printings.length>1?` · ${esc(p.label)}`:""}</span><b>${p?.price ? money(p.price.cad) : "No price"}</b>${p?.price?`<span class="hint">${esc(p.price.summary)}</span>`:""}</div>`
           : `<div class="look-price">${L.priceError ? `<span class="hint err" role="status">${esc(`Couldn't get today's prices: ${L.priceError}`)}</span><button type="button" class="btn sm" data-find="lookprices">Try again</button>` : `<span class="hint" role="status">Getting today's prices…</span>`}</div>`}
         ${p?.leftOut?`<p class="hint">TCGplayer's price isn't counted: ${esc(p.leftOut)}.</p>`:""}
-        <div class="look-acts">${canEdit()?`${addBtn}<button type="button" class="btn sm" data-find="watch" aria-expanded="${!!L.watch}">Watch price</button>`:""}<span class="look-links">${links}</span></div>
+        ${L.scanned && c.printings.length>1 ? `<p class="hint">A photo can't tell holo from reverse holo: tap your printing below before adding.</p>` : ""}
+        <div class="look-acts">${canEdit()?`${addPick}<button type="button" class="btn sm" data-find="watch" aria-expanded="${!!L.watch}">Watch price</button>`:""}<span class="look-links">${links}</span></div>
         ${L.watch && canEdit() ? `<div class="look-watch"><label for="lw_buy">Email me when it's at or below (CAD)</label><span class="look-watchrow"><input id="lw_buy" class="mono" inputmode="decimal" autocomplete="off" placeholder="${p?.price ? `now ${esc(money(p.price.cad))}` : "e.g. 5.00"}"><button type="button" class="btn sm primary" data-find="watchsave">Watch</button><button type="button" class="btn sm ghost" data-find="watchcancel">Cancel</button></span><span class="hint">${c.printings.length>1?`The ${esc(p.label)} printing goes`:"It goes"} on your Watchlist, not in a binder, and gets a price every day.</span></div>` : ""}
       </div>
     </div>
@@ -4218,23 +4924,26 @@ function lookRender(){
 }
 /* The binder Add puts the card in: the one open, unless Pricing or the Selling view is on top of it. */
 const lookBinder = () => window.BinderLookup.addTarget(S.binders, S.binderId, PV.open || SV.open);
+/* The binder Add uses for this card: the one chosen in the chooser, else the default above. */
+const lookTarget = L => window.BinderLookup.addTo(S.binders, S.binderId, PV.open || SV.open, L?.addTo);
 async function lookAdd(){
   const look = FIND.look, c = look?.card; if(!c || !canEdit()) return;
   const p = c.printings[look.pi];
-  if(unsaved()) return toast("Save or discard the card you're editing first.");
-  const b = lookBinder();
+  const wasHeld = look.held; look.held = false;
+  if(unsaved()){ if(wasHeld) lookRefresh(look); return toast("Save or discard the card you're editing first."); }
+  const b = lookTarget(look);
   if(!b){
     closeFind(false);
     openNew();
     if(S.sel!=="__new" || !S.draft) return;
-    S.draft = {...S.draft, ...window.BinderLookup.draftFields(c, p)};
+    S.draft = {...S.draft, ...window.BinderLookup.draftFields(c, p), language:window.BinderLanguage.label(c.id)};
     renderDrawer(true);
     return;
   }
   if(look.adding) return;
   look.adding = true; findRender();
   const spot = firstFree(b.id) || {page:null, slot:null}, id = rid();
-  const ok = await guard(() => S.db.collection("cards").doc(id).set(window.BinderLookup.binderCard(c, p, {binderId:b.id, page:spot.page, slot:spot.slot}, newCardOwner(b.id), nowISO())));
+  const ok = await guard(() => S.db.collection("cards").doc(id).set(window.BinderLookup.binderCard(c, p, {binderId:b.id, page:spot.page, slot:spot.slot}, newCardOwner(b.id), nowISO(), window.BinderLanguage.label(c.id))));
   if(!ok){ look.adding = false; if(FIND.look===look) findRender(); return; }
   closeFind(false);
   showCard(id);
@@ -4242,12 +4951,18 @@ async function lookAdd(){
 }
 $("#findRoot").addEventListener("click", e => {
   e.stopPropagation();
+  const hl = FIND.look;
+  if(hl?.held && !window.BinderLookup.keepOnClick(holdKindOf(e.target.closest("[data-find], #lk_bin") || e.target))){ hl.held = false; setTimeout(() => lookRefresh(hl), 0); }
   const a = e.target.closest("[data-find]"); if(!a) return;
   const k = a.dataset.find;
   if(k==="backdrop"){ if(e.target===a) closeFind(); return; }
   if(k==="close") return closeFind();
+  if(k==="scan") return scanOpen();
+  if(k==="scanread") return void scanCapture();
+  if(k==="scanclose") return scanClose();
   if(k==="show" || k==="full") return findAct(k, +a.dataset.fi);
   if(k==="mode") return findMode(a.dataset.mode);
+  if(k==="lang") return setFindLang(a.dataset.flang);
   if(k==="look") return lookOpen(+a.dataset.fi);
   if(k==="back") return lookBack();
   if(k==="lookprices"){ if(FIND.look && !FIND.look.priced){ FIND.look.priceError = ""; void lookPrices(FIND.look); findRender(); } return; }
@@ -4256,6 +4971,898 @@ $("#findRoot").addEventListener("click", e => {
   if(k==="watch" || k==="watchcancel"){ if(FIND.look){ FIND.look.watch = k==="watch" && !FIND.look.watch; findRender(); if(FIND.look.watch) $("#lw_buy")?.focus(); else $("#findLook [data-find=watch]")?.focus(); } return; }
   if(k==="watchsave") return void lookWatch();
 });
+/* ---------- scan a card ---------- */
+/* Find a card → Scan: the camera (or a photo) shows a card. When Claude reading is on for this person (an editor, with an
+   Anthropic key saved and readings left today) the whole card's photo, one JPEG at most 1568px across, goes to this server once
+   per scan, which asks Claude (api/lookup/photo-reader) and keeps nothing; the panel stays open saying "Reading with Claude…".
+   When Claude is off, used up, can't be reached, is too slow or reads nothing searchable, the card reader (Tesseract.js, vendored
+   in public/vendor/ocr, see scripts/vendor-ocr.ts) reads the card's bottom strip of the same capture on this device. Its ~7 MB
+   is preloaded as Scan opens only when Claude isn't on; otherwise it loads when the phone has to read. public/scan.js turns
+   either reading into searches for Any card. The camera is off after reading, on Cancel, when Find a card closes and when the
+   page is hidden. The panel is built once: findRender only shows or hides it. */
+const SCAN = {open:false, stream:null, busy:false, status:"", lib:null, worker:null, gen:0, base:"", claude:null, label:"", claudeKnown:false, claudeReady:Promise.resolve(), auto:null};
+/* Claude reading is on for this person: an editor, a key is saved, and readings are left today. */
+const claudeOn = (st=SCAN) => window.BinderScan.claudeState(st.claude, canEdit())==="ready";
+/* How long the page waits for Claude before the phone reads instead. */
+const CLAUDE_WAIT_MS = 20000;
+const SCAN_LINEUP_HAND = "Line the card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card.";
+const SCAN_LINEUP_AUTO = "Line the card up inside the outline, with its bottom edge in the highlighted strip. It's read once it's held steady, or tap Read card.";
+const BULK_LINEUP_HAND = "Line a card up inside the outline, with its bottom edge in the highlighted strip, then tap Read card. The camera stays on for the next one.";
+const BULK_LINEUP_AUTO = "Line a card up inside the outline, with its bottom edge in the highlighted strip. It's read once it's held steady (or tap Read card), and the camera stays on for the next one.";
+/* Whether a card is read by itself once it fills the outline: the Auto-capture switch, remembered on this device. */
+const autoOn = () => store.get("scanAuto", true) !== false;
+const scanLineup = () => autoOn() ? SCAN_LINEUP_AUTO : SCAN_LINEUP_HAND;
+const bulkLineup = () => autoOn() ? BULK_LINEUP_AUTO : BULK_LINEUP_HAND;
+const scanAutoHTML = () => `<label class="scan-auto"><input type="checkbox" data-scanauto ${autoOn() ? "checked" : ""}> Auto-capture</label>`;
+const AUTO_SEEN = "Hold still…";
+/* Shows how close the picture is to being taken: the outline lights up and fills along its top edge, and a flash (and a buzz) says it was taken. */
+function autoShow(frameEl, viewEl, {seen, progress, flash}){
+  if(frameEl){ frameEl.classList.toggle("auto-seen", !!seen); frameEl.style.setProperty("--auto", String(progress || 0)); }
+  if(flash && viewEl){
+    viewEl.classList.add("auto-flash"); setTimeout(() => viewEl.classList.remove("auto-flash"), 200);
+    try{ navigator.vibrate?.(30); }catch(_){}
+  }
+}
+/* Watches the camera picture (video()) for a card lined up in the outline (frame()) and calls fire() when it has been held steady.
+   live() says whether the scanner still wants it (else it stops), paused() whether to wait, onPhase({seen, progress, flash}) shows it, onSeen(seen) hears only when a card appears or leaves.
+   Returns {stop, shot}: shot() says a picture was just taken by hand, so the next waits for the outline to clear. */
+function autoWatch({video, frame, live, paused, fire, onPhase, onSeen}){
+  const AC = window.BinderAutoCapture, BS = window.BinderScan;
+  const cv = document.createElement("canvas"); cv.width = AC.SAMPLE.w; cv.height = AC.SAMPLE.h;
+  const ctx = cv.getContext("2d", {willReadFrequently:true});
+  let state = AC.start(), prev = null, timer = null, stopped = false, idle = false, was = false;
+  const phase = p => { onPhase(p); if(p.seen !== was){ was = p.seen; onSeen(p.seen); } };
+  const quiet = () => { if(!idle){ idle = true; phase({seen:false, progress:0}); } state = AC.pause(state); prev = null; };
+  const tick = () => {
+    if(stopped) return;
+    try{
+      if(!live()){ stop(); return; }
+      const v = video(), f = frame();
+      if(!v || !f || paused() || document.hidden || !v.videoWidth || !autoOn()) quiet();
+      else{
+        idle = false;
+        const vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect();
+        const view = {w:vr.width, h:vr.height}, box = {x:fr.left-vr.left, y:fr.top-vr.top, w:fr.width, h:fr.height};
+        const r = BS.cropRect({w:v.videoWidth, h:v.videoHeight}, view, {x:0, y:0, w:view.w, h:view.h}, {top:0, bottom:1});
+        ctx.drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, cv.width, cv.height);
+        const gray = AC.luma(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);
+        const det = AC.findCard(gray, cv.width, cv.height, AC.outlineIn(view, box, cv.width, cv.height));
+        const res = AC.step(state, det, AC.motion(prev, gray));
+        state = res.state; prev = gray;
+        phase({seen:res.seen, progress:res.progress, flash:res.fire});
+        if(res.fire){ fire(); }
+      }
+    }catch(_){ stop(); return; }
+    if(!stopped) timer = setTimeout(tick, AC.OPTS.everyMs);
+  };
+  const stop = () => { stopped = true; clearTimeout(timer); };
+  timer = setTimeout(tick, AC.OPTS.everyMs);
+  return {stop, shot(){ state = AC.afterShot(state); prev = null; }};
+}
+/* Stops the watcher in st, and takes the lit outline away. */
+function autoEnd(st, frameSel, viewSel){
+  st.auto?.stop(); st.auto = null;
+  autoShow(document.querySelector(frameSel), document.querySelector(viewSel), {seen:false, progress:0});
+}
+/* The Auto-capture switch was changed in a scanner panel (st: SCAN or BULK). */
+function autoSwitched(el, st, frameSel, viewSel, lineup, say){
+  store.set("scanAuto", el.checked);
+  if(!el.checked) autoShow(document.querySelector(frameSel), document.querySelector(viewSel), {seen:false, progress:0});
+  if(st.stream){ st.base = lineup(); say(st.base); }
+}
+const SCAN_NOCAM = "The camera can't open here. Take or choose a photo of the card instead.";
+function scanSay(t){ SCAN.status = t; const el = $("#scanStatus"); if(el) el.textContent = t; }
+/* Who hears the reader's progress (its first-time loading, and each pass): {say, st} of the scanner that is reading, Find's or Scan cards'. */
+let scanSayTo = null;
+function scanSync(){
+  const r = document.querySelector("#findScan [data-find=scanread]"); if(r) r.disabled = SCAN.busy || !SCAN.stream;
+  const f = document.querySelector("#findScan [data-scanfile]"); if(f) f.disabled = SCAN.busy;
+}
+function scanStop(){
+  if(SCAN.stream) SCAN.stream.getTracks().forEach(t => t.stop());
+  SCAN.stream = null;
+  const v = $("#scanVideo"); if(v) v.srcObject = null;
+  scanCamInfoOff(v, $("#scanCamInfo"));
+  autoEnd(SCAN, "#scanFrame", "#findScan .scan-view");
+}
+/* Everything the scan holds is let go: the camera and the reader's worker. */
+function scanEnd(){
+  SCAN.open = false; SCAN.busy = false; SCAN.gen++;
+  scanStop();
+  if(scanSayTo?.st===SCAN) scanSayTo = null;
+  scanDropWorker();
+}
+function scanDropWorker(){
+  const w = SCAN.worker; SCAN.worker = null;
+  if(w) w.then(x => x.terminate(), () => {});
+}
+function scanClose(focus=true){
+  SCAN.open = false; SCAN.busy = false; SCAN.gen++;
+  scanStop();
+  if(scanSayTo?.st===SCAN) scanSayTo = null;
+  if(FIND.open){ findRender(); if(focus) $("#findQ")?.focus(); }
+}
+function scanOpen(){
+  if(SCAN.open || !FIND.open || BULK.open) return;
+  const panel = $("#findScan"); if(!panel) return;
+  const cam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+  SCAN.open = true; SCAN.busy = false; SCAN.label = ""; const gen = ++SCAN.gen;
+  scanSayTo = {say:scanSay, st:SCAN};
+  panel.innerHTML = `<div class="scan-view"><video id="scanVideo" playsinline muted autoplay></video><div class="scan-frame" id="scanFrame"><div class="scan-strip"></div></div></div>
+    <p class="hint scan-caminfo" id="scanCamInfo" hidden></p>
+    <p class="hint" id="scanStatus" aria-live="polite"></p>
+    <p class="hint" id="scanClaudeNote" hidden></p>
+    <div class="scan-acts"><button type="button" class="btn primary sm" data-find="scanread" disabled>Read card</button>${scanAutoHTML()}<span class="btn sm filebtn"><span id="scanFileText">Choose a photo</span><input data-scanfile type="file" accept="image/*" aria-label="Take or choose a photo of the card"></span><button type="button" class="btn sm ghost" data-find="scanclose">Cancel</button></div>`;
+  findRender();
+  // The reader starts loading while the card is lined up, unless Claude reads first: then it loads only when the phone has to read.
+  const warm = () => scanEngine().then(() => { if(SCAN.open && gen===SCAN.gen && !SCAN.busy) scanSay(SCAN.base); }, scanEngineFailed);
+  // Whether Claude reads first: asked once as Scan opens, and only of people who may use it. Any failure leaves Scan as it was.
+  // SCAN.claudeReady settles when the answer is in (or failed), so a scan tapped before it waits a moment for it.
+  scanCheckClaude(SCAN, () => SCAN.open && gen===SCAN.gen, text => {
+    const n = $("#scanClaudeNote"); if(n){ n.textContent = text || ""; n.hidden = !text; }
+    if(!claudeOn()) warm();
+  });
+  if(cam) void scanCamera(gen); else scanNoCamera();
+}
+function scanNoCamera(){
+  const v = document.querySelector("#findScan .scan-view"); if(v) v.hidden = true;
+  scanCamInfoOff($("#scanVideo"), $("#scanCamInfo"));
+  const r = document.querySelector("#findScan [data-find=scanread]"); if(r) r.hidden = true;
+  const sw = document.querySelector("#findScan [data-scanauto]")?.closest("label"); if(sw) sw.hidden = true;
+  const t = $("#scanFileText"); if(t) t.textContent = "Take or choose a photo";
+  SCAN.base = SCAN_NOCAM; scanSay(SCAN_NOCAM); scanSync();
+}
+/* Asks whether Claude reads this person's scans (api/lookup/photo-reader) into st; then(note) runs when the answer is in (note: what to say about it, or null), unless live() says the scanner has gone. */
+function scanCheckClaude(st, live, then){
+  st.claude = null; st.claudeKnown = false; st.claudeReady = Promise.resolve();
+  if(canEdit() && window.ledgerApi) st.claudeReady = window.ledgerApi.call("GET", "api/lookup/photo-reader").then(r => {
+    if(!live()) return;
+    st.claudeKnown = true;
+    st.claude = r && typeof r.available==="boolean" ? {available:r.available, readsLeft:+r.readsLeft || 0} : null;
+    then(window.BinderScan.claudeNotice(window.BinderScan.claudeState(st.claude, canEdit())));
+  }, () => { if(live()){ st.claudeKnown = true; then(null); } });
+  else{ st.claudeKnown = true; then(null); }
+}
+/* Opens the back camera for both scanners: a sharp 4:3 picture, continuous focus and zoom where the browser allows (see BinderScan.cameraTune), the plain request when the browser rejects the sharp one. */
+async function scanOpenCamera(){
+  const BS = window.BinderScan; let stream;
+  const asks = [BS.cameraAsk(), BS.cameraAsk(false), BS.cameraBasic()];
+  for(let i = 0; ; i++){
+    try{ stream = await navigator.mediaDevices.getUserMedia(asks[i]); break; }
+    catch(err){ if(err?.name==="NotAllowedError" || err?.name==="SecurityError" || i===asks.length-1) throw err; }
+  }
+  const track = stream.getVideoTracks()[0];
+  try{
+    const tune = track && track.getCapabilities ? BS.cameraTune(track.getCapabilities() || {}, track.getSettings ? track.getSettings() : {}) : null;
+    if(tune) await track.applyConstraints(tune);
+  }catch(_){}
+  return stream;
+}
+/* Shows the picture's actual size and zoom in el, and keeps it right when the camera changes size. */
+function scanCamInfo(v, el, stream){
+  if(!v || !el) return;
+  const show = () => { const t = stream.getVideoTracks()[0], s = t && t.getSettings ? t.getSettings() : {}; const text = window.BinderScan.cameraNote(v.videoWidth, v.videoHeight, s.zoom); el.textContent = text; el.hidden = !text; };
+  v.onresize = show; v.onloadedmetadata = show; show();
+}
+function scanCamInfoOff(v, el){
+  if(v){ v.onresize = null; v.onloadedmetadata = null; }
+  if(el){ el.textContent = ""; el.hidden = true; }
+}
+async function scanCamera(gen){
+  scanSay("Opening the camera…");
+  try{
+    const stream = await scanOpenCamera();
+    if(!SCAN.open || gen!==SCAN.gen){ stream.getTracks().forEach(t => t.stop()); return; }
+    const v = $("#scanVideo"); if(!v){ stream.getTracks().forEach(t => t.stop()); return; }
+    SCAN.stream = stream; v.srcObject = stream;
+    try{ await v.play(); }catch(_){}
+    scanCamInfo(v, $("#scanCamInfo"), stream);
+    SCAN.base = scanLineup(); if(!SCAN.busy) scanSay(SCAN.base);
+    scanSync();
+    SCAN.auto?.stop();
+    SCAN.auto = autoWatch({video: () => $("#scanVideo"), frame: () => $("#scanFrame"), live: () => SCAN.open && gen===SCAN.gen && !!SCAN.stream, paused: () => SCAN.busy, fire: () => void scanCapture(),
+      onPhase: p => autoShow($("#scanFrame"), $("#scanFrame")?.parentElement, p),
+      onSeen: seen => { if(SCAN.busy || !SCAN.stream) return; if(seen) scanSay(AUTO_SEEN); else if(SCAN.status===AUTO_SEEN) scanSay(SCAN.base); }});
+  }catch(_){
+    if(!SCAN.open || gen!==SCAN.gen) return;
+    scanNoCamera();
+  }
+}
+function scanEngineFailed(){
+  if(!SCAN.open) return;
+  toast("The card reader isn't installed on this server. Type the number instead.");
+  scanClose();
+}
+function scanLoadLib(){
+  if(window.Tesseract) return Promise.resolve();
+  if(SCAN.lib) return SCAN.lib;
+  return SCAN.lib = new Promise((ok, bad) => {
+    const el = document.createElement("script");
+    el.src = "vendor/ocr/tesseract.min.js";
+    el.onload = () => ok();
+    el.onerror = () => { SCAN.lib = null; el.remove(); bad(new Error("The card reader isn't installed.")); };
+    document.head.appendChild(el);
+  });
+}
+function scanProgress(m){
+  const to = scanSayTo; if(!to || !m) return;
+  const pct = Math.round((m.progress || 0) * 100);
+  if(m.status==="loading tesseract core" || m.status==="loading language traineddata") to.say(`Getting the card reader ready (first time only)… ${pct}%`);
+  else if(m.status==="recognizing text") to.say(to.st.label || "Reading…");
+}
+/* The reader's worker, made once (the promise is kept) and ended with the panel. URLs must be absolute: the worker resolves them itself. */
+function scanEngine(){
+  if(SCAN.worker) return SCAN.worker;
+  const abs = p => new URL(p, document.baseURI).href;
+  const p = SCAN.worker = (async () => {
+    await scanLoadLib();
+    const w = await window.Tesseract.createWorker("eng", 1, {workerPath:abs("vendor/ocr/worker.min.js"), corePath:abs("vendor/ocr/"), langPath:abs("vendor/ocr/lang"), workerBlobURL:false, gzip:true, logger:scanProgress});
+    await w.setParameters({tessedit_char_whitelist:" 0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-", tessedit_pageseg_mode:"11", user_defined_dpi:"300"});
+    return w;
+  })();
+  p.catch(() => { if(SCAN.worker===p) SCAN.worker = null; });
+  return p;
+}
+/* Reads the canvas as it is, and if no number comes out, again with light and dark swapped; the pass with a number wins. */
+async function scanPasses(canvas, say, label){
+  const ctx = canvas.getContext("2d", {willReadFrequently:true});
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height), orig = new Uint8ClampedArray(img.data);
+  const worker = await scanEngine();
+  const pass = async invert => {
+    img.data.set(orig); window.BinderScan.toGray(img.data, invert); ctx.putImageData(img, 0, 0);
+    say(label || "Reading…");
+    const {data} = await worker.recognize(canvas);
+    return window.BinderScan.read(data.text);
+  };
+  const first = await pass(false);
+  if(first.number) return first;
+  const second = await pass(true);
+  return second.number ? second : first;
+}
+/* Claude reads the whole card's photo first (when there is one), then the phone reads the strip if Claude couldn't. {r, by, why}, or null when
+   live() says the scanner has gone; throws when the phone can't read either. say(text) hears how it's going; st.label is what the phone's passes say. */
+async function scanReadOne({strip, whole}, st, live, say){
+  const got = await scanPhotoIfClaude(whole, live, st); if(!got) return null;
+  let why = got.why;
+  if(got.photo){
+    st.label = ""; say("Reading with Claude…");
+    const c = await scanAskClaude(got.photo, st); if(!live()) return null;
+    if(c.r) return {r:c.r, by:"claude", why:""};
+    why = c.why;
+  }
+  st.label = window.BinderScan.phoneStatus(why); say(st.label);
+  const r = await scanPasses(strip, say, st.label);
+  if(!live()) return null;
+  return {r:{...r, read:[r.code, r.number].filter(Boolean).join(" ")}, by:"phone", why};
+}
+async function scanRead(grab, gen){
+  SCAN.busy = true; scanSync();
+  const live = () => SCAN.open && gen===SCAN.gen;
+  let res;
+  try{ res = await scanReadOne(grab, SCAN, live, scanSay); }
+  catch(_){
+    if(!live()) return;
+    SCAN.busy = false;
+    if(window.Tesseract) { toast("The card couldn't be read. Type the number instead."); scanClose(); }
+    else scanEngineFailed();
+    return;
+  }
+  if(res) scanResult(res.r, res.by, res.why);
+}
+/* One request to Claude, never thrown: {r, why} (see BinderScan.fromClaude). A late answer is dropped by the caller; the reading is still counted by the server. */
+async function scanAskClaude(blob, st=SCAN){
+  let res;
+  try{
+    res = await window.BinderScan.inTime(window.ledgerApi.call("POST", "api/lookup/photo-reader", blob, "image/jpeg"), CLAUDE_WAIT_MS);
+  }catch(err){
+    if(err?.code==="rate_limited" && st.claude) st.claude.readsLeft = 0;
+    return {r:null, why:window.BinderScan.claudeWhy(err)};
+  }
+  if(st.claude && typeof res?.readsLeft==="number") st.claude.readsLeft = res.readsLeft;
+  return window.BinderScan.fromClaude(res);
+}
+/* The canvas as a JPEG (a promise of a Blob, or null if the browser can't make one). */
+function scanJpeg(canvas){
+  return new Promise(ok => { try{ canvas.toBlob(b => ok(b), "image/jpeg", 0.85); }catch(_){ ok(null); } });
+}
+/* Whether the whole card's picture should be drawn now: Claude is on, or may turn out to be (an editor whose answer isn't in yet). */
+const scanWantWhole = (st=SCAN) => claudeOn(st) || (canEdit() && !st.claudeKnown);
+/* After the picture is drawn: waits (at most 3 s) for the answer on whether Claude reads, then makes the JPEG only if it does.
+   {photo: the JPEG or null, why: what the note says if the phone has to read, "" when Claude was never in play}; null when the scan was closed meanwhile. */
+async function scanPhotoIfClaude(whole, live, st=SCAN){
+  if(whole && !st.claudeKnown) await window.BinderScan.inTime(st.claudeReady, 3000).catch(() => {});
+  if(!live()) return null;
+  if(whole && !st.claudeKnown) return {photo:null, why:"couldn't check whether Claude is available"};
+  if(!whole || !claudeOn(st)) return {photo:null, why:window.BinderScan.phoneWhy(window.BinderScan.claudeState(st.claude, canEdit()))};
+  const photo = await scanJpeg(whole);
+  if(!live()) return null;
+  return photo ? {photo, why:""} : {photo:null, why:"Claude unavailable: the photo couldn't be prepared"};
+}
+/* What the camera shows inside the outline, drawn now while it still shows the card: {strip: the bottom strip the phone reads, whole: the whole
+   outline for Claude (a canvas) when it may be asked, else null}. */
+function scanGrabVideo(v, f, st){
+  const vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect(), BS = window.BinderScan;
+  const vid = {w:v.videoWidth, h:v.videoHeight}, view = {w:vr.width, h:vr.height}, frame = {x:fr.left-vr.left, y:fr.top-vr.top, w:fr.width, h:fr.height};
+  const r = BS.cropRect(vid, view, frame, BS.STRIP);
+  const strip = document.createElement("canvas");
+  strip.width = 1600; strip.height = Math.max(1, Math.round(r.sh * 1600 / r.sw));
+  const sctx = strip.getContext("2d"); sctx.imageSmoothingQuality = "high"; sctx.drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, strip.width, strip.height);
+  let whole = null;
+  if(scanWantWhole(st)){
+    const w = BS.cropRect(vid, view, frame, {top:0, bottom:1});
+    const d = BS.fitWithin(w.sw, w.sh, 1568);
+    whole = document.createElement("canvas");
+    whole.width = d.w; whole.height = d.h;
+    const wctx = whole.getContext("2d"); wctx.imageSmoothingQuality = "high"; wctx.drawImage(v, w.sx, w.sy, w.sw, w.sh, 0, 0, d.w, d.h);
+  }
+  return {strip, whole};
+}
+/* The same for a photo chosen; throws when the photo can't be opened. */
+async function scanGrabFile(file, st){
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const strip = document.createElement("canvas");
+  strip.width = Math.max(1, Math.round(bmp.width * k)); strip.height = Math.max(1, Math.round(bmp.height * k));
+  const sctx = strip.getContext("2d"); sctx.imageSmoothingQuality = "high"; sctx.drawImage(bmp, 0, 0, strip.width, strip.height);
+  let whole = null;
+  if(scanWantWhole(st)){
+    const d = window.BinderScan.fitWithin(bmp.width, bmp.height, 1568);
+    whole = document.createElement("canvas");
+    whole.width = d.w; whole.height = d.h;
+    const wctx = whole.getContext("2d"); wctx.imageSmoothingQuality = "high"; wctx.drawImage(bmp, 0, 0, d.w, d.h);
+  }
+  bmp.close();
+  return {strip, whole};
+}
+async function scanCapture(){
+  const v = $("#scanVideo"), f = $("#scanFrame");
+  if(SCAN.busy || !SCAN.open || !v || !f || !v.videoWidth) return;
+  const gen = SCAN.gen, grab = scanGrabVideo(v, f, SCAN);
+  SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
+  await scanRead(grab, gen);
+}
+async function scanFile(file){
+  if(SCAN.busy || !SCAN.open) return;
+  const gen = SCAN.gen;
+  SCAN.busy = true; scanStop(); scanSay("Reading…"); scanSync();
+  let grab;
+  try{ grab = await scanGrabFile(file, SCAN); }
+  catch(_){ if(gen!==SCAN.gen) return; SCAN.busy = false; scanSay("That photo couldn't be opened. Try another."); scanSync(); return; }
+  if(!SCAN.open || gen!==SCAN.gen) return;
+  await scanRead(grab, gen);
+}
+/* What was read goes in the Any card search box, and is searched unless there's no number to search for. */
+function scanResult(r, by, why){
+  clearTimeout(FIND.any.t); FIND.any.seq++;
+  FIND.mode = "any"; FIND.look = null; FIND.res = []; FIND.i = 0; FIND.any = {...FIND.any, q:null, busy:false, error:"", more:false};
+  FIND.q = r.box || r.queries[0] || "";
+  const box = $("#findQ"); if(box) box.value = FIND.q;
+  FIND.scanned = {read:r.read, lang:r.lang, partial:r.partial, by, why};
+  scanClose(false);
+  if(r.partial){
+    if(box){ box.focus(); try{ box.setSelectionRange(FIND.q.length, FIND.q.length); }catch(_){} }
+    return;
+  }
+  void scanSearch(r.queries);
+}
+/* Like anySearch, for each query in turn until one has hits; the box shows the one that answered. One hit opens that card. */
+async function scanSearch(queries){
+  const seq = ++FIND.any.seq;
+  FIND.any.busy = true; findRender();
+  const ans = await window.BinderScan.firstAnswer(queries, q => window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + FL.v));
+  if(seq!==FIND.any.seq || !FIND.open || FIND.mode!=="any") return;
+  const used = ans.query, hits = ans.hits, more = ans.more, error = ans.error;
+  FIND.q = used; const box = $("#findQ"); if(box) box.value = used;
+  FIND.any = {...FIND.any, q:used, busy:false, error, more}; FIND.res = hits; FIND.i = 0;
+  findRender();
+  // One match, or the plain card among only its pattern versions, opens at once.
+  const at = hits.length===1 ? 0 : BS().plainAt(hits);
+  if(at>=0) void lookOpen(at);
+}
+document.addEventListener("visibilitychange", () => { if(document.hidden && SCAN.open) scanClose(false); });
+
+/* ---------- scan several cards ---------- */
+/* Scan cards (a binder's button next to + Add card, and each side of the Trade evaluator): the camera stays on while cards are scanned one
+   after another. Each scan is a row in a list, read in the background one at a time (the same reading as Find a card → Scan, above), then
+   searched; a row ends up found, to choose from, not found / not read (fix its search) or failed. Nothing is saved until Add, which puts the
+   rows in a binder's pockets in scan order (full pockets skipped) or on the trade's side. The list's rules are in public/scanbatch.js. */
+const BULK = {open:false, target:null, rows:[], busy:false, stream:null, gen:0, claude:null, label:"", status:"", base:"", claudeKnown:false, claudeReady:Promise.resolve(), start:null, adding:false, error:"", back:null, hidden:false, cam:false, auto:null};
+const BULK_GRABS = new Map(); // row key -> the pictures taken, until it's read
+const BS = () => window.BinderScanBatch;
+const bulkIsBinder = () => BULK.target?.kind==="binder";
+const bulkBinder = () => bulkIsBinder() ? binderById(BULK.target.binderId) : null;
+const bulkWhere = () => bulkIsBinder() ? (bulkBinder()?.name || "the binder") : TR_NAME[BULK.target.side];
+const bulkLive = gen => () => BULK.open && gen===BULK.gen;
+function bulkSay(t){ BULK.status = t; const el = $("#bscanStatus"); if(el) el.textContent = t; }
+/* Updates a row by its key without drawing; false when it has been removed. */
+function bulkUpd(key, f){
+  const i = BULK.rows.findIndex(r => r.key===key); if(i<0) return false;
+  BULK.rows = BULK.rows.map((r, j) => j===i ? f(r) : r); return true;
+}
+function bulkOpen(target){
+  if(BULK.open) return;
+  if(FIND.open) closeFind(false);
+  const b = target.kind==="binder" ? binderById(target.binderId) : null;
+  if(target.kind==="binder" && !b) return;
+  if(target.kind==="trade" && !trById(target.tradeId)) return;
+  const cam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+  const gen = ++BULK.gen;
+  Object.assign(BULK, {open:true, target, rows:[], busy:false, stream:null, label:"", status:"", base:"", adding:false, error:"", hidden:false, cam, back:document.activeElement});
+  BULK_GRABS.clear();
+  const per = b && !isCase(b) ? pocketsOf(b) : null;
+  BULK.start = per ? firstFree(b.id) : null;
+  const title = target.kind==="binder" ? `Scan cards into ${b.name}` : `Scan cards for ${TR_NAME[target.side]}`;
+  const camIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>`;
+  $("#scanRoot").innerHTML = `<div class="bscan" role="dialog" aria-modal="true" aria-labelledby="bscanTitle">
+    <div class="bscan-head"><h2 id="bscanTitle">${esc(title)}</h2><button type="button" class="btn ghost sm" data-bscan="close" aria-label="Close the scanner">✕</button></div>
+    <div class="bscan-body">
+      <div class="bscan-cam" id="bscanCam">
+        <div class="scan-view" id="bscanView"><video id="bscanVideo" playsinline muted autoplay></video><div class="scan-frame" id="bscanFrame"><div class="scan-strip"></div></div></div>
+        <p class="hint scan-caminfo" id="bscanCamInfo" hidden></p>
+        <p class="hint" id="bscanStatus" aria-live="polite"></p>
+        <p class="hint" id="bscanClaudeNote" hidden></p>
+        <div class="scan-acts"><button type="button" class="btn primary" data-bscan="read" disabled>${camIcon} Read card</button><button type="button" class="btn" data-bscan="camera" hidden>Turn the camera on</button>${scanAutoHTML()}<span class="btn filebtn"><span id="bscanFileText">Choose a photo</span><input data-bscanfile type="file" accept="image/*" aria-label="Take or choose a photo of a card"></span></div>
+        ${target.kind==="trade" && target.side==="mine" ? "" : findLangHTML("scan") + bulkSetsHTML()}
+        ${per ? `<div class="bscan-start"><span>Start at</span><label for="bscanPage">Page</label><input id="bscanPage" class="mono" inputmode="numeric" autocomplete="off" value="${BULK.start.page}"><label for="bscanSlot">Pocket</label><input id="bscanSlot" class="mono" inputmode="numeric" autocomplete="off" value="${BULK.start.slot}"><span class="hint">of ${per}</span></div><p class="hint err" id="bscanStartErr" hidden>Choose a page from 1 and a pocket from 1 to ${per}.</p>` : ""}
+      </div>
+      <div class="bscan-listwrap"><ol class="bscan-list" id="bscanList" aria-label="Scanned cards"></ol></div>
+    </div>
+    <div class="bscan-foot"><span class="hint" id="bscanCount" aria-live="polite"></span><span class="bscan-acts"><button type="button" class="btn ghost" data-bscan="close">Cancel</button><button type="button" class="btn primary" data-bscan="add" disabled></button></span></div>
+  </div>`;
+  document.documentElement.style.overflow = "hidden";
+  scanSayTo = {say:bulkSay, st:BULK};
+  SCANSETS.open = false; SCANSETS.error = "";
+  bulkRender();
+  bulkSetsRender(); void bulkSetsLoad();
+  scanCheckClaude(BULK, bulkLive(gen), () => bulkNote());
+  if(cam) void bulkCamera(gen); else bulkNoCamera();
+  $("#scanRoot [data-bscan=read]")?.focus();
+}
+/* The Sets picker: the chips and the results are drawn again, the box never is. */
+const bulkSetsHTML = () => `<div class="bscan-sets" id="bscanSets"><label for="bscanSetQ">Sets (optional)</label><div class="bscan-chips" id="bscanSetChips"></div><input id="bscanSetQ" type="text" autocomplete="off" spellcheck="false" enterkeyhint="done"><div class="bscan-setres" id="bscanSetRes" hidden></div></div>`;
+const bulkSetsFound = () => window.BinderScanSets.match(SCANSETS.lists[FL.v] || [], $("#bscanSetQ")?.value || "", SCANSETS.chosen[FL.v]);
+function bulkSetsRender(){
+  const chips = $("#bscanSetChips"), res = $("#bscanSetRes"), q = $("#bscanSetQ"); if(!chips || !res || !q) return;
+  const chosen = SCANSETS.chosen[FL.v], list = SCANSETS.lists[FL.v];
+  chips.innerHTML = chosen.map(s => `<button type="button" class="btn sm" data-bscanset-del="${esc(s.id)}" aria-label="Remove ${esc(s.name)}">${esc(s.name)} ✕</button>`).join("");
+  q.placeholder = chosen.length ? "Add another set" : "Every set. Type one to narrow it";
+  res.hidden = !SCANSETS.open;
+  if(!SCANSETS.open) return;
+  const found = bulkSetsFound();
+  res.innerHTML = SCANSETS.error ? `<span class="hint err" role="status">${esc(SCANSETS.error)}</span>`
+    : chosen.length >= window.BinderScanSets.MAX ? `<span class="hint">At most ${window.BinderScanSets.MAX} sets. Remove one to add another.</span>`
+    : !list ? `<span class="hint" role="status">Getting the sets…</span>`
+    : !found.length ? `<span class="hint">No set by that name.</span>`
+    : found.map(s => `<button type="button" data-bscanset-add="${esc(s.id)}"><b>${esc(s.name)}</b><span class="mono">${esc([s.code || s.id, s.total && `${s.total} cards`].filter(Boolean).join(" · "))}</span></button>`).join("");
+}
+/* The language's sets, asked for once; after a failure they're asked for again when the box is next focused. */
+async function bulkSetsLoad(){
+  const lang = FL.v;
+  if(!$("#bscanSets") || SCANSETS.lists[lang] || SCANSETS.busy[lang]) return;
+  SCANSETS.busy[lang] = true; SCANSETS.error = "";
+  try{
+    const r = await window.ledgerApi.call("GET", "api/lookup/sets?lang=" + lang);
+    SCANSETS.lists[lang] = r.sets;
+  }catch(err){
+    SCANSETS.busy[lang] = false;
+    if(lang!==FL.v) return;
+    SCANSETS.error = `Couldn't get the sets: ${err.message || "the card database didn't answer."}`;
+  }
+  SCANSETS.busy[lang] = false;
+  if(lang===FL.v) bulkSetsRender();
+}
+function bulkSetsOpen(open){
+  if(SCANSETS.open===open) return;
+  SCANSETS.open = open; bulkSetsRender();
+}
+function bulkSetsAdd(id){
+  const set = (SCANSETS.lists[FL.v] || []).find(s => s.id===id); if(!set) return;
+  scanSetsPick(window.BinderScanSets.add(SCANSETS.chosen[FL.v], set));
+  const q = $("#bscanSetQ");
+  if(q){ q.value = ""; q.focus({preventScroll:true}); }
+  SCANSETS.open = false; bulkSetsRender();
+}
+function bulkSetsRemove(id){
+  scanSetsPick(window.BinderScanSets.remove(SCANSETS.chosen[FL.v], id));
+  bulkSetsRender();
+  (document.querySelector("#bscanSetChips button") || document.querySelector("#scanRoot [data-bscan=close]"))?.focus({preventScroll:true});
+}
+/* What the scanner says about Claude, and how many readings are left today. */
+function bulkNote(){
+  const n = $("#bscanClaudeNote"); if(!n) return;
+  const state = window.BinderScan.claudeState(BULK.claude, canEdit());
+  const base = window.BinderScan.claudeNotice(state);
+  const text = base ? (state==="ready" ? `${base} Each card you scan uses one reading; ${BULK.claude.readsLeft} ${BULK.claude.readsLeft===1 ? "is" : "are"} left today.` : base) : "";
+  n.textContent = text; n.hidden = !text;
+}
+function bulkNoCamera(){
+  BULK.cam = false;
+  const v = $("#bscanView"); if(v) v.hidden = true;
+  scanCamInfoOff($("#bscanVideo"), $("#bscanCamInfo"));
+  const r = document.querySelector("#scanRoot [data-bscan=read]"); if(r) r.hidden = true;
+  const c = document.querySelector("#scanRoot [data-bscan=camera]"); if(c) c.hidden = true;
+  const sw = document.querySelector("#scanRoot [data-scanauto]")?.closest("label"); if(sw) sw.hidden = true;
+  const t = $("#bscanFileText"); if(t) t.textContent = "Take or choose a photo";
+  BULK.base = "The camera can't open here. Take or choose a photo of each card instead."; bulkSay(BULK.base); bulkSync();
+}
+async function bulkCamera(gen){
+  bulkSay("Opening the camera…");
+  try{
+    const stream = await scanOpenCamera();
+    if(!bulkLive(gen)()){ stream.getTracks().forEach(t => t.stop()); return; }
+    const v = $("#bscanVideo"); if(!v){ stream.getTracks().forEach(t => t.stop()); return; }
+    BULK.stream = stream; BULK.hidden = false; v.srcObject = stream;
+    try{ await v.play(); }catch(_){}
+    scanCamInfo(v, $("#bscanCamInfo"), stream);
+    BULK.base = bulkLineup();
+    bulkSay(BULK.base);
+    bulkSync();
+    BULK.auto?.stop();
+    BULK.auto = autoWatch({video: () => $("#bscanVideo"), frame: () => $("#bscanFrame"), live: () => BULK.open && gen===BULK.gen && !!BULK.stream, paused: () => BULK.adding || BULK.rows.length >= BS().MAX, fire: () => bulkCapture(),
+      onPhase: p => autoShow($("#bscanFrame"), $("#bscanView"), p),
+      onSeen: seen => { if(seen && BULK.stream) bulkSay(AUTO_SEEN); else if(!seen && BULK.stream && BULK.status===AUTO_SEEN) bulkSay(BULK.base); }});
+  }catch(_){
+    if(!bulkLive(gen)()) return;
+    bulkNoCamera();
+  }
+}
+function bulkStopCamera(){
+  if(BULK.stream) BULK.stream.getTracks().forEach(t => t.stop());
+  BULK.stream = null;
+  const v = $("#bscanVideo"); if(v) v.srcObject = null;
+  scanCamInfoOff(v, $("#bscanCamInfo"));
+  autoEnd(BULK, "#bscanFrame", "#bscanView");
+}
+function bulkSync(){
+  const r = document.querySelector("#scanRoot [data-bscan=read]"); if(r && BULK.cam) r.disabled = !BULK.stream || BULK.adding;
+  const c = document.querySelector("#scanRoot [data-bscan=camera]"); if(c) c.hidden = !(BULK.cam && BULK.hidden && !BULK.stream);
+  const f = document.querySelector("#scanRoot [data-bscanfile]"); if(f) f.disabled = BULK.adding;
+}
+function bulkFull(){
+  if(BULK.rows.length < BS().MAX) return false;
+  toast(`A scan holds at most ${BS().MAX} cards. Add these first.`); return true;
+}
+function bulkCapture(){
+  const v = $("#bscanVideo"), f = $("#bscanFrame");
+  if(!BULK.open || BULK.adding || !v || !f || !v.videoWidth || !BULK.stream) return;
+  if(bulkFull()) return;
+  bulkQueue(scanGrabVideo(v, f, BULK));
+  BULK.auto?.shot();
+}
+async function bulkFile(file){
+  if(!BULK.open || BULK.adding || bulkFull()) return;
+  const gen = BULK.gen;
+  let grab;
+  try{ grab = await scanGrabFile(file, BULK); }
+  catch(_){ if(bulkLive(gen)()) bulkSay("That photo couldn't be opened. Try another."); return; }
+  if(!bulkLive(gen)() || BULK.adding || bulkFull()) return;
+  bulkQueue(grab);
+}
+function bulkQueue(grab){
+  const r = BS().row(rid());
+  BULK_GRABS.set(r.key, grab); BULK.rows = [...BULK.rows, r]; BULK.error = "";
+  bulkSay("Got it. Line up the next card.");
+  bulkRender();
+  document.querySelector(`#bscanList [data-bscanrow="${r.key}"]`)?.scrollIntoView({block:"nearest"});
+  void bulkPump();
+}
+/* The rows are worked on one at a time, in order: read, then searched, then (for a binder) its printings fetched. */
+const bulkNeeds = r => r.state==="reading" || r.state==="searching" || (bulkIsBinder() && r.state==="found" && !r.printings && !r.dfail);
+async function bulkPump(){
+  if(BULK.busy) return;
+  BULK.busy = true; const gen = BULK.gen, live = bulkLive(gen);
+  try{
+    for(;;){
+      if(!live()) return;
+      const row = BULK.rows.find(bulkNeeds); if(!row) return;
+      if(row.state==="reading") await bulkReadRow(row, live);
+      else if(row.state==="searching") await bulkSearchRow(row, live);
+      else await bulkDetails(row, live);
+      if(live()) bulkRender();
+    }
+  }finally{
+    if(gen===BULK.gen){ BULK.busy = false; if(BULK.open && !BULK.rows.some(bulkNeeds) && BULK.base) bulkSay(BULK.stream || !BULK.cam ? BULK.base : "The camera is off."); }
+  }
+}
+async function bulkReadRow(row, live){
+  const grab = BULK_GRABS.get(row.key);
+  let res = null;
+  bulkSay(`Reading card ${BULK.rows.indexOf(row) + 1}…`);
+  try{ res = grab ? await scanReadOne(grab, BULK, live, bulkSay) : null; }catch(_){ res = null; }
+  if(!live()) return;
+  BULK_GRABS.delete(row.key);
+  bulkNote();
+  const none = {read:"", lang:null, partial:true, box:"", queries:[]};
+  bulkUpd(row.key, r => res ? BS().afterRead(r, res.r, res.by, res.why) : {...BS().afterRead(r, none, "phone", ""), error:"Couldn't read this card. Type its number in the box."});
+}
+async function bulkSearchRow(row, live){
+  // The sets to look in, as chosen when the search starts.
+  const t = BULK.target;
+  const chosen = SCANSETS.chosen[FL.v];
+  const scope = BS().widened(row, window.BinderScanSets.param(chosen)) || (t.kind==="trade" && t.side==="mine") ? [] : chosen;
+  const ans = await bulkSearch(row, scope);
+  if(!live()) return;
+  const taken = row.state;
+  bulkUpd(row.key, r => {
+    if(r.state!==taken || r.queries!==row.queries) return r;
+    const next = BS().afterSearch(r, ans, undefined, scope.length>0);
+    if(next.state!=="none") return {...next, note:""};
+    if(BULK.target.kind==="trade" && BULK.target.side==="mine") return {...next, note:bulkMineNote(next.box)};
+    return {...next, note:scope.length ? `No match in ${window.BinderScanSets.where(scope)}. Check the box, or look in every set.` : ""};
+  });
+}
+async function bulkSearch(row, scope){
+  const t = BULK.target;
+  if(t.kind==="trade" && t.side==="mine") return window.BinderScan.firstAnswer(row.queries, async q => ({hits:bulkMine(q, row)}));
+  const lang = FL.v, sets = window.BinderScanSets.param(scope);
+  return window.BinderScan.firstAnswer(row.queries, q => window.ledgerApi.call("GET", "api/lookup/search?q=" + encodeURIComponent(q) + "&lang=" + lang + sets));
+}
+/* My cards for sale that match, for the trade's "I give" side: not the copies already in the trade, nor the ones other rows have taken. */
+/* My cards for sale, in order. */
+function bulkForSale(){
+  return S.cards.filter(c => owned(c) && window.BinderTrade.offered(c, c.binderId ? binderById(c.binderId) : null)).sort(window.BinderStack.order);
+}
+/* The ids of my cards already in the trade's "I give" side or taken by a scan row (other than `row`). */
+function bulkGone(row){
+  const t = trById(BULK.target.tradeId);
+  const gone = new Set((t?.mine.items || []).map(it => it.cardId).filter(Boolean));
+  BULK.rows.forEach(r => { if(r!==row && r.pick?.card) gone.add(r.pick.card.id); });
+  return gone;
+}
+function bulkMine(q, row){
+  const gone = bulkGone(row);
+  const mine = bulkForSale().filter(c => !gone.has(c.id));
+  return window.BinderSearch.search(mine, q, {limit:6, order:SORTS.loc, same:sameCopy});
+}
+function bulkMineNote(q){
+  const notSale = S.cards.filter(c => owned(c) && !window.BinderTrade.offered(c, c.binderId ? binderById(c.binderId) : null));
+  return window.BinderSearch.search(notSale, q, {limit:1, order:SORTS.loc, same:sameCopy}).length ? "You have it, but it isn't listed for sale." : "Not among your cards for sale.";
+}
+async function bulkDetails(row, live){
+  const id = row.pick?.id;
+  try{
+    const d = await window.ledgerApi.call("GET", "api/lookup/cards/" + encodeURIComponent(id) + "/details");
+    if(!live()) return;
+    bulkUpd(row.key, r => r.pick?.id===id ? {...r, card:d, printings:Array.isArray(d.printings) ? d.printings : [], pi:0} : r);
+  }catch(err){
+    if(!live()) return;
+    bulkUpd(row.key, r => ({...r, state:"failed", dfail:true, error:err.message || "The card database didn't answer."}));
+  }
+}
+/* A row's match as the list shows it. */
+function bulkInfo(h){
+  if(h.card){ const c = h.card, pic = shown(c); return {id:c.id, name:c.name || "Unnamed card", set:c.set || "", no:[c.setCode, c.number].filter(Boolean).join(" "), thumb:pic ? imgURL(pic) : ""}; }
+  return {id:h.id, name:h.name, set:h.set || "", no:cardNo(h), thumb:h.thumb || ""};
+}
+function bulkSpots(){
+  const b = bulkBinder(); if(!b) return null;
+  const per = isCase(b) ? null : pocketsOf(b);
+  if(per && !BULK.start) return null;
+  return BS().pockets(per, (p, s) => !!cardAt(b.id, p, s), BULK.start, BULK.rows.length);
+}
+const spotText = sp => sp.page ? `Page ${sp.page} · Pocket ${sp.slot}` : "";
+function bulkRow(r, i, spot){
+  const k = esc(r.key), dis = BULK.adding ? " disabled" : "";
+  let info = "", body = "";
+  const every = r.scoped && (r.state==="choose" || r.state==="none") ? `<button type="button" class="btn sm bscan-every" data-bscan="every" data-bscanrow="${k}"${dis}>Look in every set</button>` : "";
+  const hit = r.pick ? bulkInfo(r.pick) : null;
+  const pic = (r.card?.image) || hit?.thumb || "";
+  if(r.state==="reading" || r.state==="searching") body = `<span class="hint" role="status">${r.state==="reading" ? "Reading…" : `Looking for ${esc(r.box || r.queries[0] || "it")}…`}</span>`;
+  else if(r.state==="found" && hit){
+    const prs = r.printings || [];
+    info = `<b>${esc(hit.name)}</b><span class="mono">${esc([hit.set, hit.no].filter(Boolean).join(" · "))}</span>`;
+    if(bulkIsBinder()){
+      if(!r.printings) body = `<span class="hint" role="status">Getting its printings…</span>`;
+      else if(prs.length>1) body = `<label class="sr-only" for="bscanpr${i}">Printing of card ${i+1}</label><select id="bscanpr${i}" data-bscanpr="${k}"${dis}>${prs.map((p,j)=>`<option value="${j}"${j===r.pi?" selected":""}>${esc(p.label ? p.label[0].toUpperCase()+p.label.slice(1) : "Printing")}</option>`).join("")}</select>`;
+      if(r.printings && prs.length>1) body += `<span class="hint">A photo can't tell printings apart: change it if yours isn't this one.</span>`;
+      body += `<span class="bscan-spot">${spot ? (spot.page ? `→ ${esc(spotText(spot))}` : `→ ${esc(bulkBinder()?.name || "")}`) : ""}</span>`;
+    }
+    if(r.hits.length>1) body += `<button type="button" class="btn sm bscan-change" data-bscan="change" data-bscanrow="${k}" aria-label="Change the match for card ${i+1}"${dis}>Change</button>`;
+    if(BS().canCopy(r, bulkIsBinder())) body += `<button type="button" class="btn sm bscan-copy" data-bscancopy="${k}" aria-label="Add another copy of card ${i+1}"${dis}>+1 copy</button>`;
+    if(r.copy) body = `<span class="hint">Another copy</span>` + body;
+  }
+  else if(r.state==="choose") body = `<span class="hint">${esc(BS().chooseText(r))}</span><span class="bscan-hits">${r.hits.map((h,j)=>{ const x = bulkInfo(h); return `<button type="button" class="bscan-hit" data-bscanpick="${j}" data-bscanrow="${k}"${dis}>${x.thumb?`<img class="thumb" src="${esc(x.thumb)}" alt="" loading="lazy">`:`<span class="thumb"></span>`}<span><b>${esc(x.name)}</b><span class="mono">${esc([x.set, x.no].filter(Boolean).join(" · "))}</span></span></button>`; }).join("")}</span>${every}`;
+  else{
+    const msg = r.state==="failed" ? (r.error || "That didn't work.") : r.state==="unread" ? (r.error || window.BinderScan.scanNote({partial:true, why:r.why}) || "Couldn't read the card's number. Type it in the box.") : (r.note || "No card matches. Check the box and search again.");
+    body = `<span class="hint err" role="status">${esc(msg)}</span>`;
+    if(r.dfail) body += `<button type="button" class="btn sm" data-bscan="again" data-bscanrow="${k}"${dis}>Try again</button>`;
+    else body += `<span class="bscan-fix"><label class="sr-only" for="bscanq${i}">Search for card ${i+1}</label><input id="bscanq${i}" data-bscanq="${k}" value="${esc(r.box)}" autocomplete="off" spellcheck="false" enterkeyhint="search"${dis}><button type="button" class="btn sm" data-bscan="retype" data-bscanrow="${k}"${dis}>${r.state==="failed" ? "Try again" : "Search"}</button></span>`;
+    if(r.state==="none") body += every;
+  }
+  const lead = r.by && r.state!=="unread" ? `<span class="hint">${esc(window.BinderScan.readLead({by:r.by, why:r.why}))}${r.read ? `: ${esc(r.read)}` : ""}</span>` : "";
+  return `<li class="bscan-row bscan-${r.state}" data-bscanrow="${k}"><span class="bscan-no">${i+1}</span>${pic ? `<img class="thumb" src="${esc(pic)}" alt="">` : `<span class="thumb"></span>`}<div class="bscan-info">${info}${body}${lead}</div><button type="button" class="btn ghost sm bscan-x" data-bscandel="${k}" aria-label="Remove card ${i+1}"${dis}>✕</button></li>`;
+}
+/* +1 copy: the same card again right after this row (for "I give", another of my copies for sale). */
+function bulkCopy(key){
+  if(BULK.adding || bulkFull()) return;
+  const row = BULK.rows.find(r => r.key===key);
+  if(!row || !BS().canCopy(row, bulkIsBinder())) return;
+  let pick = null;
+  const t = BULK.target;
+  if(t.kind==="trade" && t.side==="mine"){
+    pick = BS().copyPick(bulkForSale(), row.pick.card, sameCopy, bulkGone(null));
+    if(!pick){ const m = BS().noCopyText(row.pick.card.name); bulkSay(m); toast(m); return; }
+  }
+  BULK.rows = BS().insertAfter(BULK.rows, key, BS().copyRow(row, rid(), pick));
+  BULK.error = "";
+  bulkRender();
+  document.querySelector(`#bscanList [data-bscancopy="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
+}
+/* The list and the footer are drawn again; the camera never is. What's typed in a row's box is kept. */
+function bulkRender(){
+  const list = $("#bscanList"); if(!list) return;
+  const ae = document.activeElement, typing = ae?.dataset?.bscanq ? {key:ae.dataset.bscanq, s:ae.selectionStart, e:ae.selectionEnd} : null;
+  const spots = bulkSpots();
+  list.innerHTML = BULK.rows.map((r, i) => bulkRow(r, i, spots ? spots[i] : null)).join("");
+  if(typing){ const el = list.querySelector(`[data-bscanq="${CSS.escape(typing.key)}"]`); if(el){ el.focus(); try{ el.setSelectionRange(typing.s, typing.e); }catch(_){} } }
+  const bad = bulkIsBinder() && !isCase(bulkBinder()) && !BULK.start;
+  const e = $("#bscanStartErr"); if(e) e.hidden = !bad;
+  const c = BS().counts(BULK.rows), binder = bulkIsBinder();
+  $("#bscanCount").textContent = BULK.error || BS().statusText(c);
+  const add = document.querySelector("#scanRoot [data-bscan=add]");
+  add.textContent = BULK.rows.length ? BS().addLabel(BULK.rows.length, bulkWhere()) : "Add cards";
+  add.disabled = BULK.adding || bad || !BS().allReady(BULK.rows, binder);
+  document.querySelectorAll("#scanRoot [data-bscan=close]").forEach(x => { x.disabled = BULK.adding; });
+  bulkSync();
+}
+function bulkStartFromFields(){
+  const b = bulkBinder(); if(!b || isCase(b)) return;
+  BULK.start = BS().startPocket($("#bscanPage")?.value, $("#bscanSlot")?.value, pocketsOf(b));
+  bulkRender();
+}
+function bulkRetype(key){
+  const row = BULK.rows.find(r => r.key===key); if(!row) return;
+  const box = document.querySelector(`#bscanList [data-bscanq="${CSS.escape(key)}"]`), text = box ? box.value : row.box;
+  const next = BS().retype(row, text);
+  if(next===row){ box?.focus(); return; }
+  bulkUpd(key, () => ({...next, note:"", dfail:false}));
+  bulkRender(); void bulkPump();
+}
+function bulkChoose(key, i){
+  const row = BULK.rows.find(r => r.key===key); if(!row) return;
+  const next = BS().choose(row, i); if(next===row) return;
+  if(BULK.target.kind==="trade" && BULK.target.side==="mine" && BULK.rows.some(r => r!==row && r.pick?.card && r.pick.card.id===next.pick.card.id)) return toast("Another card in this scan already takes that copy.");
+  bulkUpd(key, () => next);
+  bulkRender(); void bulkPump();
+}
+function bulkRemove(key){
+  if(BULK.adding) return;
+  const i = BULK.rows.findIndex(r => r.key===key); if(i<0) return;
+  BULK.rows = BULK.rows.filter(r => r.key!==key); BULK_GRABS.delete(key);
+  bulkRender();
+  (document.querySelectorAll("#bscanList .bscan-x")[Math.min(i, BULK.rows.length-1)] || document.querySelector("#scanRoot [data-bscan=read]"))?.focus();
+}
+async function bulkAdd(){
+  if(BULK.adding) return;
+  const binder = bulkIsBinder();
+  if(binder && !canEdit()) return toast("You have view-only access.");
+  if(!BS().allReady(BULK.rows, binder)) return;
+  if(binder) return bulkAddBinder();
+  return bulkAddTrade();
+}
+async function bulkAddBinder(){
+  const b = bulkBinder(); if(!b) return toast("That binder isn't here any more.");
+  if(unsaved()) return toast("Save or discard the card you're editing first.");
+  const spots = bulkSpots(); if(!spots) return;
+  const rows = BULK.rows.slice(), gen = BULK.gen;
+  BULK.adding = true; BULK.error = ""; bulkRender();
+  let done = 0, firstId = null;
+  for(let i=0; i<rows.length; i++){
+    const row = rows[i], sp = spots[i], id = rid(), p = row.card.printings[row.pi];
+    const ok = await guard(() => S.db.collection("cards").doc(id).set(window.BinderLookup.binderCard(row.card, p, {binderId:b.id, page:sp.page, slot:sp.slot}, newCardOwner(b.id), nowISO(), window.BinderLanguage.label(row.card.id))));
+    if(!ok) break;
+    if(BULK.gen!==gen) break;
+    if(!firstId) firstId = id;
+    done++;
+    if(BULK.gen===gen) BULK.rows = BULK.rows.filter(r => r.key!==row.key);
+  }
+  if(BULK.gen!==gen) return;
+  BULK.adding = false;
+  if(done<rows.length){
+    BULK.error = BS().partialText(done);
+    return bulkRender();
+  }
+  bulkClose(false);
+  if(firstId) showCard(firstId);
+  toast(BS().addedText(done, b.name, isCase(b) ? "" : spotText(spots[0])));
+}
+function bulkAddTrade(){
+  const {side, tradeId} = BULK.target, t = trById(tradeId);
+  if(!t || !$("#tr_card")){ BULK.error = "That trade was closed."; toast("That trade was closed."); return bulkRender(); }
+  if(TRADES.active!==t.id) trSwitch(t.id);
+  const max = window.BinderTrades.MAX_SIDE_CARDS;
+  const sp = BS().tradeSplit(BULK.rows, TR[side].items.length, max, row => side==="mine" && TR.mine.items.some(it => it.cardId===row.pick.card.id));
+  for(const row of sp.add){
+    if(side==="mine") trAddCard(row.pick.card.id, {focus:false}); else trAddLooked(row.pick, {focus:false});
+  }
+  BULK.rows = sp.left;
+  const text = BS().tradeText(sp.add.length, sp.left.length, TR_NAME[side], sp.why, max);
+  if(sp.left.length){ BULK.error = text; return bulkRender(); }
+  bulkClose(false);
+  toast(text);
+}
+function bulkClose(ask=true){
+  if(!BULK.open || (ask && BULK.adding)) return;
+  if(ask && BULK.rows.length && !confirm(`Discard ${BULK.rows.length} scanned ${BULK.rows.length===1 ? "card" : "cards"}?`)) return;
+  bulkStopCamera();
+  BULK.open = false; BULK.gen++; BULK.busy = false; BULK.rows = []; BULK.adding = false; BULK_GRABS.clear();
+  if(scanSayTo?.st===BULK) scanSayTo = null;
+  scanDropWorker();
+  $("#scanRoot").innerHTML = ""; document.documentElement.style.overflow = FIND.open ? "hidden" : "";
+  const b = BULK.back; BULK.back = null;
+  if(b && document.contains(b)) try{ b.focus({preventScroll:true}); }catch(_){}
+}
+$("#scanRoot").addEventListener("click", e => {
+  e.stopPropagation();
+  const x = e.target.closest("[data-bscandel]"); if(x) return bulkRemove(x.dataset.bscandel);
+  const cp = e.target.closest("[data-bscancopy]"); if(cp) return bulkCopy(cp.dataset.bscancopy);
+  const pk = e.target.closest("[data-bscanpick]"); if(pk) return bulkChoose(pk.dataset.bscanrow, +pk.dataset.bscanpick);
+  const sa = e.target.closest("[data-bscanset-add]"); if(sa) return bulkSetsAdd(sa.dataset.bscansetAdd);
+  const sd = e.target.closest("[data-bscanset-del]"); if(sd) return bulkSetsRemove(sd.dataset.bscansetDel);
+  const fl = e.target.closest("[data-flang]"); if(fl) return setFindLang(fl.dataset.flang);
+  const a = e.target.closest("[data-bscan]"); if(!a) return;
+  const k = a.dataset.bscan;
+  if(k==="close") return bulkClose();
+  if(k==="read") return bulkCapture();
+  if(k==="add") return void bulkAdd();
+  if(k==="retype") return bulkRetype(a.dataset.bscanrow);
+  if(k==="again"){ bulkUpd(a.dataset.bscanrow, r => ({...r, state:"found", dfail:false, error:""})); bulkRender(); return void bulkPump(); }
+  if(k==="camera"){ BULK.hidden = false; return void bulkCamera(BULK.gen); }
+  if(k==="change" || k==="every"){
+    if(BULK.adding) return;
+    bulkUpd(a.dataset.bscanrow, r => k==="every" ? {...BS().widen(r, window.BinderScanSets.param(SCANSETS.chosen[FL.v])), note:""} : BS().reopen(r));
+    bulkRender(); return void bulkPump();
+  }
+});
+/* The Sets box opens its results as it's focused or typed in; Enter takes the first, Escape or leaving the block closes them. */
+$("#scanRoot").addEventListener("focusin", e => {
+  if(e.target.id!=="bscanSetQ") return;
+  SCANSETS.open = true; bulkSetsRender(); void bulkSetsLoad();
+});
+$("#scanRoot").addEventListener("focusout", e => {
+  const block = e.target.closest?.("#bscanSets");
+  if(block && !block.contains(e.relatedTarget)) bulkSetsOpen(false);
+});
+/* Pressing a result keeps the box focused, so the results are still there for the tap. */
+$("#scanRoot").addEventListener("pointerdown", e => { if(e.target.closest("[data-bscanset-add]")) e.preventDefault(); });
+$("#scanRoot").addEventListener("change", e => {
+  if(e.target.matches("[data-scanauto]")) return autoSwitched(e.target, BULK, "#bscanFrame", "#bscanView", bulkLineup, bulkSay);
+  if(e.target.matches("[data-bscanfile]")){ const f = e.target.files && e.target.files[0]; try{ e.target.value = ""; }catch(_){} if(f) void bulkFile(f); return; }
+  if(e.target.matches("[data-bscanpr]")){ bulkUpd(e.target.dataset.bscanpr, r => ({...r, pi:+e.target.value})); return; }
+});
+$("#scanRoot").addEventListener("input", e => {
+  if(e.target.id==="bscanPage" || e.target.id==="bscanSlot") return bulkStartFromFields();
+  if(e.target.matches("[data-bscanq]")) bulkUpd(e.target.dataset.bscanq, r => ({...r, box:e.target.value}));
+  if(e.target.id==="bscanSetQ"){ SCANSETS.open = true; bulkSetsRender(); }
+});
+$("#scanRoot").addEventListener("keydown", e => {
+  if(e.target.closest?.("#bscanSets") && e.key==="Escape" && SCANSETS.open){ e.preventDefault(); e.stopPropagation(); $("#bscanSetQ")?.focus(); bulkSetsOpen(false); return; }
+  if(e.key==="Enter" && e.target.id==="bscanSetQ"){ e.preventDefault(); const first = bulkSetsFound()[0]; if(SCANSETS.open && first) bulkSetsAdd(first.id); return; }
+  if(e.key==="Enter" && e.target.matches("[data-bscanq]")){ e.preventDefault(); bulkRetype(e.target.dataset.bscanq); }
+});
+/* Hidden pages turn the camera off (the rows stay); Turn the camera on brings it back. */
+document.addEventListener("visibilitychange", () => {
+  if(document.hidden && BULK.open && BULK.stream){ bulkStopCamera(); BULK.hidden = true; BULK.base = "The camera is off. Tap Turn the camera on to scan more."; bulkSay(BULK.base); bulkSync(); }
+});
+
+/* The binder chooser: a choice re-renders the button; prices arriving while it has focus wait until it's left. */
+$("#findRoot").addEventListener("change", e => {
+  if(e.target.matches("[data-scanauto]")) return autoSwitched(e.target, SCAN, "#scanFrame", "#findScan .scan-view", scanLineup, scanSay);
+  if(e.target.matches("[data-scanfile]")){ const f = e.target.files && e.target.files[0]; try{ e.target.value = ""; }catch(_){} if(f) void scanFile(f); return; }
+  if(e.target.id!=="lk_bin" || !FIND.look) return;
+  FIND.look.addTo = e.target.value; FIND.look.held = false; findRender(); $("#lk_bin")?.focus();
+});
+const holdKindOf = el => window.BinderLookup.holdKind(el?.id, el?.dataset?.find);
+$("#findRoot").addEventListener("focusout", e => {
+  const look = FIND.look;
+  if(!look?.held) return;
+  const from = holdKindOf(e.target);
+  if(from==="other") return;
+  // Chooser to Add (or to nothing, as a tap on Add is on iOS) keeps the wait: a re-render would swallow the tap. The next click elsewhere, or leaving Add, shows what arrived.
+  if(window.BinderLookup.keepAfterBlur(from, e.relatedTarget ? holdKindOf(e.relatedTarget) : "none")) return;
+  look.held = false;
+  setTimeout(() => lookRefresh(look), 0);
+});
 $("#findRoot").addEventListener("keydown", e => { if(e.key==="Enter" && e.target.id==="lw_buy"){ e.preventDefault(); void lookWatch(); } });
 /* Any card → Watch price: the card (in the printing chosen) goes on the watchlist, watched to buy */
 async function lookWatch(){
@@ -4263,7 +5870,7 @@ async function lookWatch(){
   const buy = W.parsePrice($("#lw_buy")?.value);
   if(buy==null || Number.isNaN(buy)){ toast("Type the price you'd buy it at, like 5 or 4.50."); $("#lw_buy")?.focus(); return; }
   if(unsaved()) return toast("Save or discard the card you're editing first.");
-  const fields = {...window.BinderLookup.draftFields(c, c.printings[L.pi]), language:"English", condition:"Near Mint", grader:"Raw"};
+  const fields = {...window.BinderLookup.draftFields(c, c.printings[L.pi]), language:window.BinderLanguage.label(c.id), condition:"Near Mint", grader:"Raw"};
   const id = rid();
   if(!(await guard(() => S.db.collection("cards").doc(id).set(W.watchlistCard(fields, buy, nowISO()))))) return;
   closeFind(false);
@@ -4300,7 +5907,7 @@ function closePricing(){ PV.open = false; PV.hover = null; pvSave(); render(); }
 /* everything the view shows, for the current scope, range and filters */
 function pvData(){
   if(PV.scope!=="all" && PV.scope!=="__loose" && !binderById(PV.scope)) PV.scope = "all";
-  const base = PV.scope==="all" ? ledgerCards() : PV.scope==="__loose" ? looseCards() : cardsIn(PV.scope);
+  const base = PV.scope==="all" ? binderCards() : PV.scope==="__loose" ? looseCards() : cardsIn(PV.scope);
   const P = window.BinderPortfolio;
   const cards = base.filter(owned).filter(c => window.BinderFilter.match(c, PV.filt, valueOf(c)));
   const items = cards.map(c => ({card:c, hist:P.history(c, pvValue)}));
@@ -4477,7 +6084,7 @@ const SV_STATUSES = STATUSES.filter(([k]) => k==="sold" || k==="traded");
 const SV_GROUPS = [["card","Cards"],["occasion","Occasions"],["where","Where"],["set","Sets"],["binder","Binders"],["owner","Owners"],["month","Months"]];
 const SV_SORTS = [["latest","Latest"],["sold","Highest sale"],["profit","Most profit"],["loss","Biggest loss"],["margin","Best margin"],["cards","Most cards"]];
 /* the binder a card was sold from: where a quick sell took it from, or where it still is */
-const svFrom = x => (x.sale.quick ? x.sale.from?.binderId : x.card.binderId) || null;
+const svFrom = x => x.sale.from?.binderId || x.card.binderId || null;
 const SV_KEYS = {
   ...window.BinderSelling.KEYS,
   set: x => window.BinderFilter.setOf(x.card) || "No set",
@@ -4785,7 +6392,7 @@ if(!Array.isArray(TB.saved)) TB.saved = [];
 const tbSave = () => store.set("table", Object.fromEntries(TB_KEEP.map(k=>[k, TB[k]])));
 const BACK_TABLE = BACK.layer("table", () => { if(TB.open) closeTable(); });
 const tbCtx = {
-  options:{language:LANGS, condition:CONDITIONS, grader:GRADERS, status:STATUSES, owner:OWNERS},
+  options:{language:LANGS, condition:CONDITIONS, grader:GRADERS, status:STATUSES, owner:OWNERS, sealedType:window.BinderSealed.TYPES.map(t=>[t.value, t.label])},
   location: locShort, binder: c => binderById(c.binderId)?.name || "Not in a binder", locKey: SORTS.loc,
   value: valueOf, paid: paidOf, money,
   picture: c => !shown(c) ? "No picture" : shown(c)===c.officialImageId ? "Official image" : "Your photo",
@@ -4796,7 +6403,7 @@ const tbCtx = {
     return {group:"No match yet", text:"No match yet"}; }
 };
 /* column widths in px; the name column stays in place while scrolling sideways */
-const TB_W = {name:190, set:170, setCode:90, number:100, rarity:150, variant:140, language:130, condition:145, grader:100, grade:70, artist:150, status:140, owner:100, placeholder:96, notes:280, location:150, released:100, picture:56, value:96, paid:96, match:240};
+const TB_W = {sealedType:140, name:190, set:170, setCode:90, number:100, rarity:150, variant:140, language:130, condition:145, grader:100, grade:70, artist:150, status:140, owner:100, placeholder:96, notes:280, location:150, released:100, picture:56, value:96, paid:96, match:240};
 const tbW = k => k==="name" && window.matchMedia?.("(max-width:640px)").matches ? 150 : TB_W[k] || 120;
 const tbRO = () => !S.db || S.me?.user?.role==="viewer";
 const tbCols = () => TBL.visible(TB.cols);
@@ -4822,14 +6429,14 @@ const tbMatch = c => TBL.matches(c, TB.filt, tbCtx) && (!tbExprOn() || EXPR.test
 const tbLevels = () => TBL.levels(TB.sort);
 /* which cards show, in order */
 function tbApply(){
-  const list = ledgerCards().filter(tbMatch);
+  const list = binderCards().filter(tbMatch);
   TB.rows = TBL.sort(list, TB.sort, tbCtx).map(c=>c.id);
-  TB.known = new Set(ledgerCards().map(c=>c.id));
+  TB.known = new Set(binderCards().map(c=>c.id));
 }
 /* after a change: keep the rows (cards edited out of the filters stay until the filters change),
    drop deleted cards and add new ones that match */
 function tbKeepRows(){
-  const cards = ledgerCards(), ids = new Set(cards.map(c=>c.id));
+  const cards = binderCards(), ids = new Set(cards.map(c=>c.id));
   TB.rows = TB.rows.filter(id => ids.has(id));
   for(const c of cards) if(!TB.known.has(c.id) && tbMatch(c)) TB.rows.push(c.id);
   TB.known = ids;
@@ -4837,7 +6444,10 @@ function tbKeepRows(){
 
 function tbCell(c, col, ro){
   const v = TBL.raw(c, col, tbCtx), k = col.k, cls = `tk-${k}${col.mono?" mono":""}`;
+  // A card-only column for a sealed item (or the sealed type of a card) has nothing to show or edit.
+  if(!TBL.applies(c, col)) return `<td class="${cls} tro"><span class="hint">—</span></td>`;
   const a = `id="${tbCellId(c.id,k)}" data-tid="${esc(c.id)}" data-tk="${k}" aria-label="${esc(col.h)}: ${esc(c.name||"Unnamed card")}"`;
+  if(TBL.locked(c, col)) return `<td class="${cls} tro" title="Set when it was added (its TCGplayer catalog)">${esc(TBL.label(col, v, tbCtx))}</td>`;
   if(col.edit==="select"){
     const list = tbCtx.options[k], known = list.some(o => String(Array.isArray(o)?o[0]:o)===String(v));
     return `<td class="${cls}"><select ${a} ${ro?"disabled":""}>${known?"":`<option value="${esc(v)}" selected>${esc(v)}</option>`}${opt(list, v)}</select></td>`;
@@ -4879,13 +6489,13 @@ function tbHead(cols){
 }
 function tbLists(){
   const uniq = a => [...new Set(a.map(x=>String(x??"").trim()).filter(Boolean))].sort((x,y)=>x.localeCompare(y));
-  const from = k => k==="rarity" ? uniq([...RARITIES, ...ledgerCards().map(c=>c.rarity)]) : uniq(ledgerCards().map(c=>c[k]));
+  const from = k => k==="rarity" ? uniq([...RARITIES, ...binderCards().map(c=>c.rarity)]) : uniq(binderCards().map(c=>c[k]));
   return TBL.COLUMNS.filter(c=>c.suggest).map(c => `<datalist id="tdl_${c.k}">${from(c.k).map(v=>`<option value="${esc(v)}">`).join("")}</datalist>`).join("")
     + `<datalist id="tdl__blank"><option value="${TBL.BLANK}"><option value="${TBL.FILLED}"></datalist>`;
 }
 function tbCount(){
   const n = TBL.count(TB.filt), x = tbExprOn(), el = $("#tblCount"), clr = $("#tblClear");
-  const nAll = ledgerCards().length;
+  const nAll = binderCards().length;
   if(el) el.textContent = `${TB.rows.length} of ${nAll} card${nAll===1?"":"s"}${n?` · ${n} filter${n===1?"":"s"}`:""}${x?" · expression":""}`;
   if(clr) clr.disabled = !n && !x;
   const xb = $("#tblExprBtn"); if(xb) xb.classList.toggle("on", x);
@@ -4933,7 +6543,7 @@ function tbSortClick(t){
 /* a dropdown filter's list: tick any number of values, or turn it around to none of them */
 function tbPopHTML(){
   const k = TB.pop.k, col = TBL.BY[k], f = TBL.filterOf(col, TB.filt[k]) || {in:[], not:false};
-  const ch = TBL.choices(ledgerCards(), col, tbCtx);
+  const ch = TBL.choices(binderCards(), col, tbCtx);
   const list = [...ch, ...f.in.filter(v => !ch.some(x=>x.v===v)).map(v => ({v, label: tbPickText(col, {in:[v]}), n:0}))];
   const q = TBL.norm(TB.pop.q || "");
   return `<div class="tfpop" id="tfPop" role="dialog" aria-label="Filter ${esc(col.h)}">
@@ -5028,18 +6638,18 @@ function tbExprPane(){
 function tbxStatus(){
   const st = $("#tbxStatus"); if(!st) return;
   const x = EXPR.editState(TB.expr.text, TB.expr.applied), e = x.error, err = $("#tbxErr");
-  const nAll = ledgerCards().length, of = n => `${n} of ${nAll} card${nAll===1?"":"s"}`;
+  const nAll = binderCards().length, of = n => `${n} of ${nAll} card${nAll===1?"":"s"}`;
   if(e){
     const t = TB.expr.text.trim(), a = Math.min(e.at, t.length), b = Math.max(a + 1, Math.min(e.end, t.length));
     err.hidden = false;
     err.innerHTML = `<code>${esc(t.slice(0, a))}<mark>${esc(t.slice(a, b) || " ")}</mark>${esc(t.slice(b))}</code><span>${esc(e.error)}</span>`;
   } else { err.hidden = true; err.innerHTML = ""; }
   if(x.dirty){
-    const ast = e ? null : EXPR.parse(TB.expr.text).ast, n = ast ? ledgerCards().filter(c => EXPR.test(ast, c, tbCtx)).length : nAll;
+    const ast = e ? null : EXPR.parse(TB.expr.text).ast, n = ast ? binderCards().filter(c => EXPR.test(ast, c, tbCtx)).length : nAll;
     st.className = "tbx-status hint " + (e ? "err" : "pending");
     st.textContent = e ? "Not applied: fix the mistake to apply it." : !ast ? "Not applied yet: Apply to stop filtering with an expression." : `Not applied yet: ${of(n)} would match. Apply, or press Enter.`;
   } else {
-    const n = TB.ast ? ledgerCards().filter(c => EXPR.test(TB.ast, c, tbCtx)).length : 0;
+    const n = TB.ast ? binderCards().filter(c => EXPR.test(TB.ast, c, tbCtx)).length : 0;
     st.className = "tbx-status hint" + (tbExprOn() ? " ok" : "");
     st.textContent = !TB.ast ? "Type an expression, or add conditions below, then Apply." : `${TB.expr.on ? "" : "Off · "}${of(n)} match${n===1?"es":""} it`;
   }
@@ -5051,7 +6661,7 @@ function tbxStatus(){
 /* the suggestions for where the caret is */
 function tbxSuggest(){
   const ta = $("#tbxText"), box = $("#tbxSug"); if(!ta || !box) return;
-  const r = EXPR.suggest(ta.value, ta.selectionStart, ledgerCards(), tbCtx);
+  const r = EXPR.suggest(ta.value, ta.selectionStart, binderCards(), tbCtx);
   TB.sug = r;
   box.innerHTML = r.items.map((x, i) => `<button type="button" class="tbxs${r.kind==="op"||r.kind==="join"?" mono":""}" data-tbxs="${i}" title="${esc(x.hint ? `${x.label}: ${x.hint}` : x.label)}">${esc(x.label)}${x.hint && r.kind!=="value" ? ` <small>${esc(x.hint)}</small>` : ""}</button>`).join("");
 }
@@ -5063,7 +6673,7 @@ function tbxBuildOps(){
   const k = $("#tbxF").value, o = $("#tbxO"), cur = o.value;
   o.innerHTML = EXPR.opsFor(k).map(x => `<option value="${esc(x.v)}">${esc(x.hint)} (${esc(x.v.replace(/ \($/, ""))})</option>`).join("");
   if([...o.options].some(x=>x.value===cur)) o.value = cur;
-  $("#tbxVals").innerHTML = EXPR.values(ledgerCards(), k, tbCtx).slice(0, 200).map(x=>`<option value="${esc(x.v)}">${esc(x.label)} (${x.n})</option>`).join("");
+  $("#tbxVals").innerHTML = EXPR.values(binderCards(), k, tbCtx).slice(0, 200).map(x=>`<option value="${esc(x.v)}">${esc(x.label)} (${x.n})</option>`).join("");
   tbxBuildVal();
 }
 function tbxBuildVal(){
@@ -5233,7 +6843,7 @@ function tbDraw(rebuild){
 /* save one cell */
 async function tbCommit(el){
   const id = el.dataset.tid, col = TBL.BY[el.dataset.tk], c = S.cards.find(x=>x.id===id);
-  if(!c || !col?.edit || tbRO()) return;
+  if(!c || !col?.edit || tbRO() || !TBL.applies(c, col) || TBL.locked(c, col)) return;
   const put = cur => { if(col.edit==="bool") el.checked = !!cur[col.k]; else el.value = String(TBL.raw(cur, col, tbCtx) ?? ""); };
   const r = TBL.parse(col, col.edit==="bool" ? el.checked : el.value, tbCtx);
   if(r.error){ toast(r.error); put(c); return; }
@@ -5352,14 +6962,15 @@ async function boot(){
     window.claude?.use?.("db") ?? null, window.claude?.use?.("assets") ?? null, window.claude?.use?.("downloads") ?? null
   ].map(p => Promise.resolve(p).catch(()=>null)));
   S.db=db; S.assets=assets; S.downloads=downloads;
-  window.ledgerApi?.call("GET","api/auth/me").then(r=>{ S.me=r; renderBanner(); watchProblems(); }, ()=>{});
+  window.ledgerApi?.call("GET","api/auth/me").then(r=>{ S.me=r; renderBanner(); watchProblems(); trStart(); }, ()=>{});
   if(!db){ S.mode="nodb"; pickDefaults(); render(); return; }
-  const done = () => { if(got.b && got.c && S.mode==="loading"){ S.mode="ready"; } pickDefaults(); render(); };
+  const done = () => { if(got.b && got.c && S.mode==="loading"){ S.mode="ready"; } pickDefaults(); render(); trStart(); };
   const onErr = e => { console.error(e); if(e?.code==="revoked"||e?.code==="not_granted"){ S.mode="nodb"; render(); } };
   db.collection("binders").onSnapshot(s => { S.binders = s.docs.map(d=>({id:d.id, ...d.data()})); got.b=true; done(); }, onErr);
-  db.collection("cards").onSnapshot(s => { S.cards = s.docs.map(d=>({id:d.id, ...d.data()})); got.c=true; if(S.sel && S.sel!=="__new" && !S.cards.some(c=>c.id===S.sel)) { S.sel=null; } done(); if($("#chkCard")) renderChecks(); }, onErr);
+  db.collection("cards").onSnapshot(s => { S.cards = s.docs.map(d=>({id:d.id, ...d.data()})); got.c=true; trPrune(); if(S.sel && S.sel!=="__new" && !S.cards.some(c=>c.id===S.sel)) { S.sel=null; } done(); if($("#chkCard")) renderChecks(); }, onErr);
   db.doc("settings/main").onSnapshot(s => { if(s.exists) S.settings = {...S.settings, ...s.data()}; if(S.mode==="ready") render(); }, onErr);
   db.doc("settings/details").onSnapshot(s => { S.detailsRun = s.exists ? s.data() : {}; const sd=$("#sDetails"); if(sd) sd.outerHTML = detailsSettingsHTML(); const ua=$("#sUpdateAll"); if(ua) ua.outerHTML = updateAllHTML(); }, onErr);
+  loadRounding(); document.addEventListener("visibilitychange", () => { if(document.visibilityState==="visible") loadRounding(); });
   db.doc("settings/pricing").onSnapshot(s => { S.pricing = s.exists ? s.data() : {}; if(S.mode==="ready"){ renderBanner(); renderStats(); const sp=$("#sPricing"); if(sp){ sp.outerHTML = pricingSettingsHTML(); scrollRunLog($("#sPricing")); } const ua=$("#sUpdateAll"); if(ua) ua.outerHTML = updateAllHTML(); } }, onErr);
 }
 boot();

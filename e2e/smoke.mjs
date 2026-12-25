@@ -1,8 +1,8 @@
 // Browser smoke test. Start the app on an empty data directory first:
 //   DATA_DIR=$(mktemp -d) AUTH=off PRICE_UPDATES=off npm start
 //   BASE_URL=http://localhost:4100/ npm run test:e2e
-// It creates a binder and cards, prices, moves and sells one, finds it with Find, checks live
-// updates between two tabs, the Pricing and Selling views, a backup download, a display case (the
+// It creates a binder and cards, prices, moves and sells one, finds it with Find ("/" opens Any card; it switches to Your cards), checks live
+// updates between two tabs, the Pricing and Selling views, open trades as tabs (kept on the server), a backup download, a display case (the
 // card moved in and back out), editing in the Table, the phone layout, and a guest from the QR
 // code looking through the cards listed for sale on a phone.
 import { chromium } from 'playwright';
@@ -57,6 +57,22 @@ try {
   const img = await page.request.get(new URL(src, BASE).href);
   if (!img.ok()) fail('photo not served');
 
+  // Add a price, My sale: recorded like Quick sell, with an Undo.
+  await page.locator('#n_type').selectOption('mysale');
+  await page.locator('#n_amount').fill('25');
+  await page.getByRole('button', { name: 'Add entry' }).click();
+  await page.getByText(/Sold Charizard ex for \$25\.00/).waitFor();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByText(/back in Trade binder/).waitFor();
+
+  // Choosing Sold in the editor opens Quick sell instead of just setting the status.
+  await page.locator('[data-card]').filter({ hasText: 'Charizard ex' }).first().click();
+  await page.locator('#f_status').selectOption('sold');
+  await page.locator('#qs_go').waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-card]').filter({ hasText: 'Charizard ex' }).first().click();
+
   // Quick sell.
   await page.locator('#btnQuickSell').click();
   await page.locator('[data-qsamt]').fill('30');
@@ -72,6 +88,8 @@ try {
   // Find it by set code and number: Show in binder highlights its pocket; Full screen opens the viewer.
   await page.getByRole('tab', { name: /Sales/ }).click();
   await page.keyboard.press('/');
+  await page.locator('[data-find="mode"][data-mode="any"][aria-pressed="true"]').waitFor(); // "/" opens Any card (AB#581)
+  await page.locator('[data-find="mode"][data-mode="mine"]').click();
   await page.locator('#findQ').fill('obf 125');
   await page.locator('.find-item').filter({ hasText: 'Charizard ex' }).waitFor();
   await page.getByRole('button', { name: 'Show in binder', exact: true }).click();
@@ -118,6 +136,8 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('.casegrid [data-card]').filter({ hasText: 'Charizard ex' }).waitFor();
   await page.keyboard.press('/');
+  await page.locator('[data-find="mode"][data-mode="any"][aria-pressed="true"]').waitFor(); // "/" opens Any card (AB#581)
+  await page.locator('[data-find="mode"][data-mode="mine"]').click();
   await page.locator('#findQ').fill('charizard');
   await page.getByRole('button', { name: 'Show in case', exact: true }).click();
   await page.locator('.casegrid .pocket.found').filter({ hasText: 'Charizard ex' }).waitFor();
@@ -239,6 +259,93 @@ try {
   const svOverflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (svOverflow > 1) fail(`phone Selling view scrolls sideways by ${svOverflow}px`);
 
+  // Open trades: two at once as tabs, kept on the server (they survive a reload), and the same on a phone.
+  await page.locator('#btnTrade').click();
+  await page.locator('#tr_card').waitFor();
+  await page.locator('#tr_customer').fill('Ash');
+  await page.locator('[data-tradd="dealer"]').click();
+  await page.locator('[data-trf="name"]').first().fill('Pikachu');
+  await page.locator('#tr_new').click();
+  await page.locator('[data-tradd="mine"]').click();
+  await page.locator('[data-trf="name"]').first().fill('Raichu');
+  await page.getByRole('tab', { name: /Ash/ }).waitFor();
+  await page.getByRole('tab', { name: /Trade 2/ }).waitFor();
+  await page.getByRole('tab', { name: /Ash/ }).click();
+  if ((await page.locator('[data-trf="name"]').first().inputValue()) !== 'Pikachu') fail("Ash's trade lost its card when switching tabs");
+  await page.locator('#tr_status', { hasText: 'Saved' }).waitFor();
+  await page.reload();
+  await page.locator('#btnTrade').click();
+  await page.getByRole('tab', { name: /Ash/ }).waitFor();
+  await page.getByRole('tab', { name: /Trade 2/ }).waitFor();
+  await page.getByRole('tab', { name: /Trade 2/ }).click();
+  page.once('dialog', (d) => d.accept()); // it has a card, so discarding it asks first
+  await page.locator('#tr_clear').click();
+  await page.getByRole('tab', { name: /Trade 2/ }).waitFor({ state: 'detached' });
+  // A trade kept unsaved before a reload is sent once the page is up, without the dialog being opened.
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    const m = JSON.parse(localStorage.getItem('bl:trades'));
+    const ash = m.trades.find((t) => t.customer === 'Ash');
+    m.trades.push({ ...ash, id: 'e2e-offline', n: 9, customer: 'Offline', version: 0 });
+    m.pending = [...(m.pending || []), 'e2e-offline'];
+    localStorage.setItem('bl:trades', JSON.stringify(m));
+  });
+  await page.reload();
+  await page.waitForFunction(async () => (await (await fetch('api/open-trades')).json()).trades.some((t) => t.id === 'e2e-offline'), null, { timeout: 15000 });
+  await page.locator('#btnTrade').click();
+  await page.getByRole('tab', { name: /Offline/ }).waitFor();
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('tab', { name: /Offline/ }).click();
+  await page.locator('#tr_clear').click();
+  await page.getByRole('tab', { name: /Offline/ }).waitFor({ state: 'detached' });
+  // A card of mine sold meanwhile (here a change from elsewhere) leaves the open trade without reopening the dialog.
+  const hidden = { name: 'Trade shelf', pockets: 9 };
+  if (!(await page.request.put(new URL('api/docs/binders/e2e-trade', BASE).href, { data: hidden })).ok()) fail('making the trade binder');
+  const bulb = { binderId: 'e2e-trade', page: 1, slot: 1, name: 'Bulbasaur', set: 'Base Set', number: '44/102', condition: 'Near Mint', status: 'listed' };
+  if (!(await page.request.put(new URL('api/docs/cards/e2e-bulb', BASE).href, { data: bulb })).ok()) fail('adding a card to give');
+  await page.locator('[data-trq="mine"]').fill('Bulbasaur');
+  await page.locator('[data-trpick]').first().waitFor();
+  // hiding the binder from guests takes its cards out of the next search
+  if (!(await page.request.put(new URL('api/docs/binders/e2e-trade', BASE).href, { data: { ...hidden, hiddenFromGuests: true } })).ok()) fail('hiding the trade binder');
+  await page.locator('[data-trq="mine"]').fill('Bulbasau');
+  await page.locator('[data-trq="mine"]').fill('Bulbasaur');
+  await page.locator('.tr-none').waitFor();
+  if (await page.locator('[data-trpick]').count()) fail('a card in a binder hidden from guests was offered in a trade');
+  if (!(await page.request.put(new URL('api/docs/binders/e2e-trade', BASE).href, { data: hidden })).ok()) fail('showing the trade binder');
+  await page.locator('[data-trq="mine"]').fill('Bulbasau');
+  await page.locator('[data-trq="mine"]').fill('Bulbasaur');
+  await page.locator('[data-trpick]').first().waitFor();
+  // a search keeps its results when another trade was in front meanwhile
+  await page.locator('#tr_new').click();
+  await page.getByRole('tab', { name: /Trade 2/ }).waitFor();
+  await page.getByRole('tab', { name: /Ash/ }).click();
+  if ((await page.locator('[data-trq="mine"]').inputValue()) !== 'Bulbasaur') fail("Ash's trade lost its search when switching tabs");
+  await page.locator('[data-trpick]').first().waitFor({ timeout: 3000 });
+  await page.getByRole('tab', { name: /Trade 2/ }).click();
+  await page.locator('#tr_clear').click(); // empty, so no question
+  await page.getByRole('tab', { name: /Trade 2/ }).waitFor({ state: 'detached' });
+  await page.locator('[data-trpick]').first().click();
+  await page.locator('[data-trlist="mine"] .tr-item').waitFor();
+  if (!(await page.request.put(new URL('api/docs/cards/e2e-bulb', BASE).href, { data: { ...bulb, status: 'sold' } })).ok()) fail('selling the card');
+  await page.locator('[data-trlist="mine"] .tr-item').waitFor({ state: 'detached', timeout: 8000 });
+  await page.keyboard.press('Escape');
+  await p.getByRole('button', { name: 'Back to binders' }).click();
+  await p.locator('#btnTrade').click();
+  await p.locator('#tr_card').waitFor();
+  await p.getByRole('tab', { name: /Ash/ }).waitFor(); // from the server: the phone never made it
+  const tradeOverflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (tradeOverflow > 1) fail(`phone Trade evaluator scrolls sideways by ${tradeOverflow}px`);
+  await p.locator('#tr_new').tap();
+  await p.getByRole('tab', { name: /Trade 2/ }).tap();
+  const small = await p.evaluate(() => [...document.querySelectorAll('.tr-tab, #tr_new')].filter((b) => b.getBoundingClientRect().height < 40).length);
+  if (small) fail('phone trade tabs are smaller than 40px');
+  await p.getByRole('tab', { name: /Ash/ }).tap();
+  p.once('dialog', (d) => d.accept()); // Ash's trade has a card, so discarding it asks first
+  await p.locator('#tr_clear').tap();
+  await p.getByRole('tab', { name: /Ash/ }).waitFor({ state: 'detached' });
+  await p.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+
   // Guests: list a card for sale, turn guest viewing on, and look at it from the QR code's link on a phone.
   const showBinder = { name: 'Show binder', pockets: 9 };
   const made = await page.request.put(new URL('api/docs/binders/e2e-guest', BASE).href, { data: showBinder });
@@ -301,6 +408,13 @@ try {
   if ((await g.locator('#lbCap .loc').count()) !== 0) fail('a hidden binder still shows where the card is');
   await g.getByRole('button', { name: 'Close full screen' }).click();
   if ((await g.request.get(new URL('api/guest/cards', BASE).href)).status() !== 200) fail('guest card list');
+  // Details are optional: sign out, then look with both fields empty.
+  await g.locator('#gSignout').click();
+  await g.locator('#gName').fill('');
+  await g.locator('#gContact').fill('');
+  await g.getByRole('button', { name: 'See the cards' }).click();
+  await g.locator('.gcard').first().waitFor();
+  if ((await g.locator('#gWho').textContent()) !== 'Looking as a guest') fail('a guest with no details is not shown as a guest');
 
   if (errors.length) fail(`page errors:\n${errors.join('\n')}`);
   console.log('Binder smoke test passed');

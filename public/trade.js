@@ -1,5 +1,6 @@
 /* Trade evaluator: what a trade with a dealer comes to. Each side (the dealer's and mine) has cards
-   and cash; the cards' values are market values in CAD, and each side has a trade percentage (the
+   and cash; the cards' values are in CAD (the dealer's cards' market values; my cards come in at their price for
+   guests when one is set, else their market value), and each side has a trade percentage (the
    dealer takes my cards "at 80%") that a card can override with its own.
    - A card's trade value is its value times its percentage, to the cent; cash is never discounted.
    - In trade terms, the side giving less owes the difference in cash: that's the cash that evens it.
@@ -172,8 +173,8 @@
    * A card looked up in the card database, as the trade keeps it: from the search hit ({id, name,
    * set, number, total, thumb}) and the card's prices ({printings:[{label, variant, price:{cad},
    * pricecharting:{grades:[{label, cad}]}}]}). Each printing keeps its variant (for the card a
-   * recorded trade adds), price and graded prices in CAD; the one shown first is the first with a
-   * price (the regular card comes first).
+   * recorded trade adds), price and graded prices in CAD; the one shown first is the first, the base
+   * printing (the card database's answer lists it first), priced or not.
    */
   function lookFrom(hit, card) {
     const h = hit || {}, num = h.total && /^\d+$/.test(String(h.number)) ? `${h.number}/${h.total}` : String(h.number ?? "");
@@ -182,8 +183,7 @@
       cad: typeof p?.price?.cad === "number" ? p.price.cad : null,
       grades: (Array.isArray(p?.pricecharting?.grades) ? p.pricecharting.grades : []).filter(g => g && typeof g.cad === "number").map(g => ({ label: String(g.label ?? ""), cad: g.cad })),
     }));
-    const first = printings.findIndex(p => p.cad != null);
-    return { id: String(h.id ?? ""), name: String(h.name ?? ""), set: String(h.set ?? ""), number: num, thumb: String(h.thumb ?? ""), printings, pi: first < 0 ? 0 : first };
+    return { id: String(h.id ?? ""), name: String(h.name ?? ""), set: String(h.set ?? ""), number: num, thumb: String(h.thumb ?? ""), printings, pi: 0 };
   }
 
   /**
@@ -340,7 +340,7 @@
       const entries = [entry("paid", s.paid[i]), ...(value == null ? [] : [entry("market", value, { note: it.valueFrom ? `Value in the trade: ${it.valueFrom}` : "Value in the trade" })])];
       if (land.startsWith("ph:")) return { id: land.slice(3), placeholder: true, grader: card.grader, grade: card.grade, entries };
       const binderId = land.startsWith("b:") ? land.slice(2) : null;
-      return { id: o.newId(), binderId, entries, doc: { ...card, setCode: "", rarity: "", artist: "", language: "English", condition: "Near Mint", notes: "", owner: o.owner(binderId), imageId: null } };
+      return { id: o.newId(), binderId, entries, doc: { ...card, setCode: "", rarity: "", artist: "", language: root.BinderLanguage.label(it.look?.id), condition: "Near Mint", notes: "", owner: o.owner(binderId), imageId: null } };
     });
     const summary = { date: o.date, gaveCash: s.gaveCash, gotCash: s.gotCash, gave, got, ...(o.who ? { with: o.who } : {}) };
     return { id: o.id, summary, given, received };
@@ -385,5 +385,35 @@
     return groups.sort((a, b) => dateOf(b).localeCompare(dateOf(a)));
   }
 
-  root.BinderTrade = { settle, newCard, recordProblem, recordBody, landings, salesGroups, amount, percent, evaluate, cardTrade, gradeLabel, pctText, pctCell, warnings, missingGradeNote, gradePrice, lookFrom, lookValue, followLook, addCash, restore };
+  /* Whether a card of mine is offered under "I give": only cards listed for sale (not placeholders,
+     watchlist, sold, traded...), and not one in a binder or display case hidden from guests.
+     binder is the card's binder, or null/undefined for a loose card or a binder that's gone. */
+  function offered(card, binder) {
+    if (!card || typeof card !== "object") return false;
+    if (card.status !== "listed" || card.placeholder || card.watchlist === true) return false;
+    return !(binder && binder.hiddenFromGuests === true);
+  }
+
+  /* The value one of my cards comes into the trade at: its price for guests when that is a positive
+     number, else its market value, else none. → {value, from: "guest" | "market" | null} */
+  function myCardValue(guestPrice, market) {
+    if (typeof guestPrice === "number" && Number.isFinite(guestPrice) && guestPrice > 0) return { value: guestPrice, from: "guest" };
+    if (typeof market === "number" && Number.isFinite(market)) return { value: market, from: "market" };
+    return { value: null, from: null };
+  }
+  /* The note under one of my cards saying where its value comes from. typed is the value as read
+     (number or null); fmt shows an amount. "" when there's nothing to say. */
+  function myCardNote(typed, guestPrice, market, fmt) {
+    const differs = (a, b) => Math.abs(a - b) >= 0.005;
+    const hasMarket = typeof market === "number" && Number.isFinite(market);
+    if (typeof guestPrice === "number" && Number.isFinite(guestPrice) && guestPrice > 0) {
+      if (typed == null || differs(typed, guestPrice)) return `Its price for guests: ${fmt(guestPrice)}${hasMarket ? `, market value ${fmt(market)}` : ""}.`;
+      return `Its price for guests${hasMarket ? `; market value ${fmt(market)}` : ""}.`;
+    }
+    if (!hasMarket) return "No price in your ledger: put in its value.";
+    if (typed != null && differs(typed, market)) return `Its value in your ledger: ${fmt(market)}.`;
+    return "";
+  }
+
+  root.BinderTrade = { offered, myCardValue, myCardNote, settle, newCard, recordProblem, recordBody, landings, salesGroups, amount, percent, evaluate, cardTrade, gradeLabel, pctText, pctCell, warnings, missingGradeNote, gradePrice, lookFrom, lookValue, followLook, addCash, restore };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -14,8 +14,9 @@ Every morning (after 5:00 in your time zone, catching up if the server was off) 
 1. **Matches each card** to its product on [PriceCharting](https://www.pricecharting.com), through
    its official API, and to the [TCGplayer](https://www.tcgplayer.com) product the
    [TCGdex](https://tcgdex.dev) card database names for it (see *New cards fill themselves in*). A
-   card is linked to a PriceCharting product on its own only when exactly one English product has
-   the same number, name, set and variant; otherwise its drawer lists the likely products for you to
+   card is linked to a PriceCharting product on its own only when exactly one product in its
+   language (English, or "Pokemon Japanese …" for a Japanese card) has the same number, name, set
+   and variant; otherwise its drawer lists the likely products for you to
    pick (or search for). Typos, "VSTAR"/"V Star" spellings and promos filed under other sets are
    handled, and a variant (a pattern, stamp, 1st Edition…) is matched to its own product
    (*Lapras [Master Ball]*). A *Holo* card is the product without a bracket (PriceCharting lists holo
@@ -23,7 +24,10 @@ Every morning (after 5:00 in your time zone, catching up if the server was off) 
    pattern matches only the same ball (*Poke Ball* is PriceCharting's *[Ball]*, never *[Master
    Ball]*), and a stamp only the same stamp. A card linked to another printing's or ball's product
    before this was checked is matched again. A card
-   PriceCharting had no certain match for is searched again a week later.
+   PriceCharting had no certain match for is searched again a week later. One priced from
+   TCGplayer that was missed because its Variant names a stamp every copy has (*30th Anniversary*
+   on 30th Celebration cards), before such stamps were matched to the plain product, is searched
+   at the next price update instead, once.
 2. **Logs today's market price** in CAD, worked out from PriceCharting's ungraded price (recent
    eBay sales), TCGplayer's market price (recent TCGplayer sales), converted at the Bank of Canada's daily
    US$ to CA$ rate. PriceCharting and TCGplayer are the only price sources: Cardmarket was dropped
@@ -63,7 +67,8 @@ Every morning (after 5:00 in your time zone, catching up if the server was off) 
 
 Each card's drawer shows its PriceCharting and TCGplayer products, a 30-day price chart, and
 *Update now*, *Change match* (search PriceCharting, or take the TCGplayer product TCGdex names),
-*Don't use TCGplayer* (or PriceCharting) for that card, and *Turn off*. **Settings** shows the last
+*Don't use TCGplayer* (or PriceCharting) for that card, *Use TCGplayer's price* (ignore PriceCharting's
+for that card; *Use both prices again* undoes it), and *Turn off*. **Settings** shows the last
 run (updated, needing a match, problems), and *Update all cards* (below) starts one now, with
 *Stop the update* while one is running.
 
@@ -149,13 +154,37 @@ No site's pages are read: every price comes from an API.
   downloaded, each at most once a day, one at a time and a quarter second apart; after failing
   three times in a row it isn't asked again until the next update. A new card whose regular
   TCGplayer product TCGdex names isn't looked for there just for its picture.
+  **Japanese cards** (language *Japanese*) are priced and pictured the same way from TCGplayer's
+  Japanese catalog (tcgcsv.com's *Pokemon Japan*, with English product names, like *Pokemon Card
+  151* for set code *SV2a*): the US$ price is converted to CAD at the Bank of Canada's rate, and
+  only blank fields are filled, so prices and pictures you entered stay. A Japanese card is only
+  ever matched to Japanese products (on TCGplayer and on PriceCharting's *Pokemon Japanese …*
+  sets), and an English card (or one with no language) never is, even when the numbers agree.
+  **Japanese cards also get their details** (set, set code, rarity, illustrator and release date)
+  filled in like English ones, and can be looked up by their English name alone ("Pikachu"; a
+  number like 25/165 or a set code like SV2a narrows it): the *Add card* form does it when the
+  card's Language is Japanese, and *Find a card* → **Any card** and the Trade dealer's side have an
+  **English / Japanese** choice (kept in the browser). A Japanese card is never given an English
+  match, nor an English card a Japanese one. The server keeps a compact index of TCGplayer's
+  Japanese catalog (about 460 sets and 40,000 cards) in `japanese-cards.json`: it's built once,
+  about ten minutes of downloads, one set a second, after the first start (until then Japanese
+  lookups, fill-ins and the Add card form's lookup wait and say how far it is, "120 of 462 sets"; Any card search
+  already works on the sets indexed so far; English ones are unaffected), and then refreshed
+  once a day around 21:00 UTC, downloading only the sets whose *modifiedOn* changed plus ten of the
+  oldest as a safety net. The illustrator comes from TCGdex's Japanese catalog. Japanese Any card
+  prices are TCGplayer's only (PriceCharting isn't asked there); the daily update still prices
+  Japanese ledger cards as above.
+  There are no Cardmarket prices for them and no Japanese master sets. Cards in Korean,
+  Chinese or other languages aren't looked up in TCGplayer's catalog; PriceCharting matching
+  for them is unchanged (it can still match the English product). When the Japanese catalog
+  doesn't answer, the update logs it and carries on with the other cards.
 - **TCGdex** is a free public API with no key. When tcgcsv.com is busy and asks for more than a
   few seconds' wait, it's left for that card until the next update rather than holding it up.
 - **pokemontcg.io is no longer used** (since October 2026): it failed about one request in three
   (500 and 502 answers, often asking for a minute's wait), and only added slightly larger pictures
   (733×1024 against TCGplayer's 717×1000), a few blank details and TCGplayer prices that TCGdex and
   TCGplayer's own catalog already give.
-- **Pace:** an update moves to the next card after a quarter of a second; each source keeps its
+- **Pace:** an update moves to the next card after one second; each source keeps its
   own pace on top (PriceCharting 1.25 s between calls, tcgcsv.com ¼ s), and the price guide spares
   most PriceCharting calls.
 - Links saved before PriceCharting was read through its API (by page address) are moved to their
@@ -264,6 +293,15 @@ again with it.
 - **Highest**: the highest source, unless it's more than the tolerance from PriceCharting; then
   PriceCharting's price.
 - **PriceCharting first**: PriceCharting's price, else TCGplayer's.
+- **TCGplayer's price for one card**: a card's drawer has *Use TCGplayer's price* for the cards
+  where TCGplayer is more accurate. On a day TCGplayer has a price, that is the card's price,
+  whatever the method and tolerance (both prices are still kept on the entry, whose note says
+  PriceCharting's wasn't used); on a day it has none, PriceCharting's is used. *Use both prices
+  again* puts the card back on the method. The choice stays through *Change match*, *Turn off* and
+  a match found again, and *Rebuild past daily prices* and *Fix past daily prices* follow it. Graded
+  cards stay at PriceCharting's price for their grade, sealed items aren't affected, and a
+  TCGplayer price left out because TCGdex's card is another set than PriceCharting's product is
+  still left out.
 - A **graded card** is always PriceCharting's price for its grade.
 - **PriceCharting knows every set and variant; the card databases don't.** TCGplayer's
   prices come through TCGdex, which has subsets of them. So when a card has a
@@ -273,6 +311,9 @@ again with it.
   priced for that variant. Otherwise PriceCharting's price stands alone, and the day's note says
   why (*TCGplayer left out: the card database's card is from Paldea Evolved,
   PriceCharting's product from 30th Celebration*). The rebuild applies this to past days too.
+  A stamp every copy of a card has (*30th Anniversary* on 30th Celebration cards) doesn't make it
+  another variant, so it's matched to PriceCharting's plain product unless PriceCharting lists the
+  stamped one.
 
 The weights and the tolerance can be changed there too. Each daily price's note shows the working
 (*blend of PriceCharting US$100.00 (50%), TCGplayer US$110.00 (50%)*,
@@ -349,7 +390,7 @@ with several copies shows the top copy's dot. Hovering the dot names the owner.
 ## Filters
 
 *Filters* in the List view narrows the cards shown (in this binder, or *All cards*): by **owner**
-(tick any of Megan, Justin, Maiya, Both, Not set), **set**, **rarity**, **status**, **placeholders**
+(tick any of Megan, Justin, Maiya, Both, Not set), **set**, **rarity**, **illustrator**, **status**, **placeholders**
 (*Placeholders only* for the cards you still need, *No placeholders* for the rest), **release year**
 (from / to) and **value** in CAD (min / max). Cards with no release date or value are left out when
 those filters are set. The count and total value of what's shown sit next to the button, and filters are remembered
@@ -357,13 +398,26 @@ on this device until *Clear filters*.
 
 To change many cards at once, filter, press and hold a row, *Select all*, then use the selection's
 buttons. *Owner* sets the owner of every selected card; for example, to make everything that isn't
-*Both* Justin's, tick Megan and Not set, select all, and choose Justin.
+*Both* Justin's, tick Megan and Not set, select all, and choose Justin. When more than one card
+would change, it asks first (*Set 3* or *Back*). The selection bar shows the selected cards' total
+value (CAD, each copy counted) next to the count, updating as you select and deselect, and says
+how many selected cards are unpriced and how many aren't counted (placeholders, sold
+or traded cards and watchlist-only cards, as in *Est. value held*).
+
+In a binder's pages, the selection bar has *Select page* (every card on the page you're looking at, every copy
+of a stacked pocket) and *Select binder* (every card in the binder, on every page); each becomes *Clear page* /
+*Clear binder* once everything it covers is selected. The selection stays as you flip or swipe to other pages,
+and the bar says how many selected cards are on other pages ("12 selected · 9 on other pages"). When the whole
+binder fits on the page there is just *Select all*. The list view, display cases and the watchlist keep a single
+*Select all* for what's shown.
 
 ## Table
 
 *Table* (above the pages, next to *Photos*) opens every card (all binders, display cases and loose
 cards) in one table, to change their details like a spreadsheet: owner, notes, name, set, set code,
 number, rarity, variant, language, condition, grader, grade, illustrator, status and placeholder.
+A sealed item (see [Sealed product](#sealed-product)) has blank cells for the card-only columns, and
+an editable *Sealed type* column that's off until you turn it on.
 
 - **Locked headers:** the header row and the card's name stay in place while you scroll down or across.
 - **Dropdowns** for owner, status, condition, language and graded by, and a tick box for placeholder;
@@ -417,7 +471,7 @@ binder, or the cards not in a binder:
 
 - **Date range:** 1D (since yesterday: what the latest daily price update changed), 7D, 30D, 90D,
   1Y, All (from the first price), or *Custom* from / to dates.
-- **Filters:** owner, set, rarity, status, release year and value, like the List view's (kept
+- **Filters:** owner, set, rarity, illustrator, status, release year and value, like the List view's (kept
   separately, and remembered on this device).
 - **Value** at the end of the range, the **change** since its start ($ and %), and the high and
   low, with a chart of the total; point at (or tap, or use the arrow keys on) the chart to read any day.
@@ -439,7 +493,7 @@ a month are weekly at their start.
 cards sold from one binder:
 
 - **Date range:** 7D, 30D, 90D, 1Y, All (the default, from your first sale), or *Custom* from / to dates.
-- **Filters:** owner, set, rarity, status (sold or traded), release year and **sold for** in CAD, like
+- **Filters:** owner, set, rarity, illustrator, status (sold or traded), release year and **sold for** in CAD, like
   the Pricing view's, plus **where** it sold. Kept separately and remembered on this device.
 - **Totals:** what it all sold for (cards and sales: a bundle is one sale), the **profit** and margin on
   what the cards cost, the average per card and the best sale.
@@ -541,21 +595,34 @@ Closing it with cards typed asks first. View-only accounts don't see it.
 
 **Trade** (at the top, next to *Bulk buy*) works out a trade with a dealer before you agree to it:
 two of your cards for one of theirs and cash, a graded card for a stack of yours, or any mix.
-Nothing in the ledger changes until you record it (step 4).
+Nothing in the ledger changes until you record it (step 4). You can have [several trades open at once](#several-trades-at-once).
 
 1. **Dealer gives** and **I give** each take cards and cash.
    - **Your cards:** type part of a name, set or number under *I give* and pick it (Enter takes the
-     first). It comes with its current value (a graded card's is its grade's price), its grade and
-     where it is. Only cards you own are listed, each once.
+     first). It comes with its price for guests when you've set one (the note under it shows its
+     market value too), otherwise its current value (a graded card's is its grade's price), its grade
+     and where it is. Only your cards listed for sale are offered, and not ones in a binder or
+     display case hidden from guests. Several copies of one card (same printing, variant, language and
+     grade) show once, at the first copy's place, with "· 4 copies"; once you add it to the trade,
+     the next copy comes up.
    - **The dealer's cards:** type part of any card's name, set or number under *Dealer gives* (the
      same card database as *Find a card → Any card*, so it doesn't have to be in your ledger) and pick
-     it. Its value is today's price for its printing (pick another printing, like a reverse holo or a
-     1st Edition, and the value follows). Pick the grader and type the grade (PSA, 10) and the value becomes
-     PriceCharting's price for that grade, or the nearest grade it has (it says which); when there's
-     no graded price, it says so and you put in the value. A value you type in yourself stays until
-     you change the grade or printing again. *+ Type in a card* takes a card by hand: name, grader,
-     grade and value.
+     it. The regular printing is chosen first, even when it has no price. Its value is today's price
+     for its printing (pick another printing, like a reverse holo or a 1st Edition, and the value
+     follows). Pick the grader and type the grade (PSA, 10) and the value becomes PriceCharting's
+     price for that grade, or the nearest grade it has (it says which); when there's no graded
+     price, it says so and you put in the value. A value you type in yourself stays until you change
+     the grade or printing again. *+ Type in a card* takes a card by hand: name, grader, grade and
+     value.
    - *+ Type in a card* works on your side too, for a card that isn't in the ledger.
+   - **Scan cards** on either side scans a stack of cards (see *Scan several cards* under *Find a card*) onto
+     that side. Under *Dealer gives* they are found in the card database, as when you type them in
+     (the **Sets** picker narrows them the same way); under *I give* they are matched against your
+     cards for sale, one copy each (a copy already in the trade, or in another row, isn't matched
+     again, and a card you own that isn't for sale says so). **+1 copy** on a found row adds the
+     same card again right after it (under *I give*, another of your copies for sale, or it says
+     there is none). **Add N cards to Dealer gives / I give** puts them in the trade, priced as
+     cards typed in.
    - Card lookups need the server to reach the card database (and `CARD_LOOKUPS` on); without them,
      type the dealer's cards in.
 2. **Trade %:** when the dealer takes your cards at a percentage ("80%"), put it in *Dealer takes my
@@ -588,9 +655,38 @@ Nothing in the ledger changes until you record it (step 4).
      your cards back where they were, removes the cards you got and makes filled placeholders
      placeholders again. A trade where you give only cash is there too, with no sale.
 
-Values are in CAD. The trade being worked out stays in this browser (closing the dialog doesn't lose
-it) until *Start over* or it's recorded; a card of yours sold or traded since is dropped from it.
-View-only accounts can use it too, but can't record it.
+Values are in CAD. A card of yours sold or traded since is dropped from every open trade.
+
+### Several trades at once
+
+While you help one customer, another can be waiting: every open trade is a **tab** above the two
+sides, showing the customer's name (or *Trade 1*, *Trade 2*…) and a short summary (*Empty*,
+*3 cards · $40.00 cash*). **+ New trade** opens another, up to 10 at once. Tabs work with the arrow
+keys (Left and Right wrap round), Home and End, and on a phone they scroll sideways. Each trade keeps
+its own cards, cash, percentages and search.
+
+- **Customer (optional)**, up to 40 characters, names the tab and fills *Traded with* when you
+  record the trade.
+- **Discard trade** (it replaces *Start over*) closes the open trade; it asks first unless the trade
+  is empty. Discarding the last one leaves an empty *Trade 1*.
+- **Record trade…** closes the trade's tab, and the dialog then shows another open trade if there is
+  one.
+- **Saved on the server** for editors and administrators, about a second after each change, so a
+  trade started on one device shows on your others and an open dialog follows changes made there.
+  The line at the bottom says *Saved* or *Saving…*.
+- **If the server can't be reached,** the trade is kept on this device, its tab shows a dot and the
+  line says *Not saved yet*; it saves by itself once the server answers, even after reloading the
+  page.
+- **If your account can't save it** (it was made view-only, or you were signed out), the trade
+  stays on this device and the line says so; it isn't sent again until you change it or the server
+  reconnects, and once the account is known to be view-only it's kept in this browser only. It
+  saves after signing in again as someone who can edit.
+- **Changed on another device meanwhile:** the trade shows that device's version with a note and
+  **Keep mine**, which saves your version instead. A trade recorded or discarded on another device
+  closes its tab with a message.
+- **View-only accounts** can work trades out too, but theirs stay in this browser only, and they
+  can't record them.
+- A trade kept in this browser by an earlier version becomes an open trade.
 
 ## Master sets
 
@@ -647,6 +743,17 @@ binder whose cards were left in pockets past its page by an older version gets i
 next time its settings are saved (a sort fixes it too, since it moves every card). Its empty pockets
 come back as they were for a 9-pocket binder; one that started at 12 or 16 pockets may need its gaps
 checked.
+
+## Delete a binder
+
+A binder's or display case's settings (tap its tab again) always offer **Delete binder** (or
+**Delete display case**), whether or not it holds cards. For an empty one it asks once. For one with
+cards it asks *Delete IR and its 12 cards (3 placeholders)?*, and says their price history and
+photos go too, that sold and traded cards stay in Sales, and that it can't be undone; *Keep* backs
+out. Confirming deletes the binder and every card in it as one change (all of it or none), and
+other open pages drop them too. Photos only those cards used are deleted with them. If a card was
+added to the binder or moved out of it after the confirmation appeared, nothing is deleted: it says
+the binder changed and asks again with the new count. People with view-only access can't delete.
 
 ## Arrange a binder by hand
 
@@ -715,16 +822,23 @@ counts pockets (with the number of cards after it when they differ).
   card, a row is added as another copy (under *Replace what's there*, row by row it overwrites the
   copies, with extra rows added as copies); a different card follows *If a pocket already has a
   different card*.
-- **API:** the server enforces it too. Saving a card (PUT or PATCH) into a pocket that holds a
-  different card, moving cards (`POST /api/cards/place`), a sale's undo and a sort that would put
-  different cards in one pocket answer 409 (400 for a sort) and change nothing.
+- **API:** the server enforces it too. Saving a sold or traded card takes it out of its binder
+  (its pocket is remembered as the sale's `from`), and moving one into a binder answers 409. Saving
+  a card (PUT or PATCH) into a pocket that holds a different card, moving cards
+  (`POST /api/cards/place`), a sale's undo and a sort that would put different cards in one
+  pocket answer 409 (400 for a sort) and change nothing.
+  A card can only be put in a binder that exists: saving a new card, or moving one (PUT, PATCH or
+  the fields of `POST /api/cards/:id/prices`), into a binder that isn't there answers 409 and saves
+  nothing. A card already pointing at a missing binder still loads and can be edited, moved to an
+  existing binder or taken out of every binder.
 
 ## Display cases
 
 A **display case** is storage with no pages or pockets, like the case you take to card shows. Make
 one with *+ New binder* and choose *Display case* as its type (a binder or case can change type
-while it's empty). Its tab has an outlined swatch, and it works like a binder everywhere else: List
-view, filters, totals, Find (*Show in case*), quick sell, Pricing and Selling.
+while it's empty, and either can be deleted with its cards, see [Delete a binder](#delete-a-binder)).
+Its tab has an outlined swatch, and it works like a binder everywhere else: List view, filters,
+totals, Find (*Show in case*), quick sell, Pricing and Selling.
 
 - **Its cards** show together as one grid, by price (high to low), name, set and number, or newest
   release (*Show by*). There are no empty pockets: *+ Add card* at the end of the grid adds one.
@@ -735,14 +849,72 @@ view, filters, totals, Find (*Show in case*), quick sell, Pricing and Selling.
 - A card's location is just the case's name. *Arrange*, *Sort* and *Import page photo* are for
   binders only. In a CSV import, a row naming a case goes in it, and its Page and Pocket are ignored.
 
+## Sealed product
+
+**+ Add sealed** (in the header, next to *+ Add card*) tracks the sealed product you own: booster
+boxes, Elite Trainer Boxes, booster packs, tins and collection boxes. They sit in your binder
+beside your cards, with what you paid and what they're worth now.
+
+- **Adding one:** choose the *Language* (English or Japanese). The *Set* is optional: start typing
+  it (TCGplayer's sets, newest first) to search just that set, with optionally some words of the
+  product's *Name* (like "booster box"), or leave it blank and type words of the name to search
+  every set (`GET /api/sealed/search`). Each word has to be in the product's name or its set's name
+  or code, in any order, so "greninja" finds the Greninja box whatever set TCGplayer filed it
+  under. Then *Find*. Pick the product from the list (its picture, type and set are shown; a
+  one-set search also shows TCGplayer's current price, and an every-set search shows it once you
+  pick the product), then set its *Type*, *Paid (CAD) per item* and date, the *Owner* and *How many*. They go
+  in a display case, the one called *Sealed* by default (created the first time if you don't have
+  one). Two boxes are two rows, one per item.
+- **Searching every set:** the server keeps an index of TCGplayer's sealed products (English and
+  Japanese each), built in the background: a few minutes of downloads per language at one set a
+  second, starting five minutes after the server first starts. After that it's refreshed daily
+  around 21:00 UTC, downloading only the sets that changed. Until the first build finishes, an
+  every-set search shows what's there so far and says how far along it is ("120 of 230 sets");
+  picking a set searches it straight away meanwhile.
+- **What shows:** sealed items appear in their case, the List view and the Table with the set and
+  type, what was paid and the current value. The card-only details (set code, number, rarity,
+  variant, condition, grade, illustrator, placeholder) are hidden in the item's details and blank
+  in the Table; the *Sealed type* column there (off until turned on under *Columns*) can be edited.
+  Its language is set when it's added.
+- **Prices:** every day the server prices each item at TCGplayer's market price for its product
+  (US dollars, converted to CAD like cards). It never matches by name or asks TCGdex or the
+  graders; *Update now* in its details asks again. An item whose product has no market price yet
+  shows "no price yet" and is priced once it has one.
+- **PriceCharting too:** product names differ between the two sites, so nothing is matched
+  automatically. In the item's details, under *Automatic price*, *Choose PriceCharting product*
+  searches PriceCharting (pre-filled with the item's name, its set when the name doesn't include
+  it, and "Japanese" for Japanese items) and lists only products without a card number, with
+  boxes, ETBs, packs and tins first. Pick one and it's saved on every held item with the same
+  TCGplayer product (sold and traded items are left alone), and the item is priced straight away.
+  From then on the daily update and *Update now* log one price combining TCGplayer's and
+  PriceCharting's by the price method set under Administration → Prices (blend, highest or
+  PriceCharting first), as for cards; each source's price is kept in the entry and shown in the
+  latest-price line. If PriceCharting isn't set up, is paused or failing, no longer has the
+  product or has no price for it, the item is priced from TCGplayer alone and says why under its
+  PriceCharting product; if TCGplayer has no price, PriceCharting's alone is used. *Change
+  PriceCharting product* picks another, and *Don't use PriceCharting* stops using it. Without a
+  PriceCharting token (Administration → Prices) the details say it isn't set up and there's
+  nothing to choose. Purging PriceCharting's data removes these products and its prices from
+  sealed items' entries, and *Fix past daily prices* re-prices sealed entries by the method.
+- **Totals, selling and trading:** sealed items count in the binder and collection value and paid
+  totals, and can be sold (*Quick sell*), listed, traded or moved like cards.
+- **Left alone:** sealed items aren't in *Cards to check*, auto-fill, *Fill in missing details*,
+  master sets or the Google fill-in (it searches for the picture and price with "pokemon sealed").
+- **CSV:** export and import have *Kind* (`sealed`, or blank for a card), *Sealed type* and
+  *TCGplayer product* (the set and product ids, like `23651/565606`) and *PriceCharting product*
+  (its id, like `7012345`) columns. A sealed row with its product is priced from the next update;
+  one without it isn't priced.
+- **Not yet:** opening a sealed item into its cards.
+
 ## Sort a binder by release date or price, and back
 
 *Sort* (next to *Rename / edit binder*) puts every card of the binder in order, from page 1,
 pocket 1 with no gaps, so you can rearrange the real binder to match:
 
-- **Release date**, oldest or newest first. Each card gets its set's release date from TCGdex
-  along with its other details (shown read-only as *Released* in the card drawer, and as a sortable
-  column in the List view). A promo filed under a set by name, like *Crown Zenith*, takes that
+- **Release date**, oldest or newest first. Each card gets its set's release date along with
+  its other details, from TCGdex for English cards and from TCGplayer's Japanese catalog for
+  Japanese cards (shown read-only as *Released* in the card drawer, and as a sortable column in the
+  List view). A promo filed under a set by name, like *Crown Zenith*, takes that
   set's date rather than the start of its promo series. The update that added release dates
   backfills them by itself a minute after the server starts; the daily run and *Fill in missing
   details* fill any still missing.
@@ -773,27 +945,135 @@ when you've rearranged the binder and want to keep the new layout instead.
   price you're adding or editing, a move you're setting up) asks first, whether by Back, ✕,
   tapping outside, Escape or opening another card, and so does leaving the page. Back also closes
   the Pricing and Selling views, returning to the binders instead of leaving the page.
-- **Find a card** (the *Find a card* button, or press `/` or Ctrl+K (⌘K), which open it on **Any card**): type a Pokémon name, set name, set code
-  or set number, in any combination ("pikachu m22", "base set 2 118", "7/15"). Each match shows
-  where it is; **Show in binder** turns to its binder and page and highlights the pocket (loose and
-  sold cards are highlighted in their list), and **Full screen** opens it in the photo viewer,
-  flipping through all the matches. Arrow keys and Enter (Shift+Enter for full screen) work too.
+- **Find a card** (the *Find a card* button, or press `/` or Ctrl+K (⌘K), which open it on **Any card**): type a Pokémon name, set name, set code,
+  set number or illustrator, in any combination ("pikachu m22", "base set 2 118", "7/15",
+  "pikachu kodama"). Cards with a blank illustrator can be filled in with *Settings → Update all
+  cards → Details*. Each match shows
+  where it is; **Show in binder** turns to its binder and page and highlights the pocket (loose
+  cards are highlighted in their list; sold cards open on the Sales tab), and **Full screen** opens
+  it in the photo viewer,
+  flipping through all the matches. Copies of one card (same printing, variant, language and grade)
+  show once, at the first copy's place, with "· 4 copies"; sold or traded copies and placeholders or
+  watchlist entries are listed apart. Arrow keys and Enter (Shift+Enter for full screen) work too.
+- **Scan a card** (the **Scan** button in *Find a card*): opens the phone's back camera with a
+  card-shaped outline. Line the card up inside it, with its bottom edge in the highlighted strip, and
+  tap **Read card**, or just hold it steady: with **Auto-capture** on (the default; the switch is
+  remembered on this device) the picture is taken by itself once the card's four edges sit on the
+  outline and it has stayed still for about a second, with the outline lighting up and filling as it
+  gets there, then a flash. Each capture uses a Claude reading just as a tap does, and a plain,
+  contrasting surface under the card helps it see the edges. What was read goes in the *Any card*
+  search box: one match opens that card, several show the list (when they are only a card and its
+  pattern versions, the plain card opens, with *All results* to pick another). If a digit was
+  misread, fix it in the box. If no number was read, the box gets what was read and a note asks you
+  to type the number. A photo can't tell holo from reverse holo, so check the printing (the regular
+  one is shown first) before adding. Language marks (EN), regulation marks, rarity letters and
+  copyright years are ignored, Japanese set codes (SV2a) are read, and the search uses the English
+  or Japanese choice beside the box. The camera is asked for its sharpest 4:3 picture, keeps
+  focusing and zooms in to 2× where the browser allows it, so hold the card about 15 cm away; the
+  small line under the camera shows the picture's size and zoom (like "Camera 3024 × 4032 · 2×
+  zoom"). Where the camera can't be opened (it needs https or localhost, and permission), **Take or
+  choose a photo** reads a whole photo of the card instead. The camera turns off on Cancel, after
+  reading, when Find a card closes and when the page is hidden.
+  **Claude reads first.** When an administrator has saved an Anthropic API key (*Administration →
+  Scan*), the daily limit isn't 0 and readings are left today, an editor's scan sends the photo of the
+  whole card (one JPEG, at most 1568 px across and 2 MB) to the binder's server, which asks Claude
+  (Claude Sonnet 5.5 by default; the model is chosen under *Administration → Scan*) for the card's name, set code, number and
+  language. The panel says "Reading with Claude…" for a few seconds, then what Claude read goes in
+  the box and is searched, and the note begins "Read by Claude". The scan panel says that card photos
+  are sent to Anthropic and that the binder doesn't keep them.
+  **The phone is the backup.** When Claude is off, used up for today, can't be reached, doesn't answer
+  within 20 seconds, refuses the key, or reads nothing searchable, the phone (Tesseract.js, which the
+  binder serves itself) reads the bottom strip of the same capture, and the note begins "Read on the
+  phone (why)". It is one Claude call per scan, and a Claude reading whose number matches no card
+  doesn't fall back to the phone; typing in the box or scanning again starts over. Viewers and guests,
+  and anyone when no key is saved or the limit is 0, use the phone only, and the photo is never
+  uploaded. The phone's reader (about 7 MB) loads when Scan opens in that case, and otherwise only
+  when the phone has to read, with its progress shown.
+  Every editor scan uses a reading: about $0.01 each, capped at 100 a day by default
+  (`CARD_READER_DAILY_LIMIT`, counted across restarts, so at most about $1 a day) until an
+  administrator sets another limit under *Administration → Scan*. Running out of the day's readings is what
+  switches Scan to the phone.
+  **Administration → Scan** (administrators only) is where the key is entered: make one on the Claude
+  Console's API keys page (it starts with `sk-ant-`), paste it and save. Anthropic checks it first, so
+  a key it refuses isn't saved. The tab then shows only whether a key is saved and when, the model in
+  use and today's readings out of the daily limit, with a note that scan photos are sent to
+  Anthropic. The key is kept in a file of its own in `SECRETS_DIR` (like PriceCharting's token): never
+  shown again, logged, or put in backups or exports. *Remove key* turns Claude reading off.
+  **The daily limit** is changed in the same tab, with no restart: *Daily limit* takes a whole number
+  from 0 to 10000 (0 turns reading with Claude off, raising it turns it back on) and applies from
+  the next scan, and the tab says whether the limit in effect was set there or is the server's
+  default (`CARD_READER_DAILY_LIMIT`). Lowering it below today's count stops readings until the next
+  UTC day; the count isn't reset. *Use the server's default* clears the saved limit. It is saved in
+  `admin.json`, so it survives restarts and restoring a backup, and each change is written to the
+  admin log. The API is `PUT /api/admin/card-reader/limit` with `{ "limit": 250 }` or
+  `{ "limit": null }` (administrators only; anything else is a 400). With a limit above 0, the form
+  also shows the most a day could cost at that limit with the model in use.
+  **The model** is chosen in the same tab, with no restart: *Model* offers Claude Haiku 5.5 (under
+  $0.001 a reading), Claude Sonnet 5.5 (about $0.01), Claude Opus 5.5 (about $0.02) and Claude Fable
+  5.2 (about $0.04); the costs are rough. It applies from the next scan, and the tab says whether the
+  model in use was set there or is the server's default (`CARD_READER_MODEL`). *Use the server's
+  default* clears the saved choice. It is saved in `admin.json` like the limit and each change is
+  written to the admin log. The API is `PUT /api/admin/card-reader/model` with
+  `{ "model": "claude-haiku-5-5" }` or `{ "model": null }` (administrators only; a model that isn't
+  on the list is a 400). Every listed model reads a card; a refusal, or an answer that runs out of
+  room, falls back to the phone as before.
+- **Scan several cards** (**Scan cards**, next to *+ Add card* on a binder or display case; editors
+  only): opens a full-screen scanner that keeps the camera on. Each tap of **Read card** (or each
+  photo chosen) adds a row to the list at once ("Reading…") and the next card can be lined up straight
+  away; the rows are read one at a time, in order, the same way as *Scan a card* (Claude first, the
+  phone as the backup). With **Auto-capture** on (the default, remembered on this device) each card
+  is added by itself once it fills the outline and is held steady; the scanner then waits for the
+  outline to clear before it takes the next one, so lift the card away and put the next one in. **Read
+  card** still works at any time, and each capture uses one Claude reading as before. The camera is set up the same way (sharp 4:3 picture, continuous focus, 2×
+  zoom where supported, with the size and zoom shown under it), and the zoom is set again after
+  **Turn the camera on**. Each row ends up as the card found (picture, name, set and number), several
+  matches to tap one of, no match or no number read (a search box in the row with what was read:
+  change it and press Enter or *Search*), or failed (*Try again*), and **✕** removes a row. In a
+  binder the cards go in **Start at Page / Pocket** (the binder's first empty pocket to begin with,
+  change it if you like) and the pockets after it, in the order you scanned them: pockets that
+  already hold a card are skipped, and cards past the last page go on new pages. Each row shows the
+  pocket it will go in and, for a card with several printings, a chooser (a photo can't tell
+  printings apart). It starts on the card's regular printing when there is one, else holo, else
+  reverse holo, before any pattern or stamp, whether or not that one has a price.
+  **Sets** (optional): type part of a set's name, id or code and tap it, up to ten sets, each
+  removable; with none chosen every set is searched. The sets offered follow **English** /
+  **Japanese**, and the choice is kept on the device for each language. Cards are then looked up
+  only in those sets and their sub-sets, which makes the search quicker and surer (reading the
+  photo and fetching a card's details take as long as before). A card that isn't in them says so,
+  and **Look in every set** on its row searches all of them for that card; the search never widens
+  by itself. When the number read isn't in the chosen sets and only the name matches, the card is
+  offered to tap, never picked for you. You can change the sets part way: cards already found stay
+  as they are. When the only matches are a card and its pattern versions (as with Japanese Poké Ball
+  cards), the plain one is picked, with **Change** to pick another. **+1 copy** on a found row adds
+  the same card again right after it, for several of the same card in a row: in a binder each copy
+  takes the next free pocket and starts with the original's printing; copies count toward the 50
+  cards. In a display case the cards just go in the case. Nothing is saved until **Add N cards to**
+  the binder, which is available once every row is found; afterwards the binder turns to the first
+  card's page. If one card can't be added, the ones before it stay added and the rest stay in the
+  list to try again. A scan holds at most 50 cards. Cancel, ✕ or Escape ask before throwing away a
+  list, and so does leaving the page; when the page is hidden the camera turns off and the rows
+  stay, with **Turn the camera on**. With Claude on, each card uses one reading, and the scanner
+  says how many are left today.
 - **Look up any card** (*Find a card* → **Any card**, or *Look up … in any card* under your own
-  matches): any Pokémon card, yours or not, from the TCGdex card database, by its name with its set
-  or number to narrow it ("charizard base set 4", "pikachu 58/102", "SWSH050"). Choose one to see
+  matches): any Pokémon card, yours or not, from the TCGdex card database (or, with **Japanese** chosen beside the search box, TCGplayer's Japanese catalog), by its name with its set
+  or number to narrow it ("charizard base set 4", "pikachu 58/102", "SWSH050"), or, in English, by the set code and number printed on it ("SCR 141", or
+  TCGdex's set id, "sv07 141" or "SV7 141"; the Trade dealer's side finds cards the same way). Choose one to see
   its picture, set, number, rarity and illustrator at once, with **Add** and **Watch price** ready;
-  what it's worth today in CAD fills in a moment later (a printing chosen meanwhile stays), worked out as
+  what it's worth today in CAD fills in a moment later (a printing chosen meanwhile stays; the
+  regular printing is shown first, even when it has no price), worked out as
   the daily update would price it (see *How a card's daily price is worked out*), for each of its
   printings (regular, reverse holo, patterns, stamps, 1st Edition…), with TCGplayer's
   and PriceCharting's prices, PriceCharting's graded prices, and links to its products. Nothing is
-  added to the ledger; with a binder open, **Add to `<binder>`** puts it, in the printing chosen,
-  in that binder's next empty pocket (a display case just takes it) and shows it there, with
-  *Edit* in the message to change its condition and the rest; outside a binder, **Add to a
-  binder** opens a new card filled in with it. Each card looked at is one PriceCharting call;
-  once the day's calls pass three quarters of its budget, lookups leave PriceCharting out (and
-  say so), keeping the rest for the daily update. While the results show, the top one's card (and,
-  for a printing TCGdex has no TCGplayer price for, its TCGplayer set) is fetched ahead, never
-  PriceCharting, so choosing it is quicker.
+  added to the ledger. A chooser beside **Add** starts on the binder or display case you have open
+  and lists the others in the sidebar's order: **Add to `<binder>`** puts the card, in the printing
+  chosen, in the chosen binder's next empty pocket (a display case just takes it) and shows it
+  there, with *Edit* in the message to change its condition and the rest. Outside a binder the
+  chooser starts on *New card form*, and **Add to a binder** opens a new card filled in with it;
+  choosing a binder adds the card straight into it. Each card starts on the default again. Each card
+  looked at is one PriceCharting call; once the day's calls pass three quarters of its budget,
+  lookups leave PriceCharting out (and say so), keeping the rest for the daily update. While the
+  results show, the top one's card (and, for a printing TCGdex has no TCGplayer price for, its
+  TCGplayer set) is fetched ahead, never PriceCharting, so choosing it is quicker.
   When TCGplayer's own catalog (tcgcsv.com) doesn't answer, the card says which printings have no
   TCGplayer price because of it. Turned off with `CARD_LOOKUPS=off`.
 - **Your photos**: choose, take, browse, paste or drop one; or photograph a whole binder page
@@ -805,15 +1085,22 @@ when you've rearranged the binder and want to keep the new layout instead.
   leave the original open and say where they went.
 - **Quick status**, to list cards for sale fast: press and hold a card's status badge (*Listed*,
   *Grading*… on a pocket, or the status in the List view) and tap its new status, or press and hold
-  a card, select more, and tap *Status*. It saves straight away, with *Undo*. *Sold* opens Quick
-  sell, so the price is recorded. Placeholders can't be listed, graded, sold or traded, and cards
-  sold with Quick sell keep their sale (undo it to change them); it says which were left as they were.
+  a card, select more, and tap *Status*. One card saves straight away; several are confirmed first
+  (*Change 3* or *Back*), then saved with *Undo*. *Sold* opens Quick sell, so the price is
+  recorded; choosing *Sold* in a card's Status field does the same. Placeholders can't be listed,
+  graded, sold or traded, and cards sold with Quick sell keep their sale (undo it to change them);
+  it says which were left as they were.
 - **Price for guests**, to sell at your own price: press and hold a card, select more (or *Select
   all*), tap *Price*, type an amount like `3` or `2.50` and *Save*. Guests then see that price (to the
   cent) instead of the market value, and sort by it; their page updates live. A blank box or *Use
   market price* clears it. Guests only see *Listed* cards, so when some selected cards aren't
   listed, the dialog offers *Also list them for sale* (ticked; placeholders and sold cards stay as
-  they are). A card's details have a *Price for guests* section too. The market price is still
+  they are). A card's details have a *Price for guests* section too. Under the box, *Round up to
+  $1* and *Round up to $5* fill it with the amount rounded up to the next dollar or to the next
+  step (with $5, prices end in 0 or 5): 12.30 becomes 13.00 or 15.00. A blank box starts from the
+  card's market value; with several cards selected and a blank box, each card gets its own market
+  value rounded. Nothing is saved until *Save*. An administrator picks the step and whether it
+  rounds up (the default) or down under Administration → Prices. The market price is still
   tracked: your pockets, totals, watches and Pricing keep using it, and the List view shows the
   guest price next to the value. While it saves, the dialog counts the cards saved and can't be
   saved again or closed. It closes by itself when all are done; if some didn't save, those stay
@@ -828,6 +1115,14 @@ when you've rearranged the binder and want to keep the new layout instead.
   table, pricing or selling views, or in the display case), and every action also has its button, so touch screens lose nothing.
 - **Quick sell** one or many cards (press and hold to select), with profit against what you
   paid (or the market price). A **Sales** tab totals it, and a sale can be undone.
+  **Sold and traded cards leave their binder:** their pocket is free for another card, and the
+  Sales tab is the only place that shows them (not a binder, display case, *Not in a binder* or the
+  Table). *Find a card* still finds them and opens them on the Sales tab. The binder, page and
+  pocket they left are remembered, so *Selling* still counts a sale under the binder it came from
+  and *Undo* puts the card back in its pocket. *Add a price → My sale* records a sale like Quick
+  sell (price, profit, where from), with an *Undo* in the message. A sold or traded card with no
+  sale price stays under *Not in a binder*. Cards sold before this update leave their binders when
+  the server starts, and when you restore a copy or a full backup.
   Several cards sold together for one price (3 cards for $18) are a **bundle**: choose *One price
   for all*, enter the total, and it's split across the cards by market value, evenly or by hand
   (to the cent; Sell waits until the shares add up). Each card gets its own sale price and profit,
@@ -836,7 +1131,10 @@ when you've rearranged the binder and want to keep the new layout instead.
   dropdown of the usual places (eBay, Card show, PriceCharting…); *Custom…* shows a field to type
   any other place.
 - **CSV import and export**, with a template, per-row checks and a "rows to fix" file. Rows for
-  the same card in one pocket go in together as copies.
+  the same card in one pocket go in together as copies. A row whose Status is Sold or Traded isn't
+  put in a binder: the preview says it goes to the Sales tab when the row has a Sold for price,
+  and under Not in a binder otherwise. The *Kind*, *Sealed type*, *TCGplayer product* and
+  *PriceCharting product* columns carry sealed product (see [Sealed product](#sealed-product)).
 - **Full backups** with photos: *Settings → Download full backup* / *Restore from backup*.
   The server also keeps the ledger as it was at the start of each of the last 14 days.
 - **Live updates** between every open tab and device.
@@ -848,17 +1146,20 @@ own phone, without an account:
 
 1. *Settings → Administration → Guests*: **Turn guest viewing on** and **Print** the QR code (or
    copy its link).
-2. A guest scans it and gives their **name** and a **phone number or email**, then sees every card
+2. A guest scans it and can give their **name** and a **phone number or email** (both optional: the
+   page says they're only used to follow up if the guest asks about a card, and are never shared),
+   then sees every card
    marked **Listed for sale**: its picture, name, set, number, rarity, variant, language,
    condition or grade, illustrator, release year and **market value rounded up to the dollar**, or
    the price you set for guests (shown to the cent, like $2.50).
-   They can search like *Find a card* (name, set, set code or number), sort by price, name or
-   set date, and open **Filters** to narrow the cards by set, release year, price, rarity, variant,
-   language, condition or grade and illustrator (each choice shows how many cards have it; a choice
-   you picked stays listed, with 0, if its last card sells while you look; filters combine with the
-   search and the sort, and **Clear filters** starts over). They tap a card to flip
-   through them all full screen (swipe, or the arrow keys), just the filtered ones when filters are
-   on. The *Binders* view isn't filtered, and nothing about who owns a card is shown.
+   They can search like *Find a card* (name, set, set code, number or illustrator), sort by price,
+   name or set date, and open **Filters** to narrow the cards by set, release year, price, rarity,
+   variant, language, condition or grade and illustrator (each choice shows how many cards have it; a
+   choice you picked stays listed, with 0, if its last card sells while you look; filters combine
+   with the search and the sort, and **Clear filters** starts over). The price filter goes by the
+   price the guest sees. They tap a card to flip through them all full screen (swipe, or the arrow
+   keys), just the filtered ones when filters are on. The *Binders* view isn't filtered, and nothing
+   about who owns a card is shown.
    Their page updates live: a card you list shows up, and one you delist or sell disappears
    (from full screen too), within a second, as does a new price.
    Tapping a card shows **where it is**: *Trade binder · Page 2 · Pocket 3*, or the display case's
@@ -874,14 +1175,18 @@ own phone, without an account:
    even which pockets they're in), its price log or any other card or picture.
 
 A binder's or display case's settings have **Hide from guests**: guests still see its cards for
-sale in their list, but not the binder, its name or where those cards are.
+sale in their list, but not the binder, its name or where those cards are. Its cards aren't
+offered under *I give* in the Trade evaluator either.
 
 Guests are signed out after **15 minutes without use** and can sign in again. Several can look
 at once, but no two at the same time with the same name or the same phone number or email; giving
 the same name and contact again carries on where that guest was (another device is signed out).
+Guests who give no details never clash, and show as "Looking as a guest" on their page and
+"Anonymous" in Administration.
 
-The Guests page shows who's looking now (with *End*), and a **guest log** of every visit: name,
-phone or email, when they signed in, were last active and how the visit ended. *New QR code* makes
+The Guests page shows who's looking now (with *End*), and a **guest log** of every visit: name
+(*Anonymous* if none), phone or email, when they signed in, were last active and how the visit ended.
+The log also keeps the guest's IP address and browser. *New QR code* makes
 codes already printed or shared stop working; turning guest viewing off signs every guest out.
 Guests' names and contacts are never in the ledger's copies or full backup downloads; only the
 server's own archives hold them (see *Data*). *Clear the log* deletes them.
@@ -907,7 +1212,8 @@ including Administration), **editor** (changes the ledger) and **viewer** (looks
   [Guests from a QR code](#guests-from-a-qr-code)).
 - **Backups:** full backup download; copies on the server (daily, thinning out to weekly and
   monthly) and snapshots, each downloadable or restorable; how long copies are kept.
-- **Prices:** daily schedule (on/off, hour), update now, recent runs with their problems.
+- **Prices:** daily schedule (on/off, hour), update now, recent runs with their problems, and the
+  rounding for prices you set (step in CAD, up or down).
 - **Security:** blocked addresses (unblock), limits, recent security events.
 - **Problems:** every warning and error since they were last marked as seen, repeats grouped
   ("12× PriceCharting answered 500"), with *Include ones already seen* (the last two weeks) and
@@ -994,6 +1300,8 @@ BINDER_PASSWORD='a long password' npm start   # http://localhost:4100, sign in a
 AUTH=off npm start              # no sign-in at all (only on your own computer)
 ```
 
+`npm start` and `npm run dev` first copy Scan a card's reader (Tesseract.js and its English data, dev dependencies) into `public/vendor/ocr` (not committed; the Docker image does it in a build stage). Without it the binder still starts, and Scan says the reader isn't installed.
+
 To host it for free, see [`deploy/README.md`](deploy/README.md) (recommended: next to Boards on
 the existing free Google Cloud VM, at `binder.nunner.duckdns.org`).
 
@@ -1007,6 +1315,8 @@ the existing free Google Cloud VM, at `binder.nunner.duckdns.org`).
 | `TZ` | `America/Vancouver` | Calendar for the price log and the daily run |
 | `PRICE_UPDATE_HOUR` | `5` | Daily update starts after this hour |
 | `PRICECHARTING_DAILY_LIMIT` | `2000` | Most PriceCharting API calls a day (UTC), counted across restarts |
+| `CARD_READER_MODEL` | `claude-sonnet-5-5` | The server's default for the Claude model that reads scanned cards first, used until an administrator chooses one under *Administration → Scan*; one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2`, anything else stops the server starting; the phone reads them when Claude can't |
+| `CARD_READER_DAILY_LIMIT` | `100` | The server's default for the most readings with Claude a day (UTC), used until an administrator sets one under Administration → Scan; counted across restarts; about $0.01 each, and each editor's scan uses one. `0` turns reading with Claude off; anything but a whole number stops the server starting |
 | `PRICE_UPDATES` | `on` | `off` turns automatic prices and pictures off |
 | `CARD_LOOKUPS` | `on` | `off` turns card details lookups (TCGdex) off, and *Find a card*'s Any card |
 | `TRUST_PROXY` | _(unset)_ | Set behind a reverse proxy (`1`) |
@@ -1021,7 +1331,8 @@ any kept copy refers to them), `backups/`
 file per day, two weeks), `admin.json` (backup retention, price schedule, where price alerts are
 emailed from and to), `auth.json` and
 `sessions.json` (people, password hashes, API token hashes and sessions; never in responses),
-`guests.json` (guest viewing on/off, the QR code's key and the guest log), `status.txt` (the
+`guests.json` (guest viewing on/off, the QR code's key and the guest log), `japanese-cards.json` (the index of TCGplayer's Japanese catalog, about 2-3 MB; rebuilt if it's deleted or damaged, and not part of backups), `sealed-products-en.json` and `sealed-products-ja.json` (the index of TCGplayer's sealed products, small; rebuilt if deleted or damaged, and not part of backups), `open-trades.json` (trades
+being put together, with their customers' names; readable only by the server), `status.txt` (the
 Overview's checks and the cards that need a person, rewritten every five minutes for the server's
 nightly job) and `offsite.json` (written by that job after it copies a backup off the server). The Gmail app password for price
 alerts, like PriceCharting's token, is a file in `SECRETS_DIR` instead (`gmail-app-password`).
@@ -1030,10 +1341,11 @@ What each kind of backup holds:
 
 - **The ledger's copies** (Administration → Backups: daily, weekly, monthly, snapshots) and **full
   backup downloads** hold binders, cards, settings and (downloads only) photos. They never contain
-  accounts, password or token hashes, sessions, or guests' names and contacts.
+  accounts, password or token hashes, sessions, guests' names and contacts, or open trades; restoring
+  one leaves the open trades alone.
 - **The server's archives** (`deploy/backup.sh`, and the copies the nightly job puts in Cloud
   Storage) hold the whole data volume except secrets, so they do contain `auth.json`,
-  `sessions.json` and `guests.json`: that's what lets a server be restored with its accounts. The
+  `sessions.json`, `guests.json` and `open-trades.json`: that's what lets a server be restored with its accounts. The
   archives and their folder are readable only by the owner, and the Cloud Storage bucket is
   private.
 
@@ -1068,7 +1380,8 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   is now (`cards/price-entries.ts`, with `public/priceops.js` working out what the page changed),
   sorting a binder (`ledger/arrange.ts`), moving cards (`ledger/place.ts`), when two cards are the
   same card (`cards/identity.ts`) and so may share a pocket (`ledger/pockets.ts`), and recording or
-  undoing a trade with a dealer (`ledger/trade.ts`); photos (`photos/`:
+  undoing a trade with a dealer (`ledger/trade.ts`), deleting a binder with its cards
+  (`ledger/delete-binder.ts`); photos (`photos/`:
   a picture's type from its bytes, ids, the trash that keeps a deleted photo while any copy of the
   ledger refers to it) and backups (`backups/`: retention, the copies' names and kinds, the full
   backup format and what makes one restorable); people and sign-in (`accounts/`: roles, usernames,
@@ -1083,9 +1396,13 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   number, set size and the set it's filed under (reprint sub-sets, promos, TCG Pocket left out),
   what a lookup fills and records on the card, which cards want one, searching any card, and master
   sets: each card's variants, promo printings, the printings only TCGplayer lists and the
-  placeholder cards). No Node APIs; time is passed in.
+  placeholder cards), and open trades (`open-trades/`: a trade being put together, its customer
+  and both sides, the lowest free number of 1 to 10, at most 10 open, and a version that rises
+  with every change). No Node APIs; time is passed in.
 - `src/application/`: one use case per action (`ledger/`: save, merge or delete a document, change
-  price entries, sort a binder, move cards, read the ledger; `photos/`: upload, delete, show;
+  price entries, sort a binder, delete a binder with its cards (`POST /api/binders/:id/delete`;
+  `DELETE /api/docs/binders/:id` answers 409 while the binder still holds cards; its 409 for a
+  changed binder includes `cards`, the number it holds now), move cards, read the ledger; `photos/`: upload, delete, show;
   `backups/`: download and restore a full backup, list, snapshot, download, restore and delete kept
   copies, change retention, the hourly housekeeping; `accounts/`: sign in, change your password,
   set up the first administrator, sign out, `IdentifyCaller` (who is behind a session cookie or API
@@ -1096,7 +1413,7 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   emails, and Administration → Alerts (the Gmail account, a test email); `catalog/`: look a card up, choose its match, fill one card or
   every card in (Fill in missing details), a new or changed card filling itself in and the watch
   that queues them one at a time, the look-up-again after an update, search and show any card, and
-  list, preview and make master sets), ports for the clock, the unit of work, events, the server log
+  list, preview and make master sets; `open-trades/`: list, save and discard open trades), ports for the clock, the unit of work, events, the server log
   (`logging.ts`, used by every layer above the domain), the photo store, the kept copies, password
   hashing, random secrets, the account and guest files, the QR code, admin.json, the token file, the
   disk and the daily update, the card database (TCGdex), TCGplayer's catalog, the cards' changes and
@@ -1108,7 +1425,8 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   to open pages), a unit of work over it (`unit-of-work.ts`: all or nothing, one at a time, and run
   again if the store changed meanwhile), its repositories, the photo files (`photos/`), the kept
   copies (`backups/`), `auth.json` and `sessions.json` with scrypt password hashing (`accounts/`),
-  `guests.json`, the page's condition rules and the QR code (`guests/`), `admin.json`, PriceCharting's
+  `guests.json`, the page's condition rules and the QR code (`guests/`), `open-trades.json` (`open-trades/`; written
+  directly, not through the unit of work, which is for changes to the ledger), `admin.json`, PriceCharting's
   token file, status.txt, offsite.json and the disk (`admin/`), the server log with its daily files
   (`logging/logger.ts`), email through Gmail's SMTP server with Node's own TLS (`alerts/smtp-mailer.ts`), random secrets (`node-secrets.ts`), TCGdex over its API and tcgcsv.com
   (`catalog/`, each remembering its answers for a while), requests to other sites with retries
@@ -1121,7 +1439,14 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   error reports; `alerts/`: Administration → Alerts; `catalog/`: card details, Fill in missing details, Any card and master sets, all
   answering 503 when `CARD_LOOKUPS=off`) on `node:http`, with hand-written checks
   of each request and an exhaustive switch from error codes to HTTP statuses; the guest page's live
-  updates (`guests/feed.ts`).
+  updates (`guests/feed.ts`). Open trades (`open-trades/`) are for editors and administrators
+  only (view-only people get 403, signed-out visitors and guests 401): `GET /api/open-trades` lists
+  them, `PUT /api/open-trades/:id` creates or replaces one (`{baseVersion, customer, dealer,
+  mine}`; 409 `trade_changed` when another device saved first, 410 `trade_closed` when it was
+  recorded or discarded meanwhile, 409 `too_many_trades` for an 11th), and `DELETE
+  /api/open-trades/:id` discards one (204 even if already gone). Recording a trade with
+  `openTradeId` closes that open trade too. Every change reaches other open pages of editors and
+  administrators on `/api/events` as `{"type":"openTrade","id":…,"trade":{…}|null}`.
 - `src/compose.ts` wires the layers together and `src/main.ts` starts the server, building the
   store and the rest it hands over: within `src/`, they are the only files that know the concrete
   classes. `scripts/import-backup.ts` restores through the same use case as the page. The Express
@@ -1145,7 +1470,7 @@ applies the rate limits (not to signed-in administrators).
   `guest.html`/`guest.js` (the guest page).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in
   `tests/legacy/search.test.ts`); `watch.js` is the price watches and the Watchlist; `portfolio.js` and `selling.js` work out the Pricing and Selling views'
-  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/legacy/back.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/legacy/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `runtime.js` connects it to the server.
+  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/legacy/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/legacy/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/legacy/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `runtime.js` connects it to the server.
 
 Tests: `tests/<layer>/` holds the node:test tests for `src/` (the domain without fakes, use cases
 with the in-memory adapters); `tests/legacy/` holds the vitest suites from before the layers,
