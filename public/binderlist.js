@@ -72,5 +72,22 @@
     return { prev: i > 0 ? list[i - 1].id : null, next: i >= 0 && i < list.length - 1 ? list[i + 1].id : null };
   }
 
-  root.BinderList = { SORTS, summarise, ordered, matches, owners, groups, visited, neighbours };
+  /* The row to highlight among the list's rows, keys "group:binderId" in the order shown: the one
+     already highlighted while it's still there, else the first match while something is typed, else
+     the open binder in its own group (not under Recently opened), else none. */
+  function highlighted(keys, { key, query = "", current }) {
+    if (keys.includes(key)) return key;
+    if (query.trim()) return keys[0] ?? null;
+    return keys.find(k => k === `binders:${current}` || k === `cases:${current}`) ?? null;
+  }
+
+  /* the row an arrow key moves to (d: 1 down, -1 up), wrapping at the ends; with none highlighted,
+     Down starts at the first and Up at the last. null with no rows. */
+  function step(keys, key, d) {
+    const at = keys.indexOf(key), n = keys.length;
+    if (!n) return null;
+    return keys[at < 0 ? (d > 0 ? 0 : n - 1) : (at + d + n) % n];
+  }
+
+  root.BinderList = { SORTS, summarise, ordered, matches, owners, groups, visited, neighbours, highlighted, step };
 })(typeof window !== "undefined" ? window : globalThis);

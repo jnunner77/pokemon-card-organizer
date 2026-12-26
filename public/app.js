@@ -4898,8 +4898,7 @@ function bpRender(){
   $("#bpNew").hidden = !edit;
   const gs = BL.groups(all, {query:BP.q, owner:BP.owner, sort:S.binderSort, stats, recent:S.recentBinders, current:open});
   const keys = gs.flatMap(g => g.items.map(b => `${g.key}:${b.id}`));
-  // while typing, the first match is highlighted; otherwise the open binder, in its own group
-  if(!keys.includes(BP.key)) BP.key = (BP.q.trim() ? keys[0] : keys.find(k => k===`binders:${open}` || k===`cases:${open}`)) ?? null;
+  BP.key = BL.highlighted(keys, {key:BP.key, query:BP.q, current:open});
   const note = !all.length ? "No binders yet." : gs.length ? "" : `No binder matches “${BP.q.trim()}”.`;
   if($("#bpNote").textContent !== note) $("#bpNote").textContent = note;
   const row = (g, b) => {
@@ -4926,10 +4925,9 @@ function bpKey(e){
   if(e.key==="ArrowDown" || e.key==="ArrowUp"){
     if(!rows.length) return;
     e.preventDefault();
-    const d = e.key==="ArrowDown" ? 1 : -1, i = at<0 ? (d>0 ? 0 : rows.length-1) : (at+d+rows.length)%rows.length;
-    BP.key = rows[i].dataset.key;
-    rows.forEach((r, k) => r.classList.toggle("cur", k===i));
-    rows[i].scrollIntoView({block:"nearest"});
+    BP.key = window.BinderList.step(rows.map(r => r.dataset.key), BP.key, e.key==="ArrowDown" ? 1 : -1);
+    rows.forEach(r => r.classList.toggle("cur", r.dataset.key===BP.key));
+    rows.find(r => r.dataset.key===BP.key).scrollIntoView({block:"nearest"});
   } else if(e.key==="Enter"){ e.preventDefault(); rows[at]?.querySelector(".bp-main").click(); }
 }
 $("#binderRoot").addEventListener("click", e => {

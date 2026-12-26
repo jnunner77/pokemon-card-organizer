@@ -18,11 +18,13 @@ interface BinderList {
   groups: (binders: Binder[], o: { query?: string; owner?: string | null; sort?: string; stats?: Map<string, Partial<Stats>>; recent?: string[]; current?: string }) => Group[];
   visited: (recent: string[], id: string) => string[];
   neighbours: (list: Binder[], id?: string) => { prev: string | null; next: string | null };
+  highlighted: (keys: string[], o: { key: string | null; query?: string; current?: string }) => string | null;
+  step: (keys: string[], key: string | null, d: 1 | -1) => string | null;
 }
 const sandbox = { window: {} as { BinderList: BinderList } };
 const context = vm.createContext(sandbox);
 for (const file of ['search.js', 'binderlist.js']) vm.runInContext(fs.readFileSync(path.join(import.meta.dirname, '../../public', file), 'utf8'), context);
-const { SORTS, summarise, ordered, matches, owners, groups, visited, neighbours } = sandbox.window.BinderList;
+const { SORTS, summarise, ordered, matches, owners, groups, visited, neighbours, highlighted, step } = sandbox.window.BinderList;
 
 const held = (c: Card) => c.status !== 'sold' && c.status !== 'traded';
 const rules = { held, owned: (c: Card) => held(c) && !c.placeholder, valueOf: (c: Card) => c.value ?? null };
@@ -150,6 +152,40 @@ describe('previous and next', () => {
     expect(neighbours(shelf, '__loose')).toEqual({ prev: null, next: null });
     expect(neighbours(shelf, undefined)).toEqual({ prev: null, next: null });
     expect(neighbours([], 'b10')).toEqual({ prev: null, next: null });
+  });
+});
+
+describe('the highlighted row', () => {
+  const keys = ['recent:b', 'binders:a', 'binders:b', 'cases:c'];
+
+  it('stays where it is while the row is still listed', () => {
+    expect(highlighted(keys, { key: 'cases:c', query: 'x', current: 'a' })).toBe('cases:c');
+  });
+
+  it('is the first match while something is typed', () => {
+    expect(highlighted(keys, { key: null, query: 'b', current: 'a' })).toBe('recent:b');
+    expect(highlighted(keys, { key: 'binders:gone', query: 'b' })).toBe('recent:b');
+    expect(highlighted([], { key: null, query: 'b' })).toBe(null);
+  });
+
+  it('is otherwise the open binder in its own group, or none', () => {
+    expect(highlighted(keys, { key: null, query: '  ', current: 'b' })).toBe('binders:b');
+    expect(highlighted(keys, { key: null, current: 'c' })).toBe('cases:c');
+    expect(highlighted(keys, { key: null, current: 'gone' })).toBe(null);
+    expect(highlighted(keys, { key: null })).toBe(null);
+  });
+
+  it('moves with the arrows, wrapping at the ends', () => {
+    expect(step(keys, 'binders:a', 1)).toBe('binders:b');
+    expect(step(keys, 'binders:a', -1)).toBe('recent:b');
+    expect(step(keys, 'cases:c', 1)).toBe('recent:b');
+    expect(step(keys, 'recent:b', -1)).toBe('cases:c');
+  });
+
+  it('starts at the first going down and the last going up, and has nowhere to go with no rows', () => {
+    expect(step(keys, null, 1)).toBe('recent:b');
+    expect(step(keys, null, -1)).toBe('cases:c');
+    expect(step([], null, 1)).toBe(null);
   });
 });
 
