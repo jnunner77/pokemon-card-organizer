@@ -177,6 +177,28 @@ describe('guest viewing', () => {
     expect(await valueOf()).toBe(21);
   });
 
+  it("shows a played card's automatic price in full while scaling by condition is off, and leaves the price set for guests", async () => {
+    seed();
+    store.update('cards', 'listed1', { condition: 'Lightly Played' });
+    const app = makeApp();
+    const admin = await signInAdmin(app);
+    await admin.put('/api/admin/guests').send({ enabled: true }).expect(200);
+    const { agent } = await guest(app, 'Ash', 'ash@pallet.town');
+    const valueOf = async () => (await agent.get('/api/guest/cards').expect(200)).body.cards.find((c: { id: string }) => c.id === 'listed1').value;
+    const scale = (scaleByCondition: boolean) => admin.patch('/api/docs/settings/main').send({ scaleByCondition }).expect(200);
+    const seen = async () => {
+      const values: number[] = [await valueOf()];
+      for (const on of [false, true]) {
+        await scale(on);
+        values.push(await valueOf());
+      }
+      return values;
+    };
+    expect(await seen()).toEqual([18, 21, 18]);
+    await admin.patch('/api/docs/cards/listed1').send({ guestPrice: 2.5 }).expect(200);
+    expect(await seen()).toEqual([2.5, 2.5, 2.5]);
+  });
+
   it('lets several guests in at once, each with their own name and contact', async () => {
     const app = makeApp();
     await guests.setViewing.execute({ actor: 'test', enabled: true });

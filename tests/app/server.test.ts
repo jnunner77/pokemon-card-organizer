@@ -103,6 +103,12 @@ describe('documents', () => {
     expect(again.get('settings', 'main')).toEqual({ usdToCad: 1.41 });
   });
 
+  it('refuses a condition scaling setting that is not true or false, leaving the settings as they were', async () => {
+    await request(app).put('/api/docs/settings/main').send({ usdToCad: 1.41, scaleByCondition: false }).expect(200);
+    await request(app).patch('/api/docs/settings/main').send({ scaleByCondition: 'no' }).expect(400);
+    expect(store.get('settings', 'main')).toEqual({ usdToCad: 1.41, scaleByCondition: false });
+  });
+
   it('keeps a placeholder card, and switches it off', async () => {
     await request(app).put('/api/docs/cards/c1').send(card({ placeholder: true })).expect(200);
     expect(store.get('cards', 'c1')).toMatchObject({ placeholder: true });

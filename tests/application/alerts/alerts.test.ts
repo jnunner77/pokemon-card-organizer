@@ -32,7 +32,7 @@ function setUp() {
     ledger: ledger.reader,
     cards: ledger.cards,
     // Automatic prices for a played card are worth less, as in the page.
-    condition: { adjust: (card, price) => (typeof price['amount'] === 'number' ? (price['auto'] && card['condition'] === 'Damaged' ? price['amount'] * 0.15 : price['amount']) : null) },
+    condition: { adjust: (card, price, main) => (typeof price['amount'] === 'number' ? (price['auto'] && card['condition'] === 'Damaged' && main?.['scaleByCondition'] !== false ? price['amount'] * 0.15 : price['amount']) : null) },
     unitOfWork: ledger.unitOfWork,
     events: { publish: async (e) => void events.push(...e) },
     clock: { now: () => now },
@@ -106,6 +106,17 @@ describe('Checking price watches', () => {
   it('uses the value the binder shows: a played card\'s automatic price is adjusted for its condition', async () => {
     t.setUpMail();
     t.ledger.seed('cards', 'c1', { name: 'Lugia', condition: 'Damaged', watch: { buy: 20 }, prices: [market(100, '2026-10-20', { auto: true })] });
+    await t.check.execute();
+    assert.match(t.mailer.sent[0]?.message.subject ?? '', /Lugia at \$15\.00/);
+  });
+
+  it('compares the full automatic price while scaling by condition is off', async () => {
+    t.setUpMail();
+    t.ledger.seed('settings', 'main', { scaleByCondition: false });
+    t.ledger.seed('cards', 'c1', { name: 'Lugia', condition: 'Damaged', watch: { buy: 20 }, prices: [market(100, '2026-10-20', { auto: true })] });
+    await t.check.execute();
+    assert.equal(t.mailer.sent.length, 0);
+    t.ledger.seed('settings', 'main', { scaleByCondition: true });
     await t.check.execute();
     assert.match(t.mailer.sent[0]?.message.subject ?? '', /Lugia at \$15\.00/);
   });

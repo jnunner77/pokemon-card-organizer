@@ -85,10 +85,18 @@ describe('FileGuestDesk', () => {
 describe('PageConditionRules', () => {
   it('adjusts automatic (near-mint) prices for the card\'s condition, like the ledger does', () => {
     const rules = new PageConditionRules();
-    const adjust = rules.adjust.bind(rules);
+    const adjust = (card: Parameters<typeof rules.adjust>[0], p: Parameters<typeof rules.adjust>[1]) => rules.adjust(card, p, undefined);
     const price = { type: 'market', amount: 10, currency: 'CAD', date: '2026-10-01', at: '2026-10-01T12:00:00Z', auto: true };
     assert.equal(guestValue({ id: 'c1', condition: 'Lightly Played', prices: [price] }, 1.37, adjust), 9);
     assert.equal(guestValue({ id: 'c1', prices: [{ ...price, amount: 20.2 }] }, 1.37, adjust), 21);
+  });
+
+  it('gives the full automatic price when the settings turn the scaling off', () => {
+    const rules = new PageConditionRules();
+    const card = { id: 'c1', condition: 'Lightly Played' };
+    const price = { amount: 10, auto: true };
+    assert.equal(rules.adjust(card, price, { scaleByCondition: false }), 10);
+    assert.equal(rules.adjust(card, price, undefined), 8.5);
   });
 });
 
