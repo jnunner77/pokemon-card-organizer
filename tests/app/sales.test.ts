@@ -63,7 +63,7 @@ describe('the record a sale keeps', () => {
   });
 });
 
-describe('which cards are only on the Sales tab', () => {
+describe('which cards are only on the Sales view', () => {
   const sale = { soldCAD: 5 };
   it('is a sold or traded card with a sale', () => {
     expect(onSalesTab({ status: 'sold' }, sale)).toBe(true);

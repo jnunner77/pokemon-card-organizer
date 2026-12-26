@@ -380,8 +380,8 @@ Each card's details have an **Owner**: Megan, Justin, Maiya or Both (Megan and J
 binder's owner, or Justin's when the binder has none or the card isn't in a binder (change it before
 saving if it isn't); cards imported from CSV without an owner, and older cards, are blank until you set it.
 
-Binders and display cases have an owner too: chosen in *New binder* or the binder's settings (tap its
-tab again), and the one picked for a [master set](#master-sets) is kept on its binder. It's only the
+Binders and display cases have an owner too: chosen in *New binder* or the binder's settings (**Edit**
+in the binder list, or *Rename / edit binder*), and the one picked for a [master set](#master-sets) is kept on its binder. It's only the
 starting owner for cards added to it (with *+ Add card*, an empty pocket, or photos of a page);
 changing it doesn't change the cards already in it. It's saved with *Save changes*, copied by *Duplicate*, and has its own
 *Owner* column in CSV import and export.
@@ -515,7 +515,7 @@ cards sold from one binder:
   binder, owner or month to see just its sales.
 
 Profit is what each card sold for against what you paid for it, or its market price when you hadn't
-logged a paid price, as it was on the day you sold it (the same profit as the Sales tab). Cards with
+logged a paid price, as it was on the day you sold it (the same profit as the Sales view). Cards with
 neither are counted in what sold but not in the profit.
 
 ## Price watches and alerts
@@ -536,7 +536,7 @@ PriceCharting products and an eBay search.
   get it, **I got it: add to my cards** in its details makes it yours (no longer watched to buy), ready
   to put in a binder under *Location*; moving it into a binder straight away makes it a placeholder
   there, still watched.
-- **The Watchlist** tab lists every watched card and every card on the watchlist, the ones that
+- **The Watchlist** view lists every watched card and every card on the watchlist, the ones that
   reached a price first (*Buy now*, *Sell now*), then the closest. Watched cards have a mark on their
   pocket (a star once a price is reached) and *Watching* in the List view. The alert emails' *Open your
   watchlist* link opens it.
@@ -661,7 +661,7 @@ Nothing in the ledger changes until you record it (step 4). You can have [severa
    - marks your cards **Traded**, out of their binders (their pockets stay empty), each sold for its
      share, by value, of what you got (the dealer's cards' value plus the cash you got, less the
      cash you gave), with its profit;
-   - shows the trade on the **Sales** tab as one group: what you gave and got, your cards with their
+   - shows the trade on the **Sales** view as one group: what you gave and got, your cards with their
      profit, and the cards you got with what each cost. Its **Undo** (or the one on the toast) puts
      your cards back where they were, removes the cards you got and makes filled placeholders
      placeholders again. A trade where you give only cash is there too, with no sale.
@@ -744,7 +744,7 @@ other card.
 
 ## Change a binder's pockets per page
 
-A binder's settings (tap its tab again) choose its **pockets per page**: 4, 9, 12 or 16, and
+A binder's settings (**Edit** in the binder list, or *Rename / edit binder*) choose its **pockets per page**: 4, 9, 12 or 16, and
 whether to **Hide from guests** (see [Guests from a QR code](#guests-from-a-qr-code)). Changing the pockets
 keeps every card in the same order, empty pockets included: the pockets are counted from page 1,
 pocket 1 and laid out again on pages of the new size, so going from 9 to 4 puts pockets 5–8 of page
@@ -757,7 +757,7 @@ checked.
 
 ## Delete a binder
 
-A binder's or display case's settings (tap its tab again) always offer **Delete binder** (or
+A binder's or display case's settings (**Edit** in the binder list, or *Rename / edit binder*) always offer **Delete binder** (or
 **Delete display case**), whether or not it holds cards. For an empty one it asks once. For one with
 cards it asks *Delete IR and its 12 cards (3 placeholders)?*, and says their price history and
 photos go too, that sold and traded cards stay in Sales, and that it can't be undone; *Keep* backs
@@ -848,7 +848,7 @@ counts pockets (with the number of cards after it when they differ).
 A **display case** is storage with no pages or pockets, like the case you take to card shows. Make
 one with *+ New binder* and choose *Display case* as its type (a binder or case can change type
 while it's empty, and either can be deleted with its cards, see [Delete a binder](#delete-a-binder)).
-Its tab has an outlined swatch, and it works like a binder everywhere else: List view, filters,
+It has an outlined swatch, and it works like a binder everywhere else: List view, filters,
 totals, Find (*Show in case*), quick sell, Pricing and Selling.
 
 - **Its cards** show together as one grid, by price (high to low), name, set and number, or newest
@@ -948,6 +948,15 @@ when you've rearranged the binder and want to keep the new layout instead.
 
 - **Binders and pages** with 4, 9, 12 or 16 pockets per page, drawn like the real thing.
   Swipe between pages on a phone. Or a [display case](#display-cases), with no pages or pockets.
+- **Switching binders**: the bar over the binder shows the one that's open (colour, name and number
+  of cards) with **‹** and **›** for the previous and next, *Not in a binder*, *Sales*, *Watchlist*
+  and *+ New binder*. Tap the open binder for the list of every binder and display case, each with
+  its cards, pages, owner, how many are owned when it has placeholders, its value and whether it's
+  hidden from guests. Type to narrow it by name or owner (accents and case don't matter), pick an
+  owner when binders have different ones, and sort by order added, A to Z, most cards or highest
+  value: the device remembers the sort, and **‹** and **›** follow it. With 9 or more binders the last
+  few you opened are at the top. **Edit** on a row renames, changes or deletes that binder without
+  opening it. Arrow keys, Enter and Escape work in the list, and the phone's Back closes it.
 - **Cards** with set, number, rarity, variant, language, condition, grading, illustrator,
   status (in binder, listed, out for grading, sold, traded) and notes.
   A pocket shows its card's variant under the name, so a set's 1st Edition, Shadowless and
@@ -956,13 +965,13 @@ when you've rearranged the binder and want to keep the new layout instead.
   them and keeps you on the binder. Closing them with something you haven't saved (a detail, a
   price you're adding or editing, a move you're setting up) asks first, whether by Back, ✕,
   tapping outside, Escape or opening another card, and so does leaving the page. Back also closes
-  the Pricing and Selling views, returning to the binders instead of leaving the page.
+  the binder list, and the Pricing and Selling views, returning to the binders instead of leaving the page.
 - **Find a card** (the *Find a card* button, or press `/` or Ctrl+K (⌘K), which open it on **Any card**): type a Pokémon name, set name, set code,
   set number or illustrator, in any combination ("pikachu m22", "base set 2 118", "7/15",
   "pikachu kodama"). Cards with a blank illustrator can be filled in with *Settings → Update all
   cards → Details*. Each match shows
   where it is; **Show in binder** turns to its binder and page and highlights the pocket (loose
-  cards are highlighted in their list; sold cards open on the Sales tab), and **Full screen** opens
+  cards are highlighted in their list; sold cards open on the Sales view), and **Full screen** opens
   it in the photo viewer,
   flipping through all the matches. Copies of one card (same printing, variant, language and grade)
   show once, at the first copy's place, with "· 4 copies"; sold or traded copies and placeholders or
@@ -1126,10 +1135,10 @@ when you've rearranged the binder and want to keep the new layout instead.
   ignored while you're typing in a field or a dialog is open (number keys also do nothing in the
   table, pricing or selling views, or in the display case), and every action also has its button, so touch screens lose nothing.
 - **Quick sell** one or many cards (press and hold to select), with profit against what you
-  paid (or the market price). A **Sales** tab totals it, and a sale can be undone.
+  paid (or the market price). A **Sales** view totals it, and a sale can be undone.
   **Sold and traded cards leave their binder:** their pocket is free for another card, and the
-  Sales tab is the only place that shows them (not a binder, display case, *Not in a binder* or the
-  Table). *Find a card* still finds them and opens them on the Sales tab. The binder, page and
+  Sales view is the only place that shows them (not a binder, display case, *Not in a binder* or the
+  Table). *Find a card* still finds them and opens them on the Sales view. The binder, page and
   pocket they left are remembered, so *Selling* still counts a sale under the binder it came from
   and *Undo* puts the card back in its pocket. *Add a price → My sale* records a sale like Quick
   sell (price, profit, where from), with an *Undo* in the message. *My sale* is refused on
@@ -1139,13 +1148,13 @@ when you've rearranged the binder and want to keep the new layout instead.
   Several cards sold together for one price (3 cards for $18) are a **bundle**: choose *One price
   for all*, enter the total, and it's split across the cards by market value, evenly or by hand
   (to the cent; Sell waits until the shares add up). Each card gets its own sale price and profit,
-  and the Sales tab keeps the bundle together under one row, whose *Undo* puts every card back.
+  and the Sales view keeps the bundle together under one row, whose *Undo* puts every card back.
 - **Where** a price came from, a card sold or was bought (*Add a price*, Quick sell, Bulk buy) is a
   dropdown of the usual places (eBay, Card show, PriceCharting…); *Custom…* shows a field to type
   any other place.
 - **CSV import and export**, with a template, per-row checks and a "rows to fix" file. Rows for
   the same card in one pocket go in together as copies. A row whose Status is Sold or Traded isn't
-  put in a binder: the preview says it goes to the Sales tab when the row has a Sold for price,
+  put in a binder: the preview says it goes to the Sales view when the row has a Sold for price,
   and under Not in a binder otherwise. The *Kind*, *Sealed type*, *TCGplayer product* and
   *PriceCharting product* columns carry sealed product (see [Sealed product](#sealed-product)).
   A large import slows down when the server asks it to, and the page behind is locked while it saves. A row the server refuses shows the
@@ -1503,7 +1512,7 @@ in (`gate.ts`), the cross-site check, the routes, and the pages and fonts from `
   `guest.html`/`guest.js` (the guest page).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in
   `tests/app/search.test.ts`); `watch.js` is the price watches and the Watchlist; `portfolio.js` and `selling.js` work out the Pricing and Selling views'
-  numbers; `back.js` makes Back close a card's details and the Pricing and Selling views (tested in `tests/app/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/app/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/app/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `importerrors.js` words why a row didn't save or the import stopped (tested in `tests/app/importerrors.test.ts`); `runtime.js` connects it to the server.
+  numbers; `binderlist.js` summarises, searches, groups and orders the binders for the binder bar and list (tested in `tests/app/binderlist.test.ts`); `back.js` makes Back close a card's details, the binder list and the Pricing and Selling views (tested in `tests/app/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/app/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/app/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `importerrors.js` words why a row didn't save or the import stopped (tested in `tests/app/importerrors.test.ts`); `runtime.js` connects it to the server.
 
 Tests: everything runs on node:test. `tests/<layer>/` holds the tests for `src/` (the domain
 without fakes, use cases with the in-memory adapters); `tests/app/` holds the suites that drive the

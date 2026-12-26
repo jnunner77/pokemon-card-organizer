@@ -12,6 +12,11 @@ const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePa
 const fail = (m) => {
   throw new Error(m);
 };
+// Switch to a binder from the binder list.
+const openBinder = async (page, name) => {
+  await page.locator('#btnBinders').click();
+  await page.locator('.bp-main').filter({ hasText: name }).first().click();
+};
 const errors = [];
 const watch = (page) => {
   page.on('pageerror', (e) => errors.push(e.message));
@@ -96,7 +101,7 @@ try {
   await page.locator('[data-qsamt]').fill('30');
   await page.locator('#qs_go').click();
   await page.getByText(/Sold Charizard ex for \$30\.00/).waitFor();
-  await page.getByRole('tab', { name: /Sales/ }).click();
+  await page.locator('#bchip_sales').click();
   await page.locator('.salestbl').getByText('Charizard ex').waitFor();
 
   // Undo puts it back in the binder.
@@ -104,7 +109,7 @@ try {
   await page.getByText(/back in Trade binder/).waitFor();
 
   // Find it by set code and number: Show in binder highlights its pocket; Full screen opens the viewer.
-  await page.getByRole('tab', { name: /Sales/ }).click();
+  await page.locator('#bchip_sales').click();
   await page.keyboard.press('/');
   await page.locator('[data-find="mode"][data-mode="any"][aria-pressed="true"]').waitFor(); // "/" opens Any card (AB#581)
   await page.locator('[data-find="mode"][data-mode="mine"]').click();
@@ -146,7 +151,7 @@ try {
   await page.getByRole('button', { name: 'Create display case' }).click();
   await page.getByText('Show case created').waitFor();
   await page.locator('[data-caseadd]').waitFor();
-  await page.getByRole('tab', { name: /Trade binder/ }).click();
+  await openBinder(page, 'Trade binder');
   await page.locator('[data-card]').filter({ hasText: 'Charizard ex' }).click();
   await page.locator('#m_binder').selectOption({ label: 'Show case' });
   await page.locator('#btnMove').click();
@@ -169,7 +174,7 @@ try {
   await page.locator('#mv_binder').selectOption({ label: 'Trade binder · 0 cards' });
   await page.locator('#mvGo').click();
   await page.getByText(/Moved Charizard ex to Trade binder · Page 1 · Pocket 1/).waitFor();
-  await page.getByRole('tab', { name: /Trade binder/ }).click();
+  await openBinder(page, 'Trade binder');
   await page.locator('.pocket[data-card]').filter({ hasText: 'Charizard ex' }).waitFor();
 
   // Table: edit a card's owner and notes in the cells, filter by a header, and the other tab follows.
@@ -415,14 +420,17 @@ try {
   if (!(await page.request.put(new URL('api/docs/cards/e2e-eevee', BASE).href, { data: seen })).ok()) fail('adding the view-only card');
   await v.goto(BASE);
   await v.getByText('You have view-only access.').waitFor();
-  await v.getByRole('tab', { name: /View shelf/ }).tap();
+  await v.locator('#btnBinders').tap();
+  await v.locator('.bp-main').filter({ hasText: 'View shelf' }).tap();
   await v.locator('[data-card="e2e-eevee"]').waitFor();
   const offered = async (selectors) => {
     for (const s of selectors) if (await v.locator(s).filter({ visible: true }).count()) fail(`a view-only person is offered ${s}`);
   };
   await offered(['#btnImport', '#btnCsvImport', '#btnBulkBuy', '#btnNewBinder', '#btnBinderSettings', '#btnScanCards', '#btnAdd', '#btnAddSealed', '#vArrange', '.pchip.new', '[data-empty]', '[data-rename]']);
-  await v.getByRole('tab', { name: /View shelf/ }).tap(); // the open tab opens no editor
-  if (await v.locator('.modal').count()) fail('tapping the open tab opened the binder editor for a view-only person');
+  await v.locator('#btnBinders').tap(); // the list offers a view-only person nothing to change
+  await offered(['[data-bp="edit"]', '#bpNew']);
+  await v.locator('.bp-main[aria-current="true"]').tap(); // the open binder's row only closes the list
+  if (await v.locator('.modal, .bp').count()) fail('tapping the open binder did not just close the list for a view-only person');
   await v.locator('[data-card="e2e-eevee"]').tap();
   await v.locator('#cardForm').waitFor();
   await offered(['#btnSave', '#btnDel', '#btnDup', '#btnQuickSell', '#photoPicker', '#btnMove', '#btnAddPrice', '#btnGpSave', '#btnWatchSave', '[data-pr]', '[data-pedit]']);
@@ -632,7 +640,7 @@ try {
   await counter.waitFor({ state: 'detached', timeout: 120000 });
   await page.getByText(/^Sold 130 cards together for \$130\.00/).waitFor();
   if ((await imported()).filter((c) => c.status === 'sold' && c.sale?.bundle).length !== 130) fail('not every card was sold');
-  await page.getByRole('tab', { name: /Sales/ }).click();
+  await page.locator('#bchip_sales').click();
   await page.locator('[data-unbundle]').first().click();
   await counter.filter({ hasText: /Putting back \d+ of 130/ }).waitFor();
   if (!(await appInert())) fail('the page behind the bundle Undo is not inert');

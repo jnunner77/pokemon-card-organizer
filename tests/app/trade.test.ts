@@ -450,7 +450,7 @@ describe('the trade as it is recorded', () => {
   });
 });
 
-describe('where the cards I get go, and the Sales tab', () => {
+describe('where the cards I get go, and the Sales view', () => {
   it('starts each card at its placeholder or no binder, and keeps a choice still on offer', () => {
     const items = [{ key: 'a', ph: 'p1', phIds: ['p1', 'p2'] }, { key: 'b', ph: null, phIds: [] }, { key: 'c', ph: null, phIds: [] }];
     expect(landings(items, undefined, ['b1'])).toEqual({ a: 'ph:p1', b: '', c: '' });

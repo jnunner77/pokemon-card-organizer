@@ -364,7 +364,7 @@
   }
 
   /**
-   * The Sales tab's rows, newest first: a bundle's sales together, a trade's sales together, and a
+   * The Sales view's rows, newest first: a bundle's sales together, a trade's sales together, and a
    * trade where I gave no card of mine (cash only) as a group of its own, found by the cards I got.
    * sales: [{c, s}] newest first (s: the sale, with its date, bundle and trade); cards: every card.
    * Returns sales ({c, s}), {bundle, items} and {trade, items} groups (items [] for a cash-only trade).
