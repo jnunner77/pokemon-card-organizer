@@ -4920,16 +4920,24 @@ function bpKey(e){
     if(e.shiftKey ? i<=0 : i<0 || i===f.length-1){ e.preventDefault(); f[e.shiftKey ? f.length-1 : 0]?.focus(); }
     return;
   }
-  if(e.target.id!=="bpQ" || e.isComposing) return;
-  const rows = [...$("#bpList").querySelectorAll(".bp-row")], at = rows.findIndex(r => r.dataset.key===BP.key);
+  // In the search box and on a row's buttons; the Sort select keeps its own arrows.
+  const on = e.target.closest?.(".bp-row");
+  if((!on && e.target.id!=="bpQ") || e.isComposing) return;
+  const rows = [...$("#bpList").querySelectorAll(".bp-row")];
   if(e.key==="ArrowDown" || e.key==="ArrowUp"){
     if(!rows.length) return;
     e.preventDefault();
-    BP.key = window.BinderList.step(rows.map(r => r.dataset.key), BP.key, e.key==="ArrowDown" ? 1 : -1);
-    rows.forEach(r => r.classList.toggle("cur", r.dataset.key===BP.key));
-    rows.find(r => r.dataset.key===BP.key).scrollIntoView({block:"nearest"});
-  } else if(e.key==="Enter"){ e.preventDefault(); rows[at]?.querySelector(".bp-main").click(); }
+    bpCur(window.BinderList.step(rows.map(r => r.dataset.key), on ? on.dataset.key : BP.key, e.key==="ArrowDown" ? 1 : -1));
+    const to = rows.find(r => r.dataset.key===BP.key);
+    if(on) to.querySelector(".bp-main").focus({preventScroll:true});
+    to.scrollIntoView({block:"nearest"});
+  } else if(e.key==="Enter" && !on){ e.preventDefault(); rows.find(r => r.dataset.key===BP.key)?.querySelector(".bp-main").click(); } // a focused button clicks itself
 }
+function bpCur(key){
+  BP.key = key;
+  $("#bpList").querySelectorAll(".bp-row").forEach(r => r.classList.toggle("cur", r.dataset.key===key));
+}
+$("#binderRoot").addEventListener("focusin", e => { const r = e.target.closest(".bp-row"); if(r) bpCur(r.dataset.key); });
 $("#binderRoot").addEventListener("click", e => {
   const a = e.target.closest("[data-bp]"); if(!a) return;
   const k = a.dataset.bp;
