@@ -12,7 +12,7 @@ export interface SettingSnapshot {
   readonly fields: Fields;
 }
 
-/** A settings document: the page's own (main: the exchange rate) or one of the server's. */
+/** A settings document: the page's own (main: the exchange rate and condition scaling) or one of the server's. */
 export class Setting {
   readonly #id: SettingId;
   #fields: Fields;

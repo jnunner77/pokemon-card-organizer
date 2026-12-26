@@ -66,9 +66,10 @@ export class CheckWatches {
     const at = now.toISOString();
     const ledger = await deps.ledger.read();
     // The same rate the binder shows prices at: the last update's, or 1.37 before there is one (as the page and the update use).
-    const saved = Number(ledger.settings.find((s) => s.id === 'main')?.['usdToCad']);
+    const main = ledger.settings.find((s) => s.id === 'main');
+    const saved = Number(main?.['usdToCad']);
     const rate = saved > 0 ? saved : DEFAULT_USD_TO_CAD;
-    const valueOf = (id: string, fields: Readonly<Record<string, unknown>>) => cardValue({ ...fields, id }, rate, (c, p) => deps.condition.adjust(c, p));
+    const valueOf = (id: string, fields: Readonly<Record<string, unknown>>) => cardValue({ ...fields, id }, rate, (c, p) => deps.condition.adjust(c, p, main));
 
     const touched: Due[] = [];
     for (const card of ledger.cards) {

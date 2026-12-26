@@ -7,9 +7,11 @@ import { expect } from './support/expect.ts';
 // public/condition.js is a plain browser script; load it the way the page does.
 type Card = { condition?: string; grader?: string };
 type Price = { amount: number; auto?: boolean };
-const sandbox = { window: {} as { BinderCondition: { factor: (c: Card) => number; adjust: (c: Card, p: Price) => number | null } } };
+type Settings = { scaleByCondition?: boolean | null; usdToCad?: number };
+type Rules = { scales: (s?: Settings) => boolean; factor: (c: Card, s?: Settings) => number; adjust: (c: Card, p: Price, s?: Settings) => number | null };
+const sandbox = { window: {} as { BinderCondition: Rules } };
 vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../../public/condition.js'), 'utf8'), sandbox);
-const { factor, adjust } = sandbox.window.BinderCondition;
+const { scales, factor, adjust } = sandbox.window.BinderCondition;
 
 describe("a card's condition and its value", () => {
   it('takes the upper end of each range of the near-mint price', () => {
@@ -28,5 +30,17 @@ describe("a card's condition and its value", () => {
     expect(adjust({ condition: 'Damaged' }, { amount: 100, auto: true })).toBe(15);
     expect(adjust({ condition: 'Lightly Played' }, { amount: 2.85 })).toBe(2.85);
     expect(adjust({ condition: 'Lightly Played' }, undefined as unknown as Price)).toBeNull();
+  });
+
+  it('scales unless the settings say false', () => {
+    expect([undefined, {}, { scaleByCondition: null }, { scaleByCondition: true }, { scaleByCondition: false }].map((s) => scales(s))).toEqual([true, true, true, true, false]);
+  });
+
+  it('counts every card in full when the scaling is off', () => {
+    const off = { scaleByCondition: false };
+    expect(['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'].map((condition) => factor({ condition }, off))).toEqual([1, 1, 1, 1, 1]);
+    expect(adjust({ condition: 'Damaged' }, { amount: 100, auto: true }, off)).toBe(100);
+    expect(adjust({ condition: 'Lightly Played' }, { amount: 2.85 }, off)).toBe(2.85);
+    expect(adjust({ condition: 'Heavily Played', grader: 'PSA' }, { amount: 40, auto: true }, off)).toBe(40);
   });
 });

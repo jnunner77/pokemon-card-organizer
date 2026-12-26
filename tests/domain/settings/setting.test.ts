@@ -12,6 +12,14 @@ describe('Setting', () => {
     assert.equal(s.replace({ usdToCad: -1 }, AT).ok, false);
   });
 
+  it('takes whether prices are scaled by condition, and keeps it when the rate changes', () => {
+    for (const scaleByCondition of [true, false, null]) assert.equal(Setting.create('main' as SettingId, { scaleByCondition }, AT).ok, true);
+    assert.equal(Setting.create('main' as SettingId, { scaleByCondition: 'no' }, AT).ok, false);
+    const s = value(Setting.create('main' as SettingId, { usdToCad: 1.4, scaleByCondition: false }, AT));
+    value(s.merge({ usdToCad: 1.5 }, AT));
+    assert.deepEqual(s.fields, { usdToCad: 1.5, scaleByCondition: false });
+  });
+
   it('only main is the page’s to write; the rest are the server’s', () => {
     assert.equal(pageMayWrite('main'), true);
     assert.equal(pageMayWrite('pricing'), false);

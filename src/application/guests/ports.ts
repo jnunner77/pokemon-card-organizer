@@ -25,9 +25,12 @@ export interface CardLookup {
   card(id: string): Promise<CardRecord | undefined>;
 }
 
-/** The page's condition adjustment (public/condition.js), so guests see the value the ledger shows. */
+/**
+ * The page's condition adjustment (public/condition.js), so guests see the value the ledger shows.
+ * `settings` is the ledger's settings/main, which can turn the scaling off.
+ */
 export interface ConditionRules {
-  adjust(card: CardRecord, price: Readonly<Record<string, unknown>>): number | null;
+  adjust(card: CardRecord, price: Readonly<Record<string, unknown>>, settings: Readonly<Record<string, unknown>> | undefined): number | null;
 }
 
 /** The guest link's QR code, as an SVG picture. */

@@ -40,8 +40,8 @@ const toCAD = p => p.currency === "USD" ? p.amount * (Number(S.settings.usdToCad
 const byDateDesc = (a,b) => (b.date||"").localeCompare(a.date||"") || (b.at||"").localeCompare(a.at||"");
 const prices = c => Array.isArray(c.prices) ? c.prices.slice().sort(byDateDesc) : [];
 const latestOf = (c, types) => prices(c).find(p => types.includes(p.type) && typeof p.amount === "number");
-/* a card's value: its latest market price or sold comp; automatic (near-mint) prices adjusted for its condition (condition.js) */
-const valueOf = c => { const p = latestOf(c, ["comp","market"]); return p ? toCAD({...p, amount:window.BinderCondition.adjust(c, p)}) : null; };
+/* a card's value: its latest market price or sold comp; automatic (near-mint) prices adjusted for its condition, unless Settings turns that off (condition.js) */
+const valueOf = c => { const p = latestOf(c, ["comp","market"]); return p ? toCAD({...p, amount:window.BinderCondition.adjust(c, p, S.settings)}) : null; };
 const paidOf = c => { const p = latestOf(c, ["paid"]); return p ? toCAD(p) : null; };
 const soldOf = c => { const p = latestOf(c, ["mysale"]); return p ? toCAD(p) : null; };
 const held = c => !["sold","traded"].includes(c.status);
@@ -2147,7 +2147,9 @@ function lookupLinks(c){
 function renderPriceSummary(c){
   const box = $("#valueBox"); if(!box) return;
   const v = valueOf(c), lp = latestOf(c,["comp","market"]), pd = paidOf(c), sd = soldOf(c);
-  const f = window.BinderCondition.factor(c), cond = lp?.auto && f!==1 ? ` · ${c.condition} ${Math.round(f*100)}% of ${money(toCAD(lp))} near mint` : "";
+  const f = window.BinderCondition.factor(c, S.settings);
+  const cond = !lp?.auto ? "" : f!==1 ? ` · ${c.condition} ${Math.round(f*100)}% of ${money(toCAD(lp))} near mint`
+    : window.BinderCondition.factor(c)!==1 ? " · near-mint price, not scaled by condition" : "";
   const basis = lp ? `${(PTYPES.find(t=>t[0]===lp.type)||[,""])[1]} · ${lp.date||""}${lp.where?` · ${lp.where}`:""}${cond}` : canEdit() ? "Log a sold comp or market price below" : "No price yet";
   const si = saleInfo(c);
   const gain = si ? si.profit : (v != null && pd != null ? v - pd : null);
@@ -2388,7 +2390,9 @@ const tcgOff = p => p?.pair?.source==="tcgplayer" && !!p.pair.off;
 function latestLine(c, last){
   const at = `Latest ${esc(money(last.amount))}`, on = ` on ${esc(last.date)}${esc(quoteText(last))}`;
   if(last.grade) return `${at}${on} for this ${esc(c.grader)} ${esc(c.grade)} card. A graded card is valued at PriceCharting's price for its grade, or the nearest grade it has, updated every day; the last 30 days are kept.`;
-  const cond = window.BinderCondition.factor(c)!==1 ? `, so ${esc(money(window.BinderCondition.adjust(c, last)))} for this ${esc(c.condition)} copy (${Math.round(window.BinderCondition.factor(c)*100)}%)` : "";
+  const f = window.BinderCondition.factor(c, S.settings);
+  const cond = f!==1 ? `, so ${esc(money(window.BinderCondition.adjust(c, last, S.settings)))} for this ${esc(c.condition)} copy (${Math.round(f*100)}%)`
+    : window.BinderCondition.factor(c)!==1 ? `, used in full for this ${esc(c.condition)} copy (scaling by condition is off in Settings)` : "";
   const ungraded = graded(c) ? ` PriceCharting has no graded price for this card${pcReady()?"":" (it isn't set up on this server)"}, so its ungraded price is used.` : "";
   return `${at} near mint${on}${cond}. ${methodText(c)} Updated every day; the last 30 days are kept.${ungraded}`;
 }
@@ -3866,10 +3870,13 @@ async function undoSort(b, before, after){
 }
 function settingsModal(){
   const nc = S.cards.length, nb = S.binders.length, edit = canEdit();
+  const scales = window.BinderCondition.scales(S.settings);
+  const shares = Object.entries(window.BinderCondition.FACTORS).filter(([k])=>k!=="Near Mint").map(([k,f])=>`${k} ${Math.round(f*100)}%`).join(", ");
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-label="Settings">
     <h2>Settings</h2><p class="lead">Totals are shown in Canadian dollars. ${edit?"Prices you log":"Prices logged"} in US dollars are converted with this rate.</p>
     ${edit?`<div class="field"><label for="s_rate">1 USD = ? CAD</label><input id="s_rate" class="mono" type="number" step="0.0001" min="0.5" max="3" value="${esc(S.settings.usdToCad)}"></div>`:`<p>1 USD = <b class="mono">${esc(S.settings.usdToCad)}</b> CAD</p>`}
     <p class="hint">${S.settings.usdToCadSource?`Updated every day from the ${esc(S.settings.usdToCadSource)}${S.settings.usdToCadDate?` (${esc(S.settings.usdToCadDate)})`:""}. It converts prices ${edit?"you log":"logged"} in US dollars; automatic prices are converted on the day they're logged.`:"It changes every total that includes a USD price."}</p>
+    ${edit?`<div class="field"><label class="phswitch"><input type="checkbox" id="s_cond" role="switch" ${scales?"checked":""}><span><b>Scale prices by condition</b> <span class="hint">Automatic prices are for near-mint cards. On: ${esc(shares)}. Off: every raw card counts the full price. Applies for everyone, including guests' prices and price alerts. Prices you log and graded cards don't change.</span></span></label></div>`:`<p>Prices are scaled by condition: <b>${scales?"on":"off"}</b></p>`}
     <div class="mfoot">${edit?`<button class="btn" type="button" data-mclose>Cancel</button><button class="btn primary" type="button" id="sSave">Save</button>`:`<button class="btn" type="button" data-mclose>Close</button>`}</div>
     ${!edit?"":`<div class="sec" style="margin-top:18px;border-top:1px solid var(--line-2);padding-top:14px">
       <h3>Backups</h3>
@@ -3882,9 +3889,13 @@ function settingsModal(){
     ${detailsSettingsHTML()}
     ${S.me?.user?`<div class="mfoot" style="justify-content:space-between;align-items:center;border-top:1px solid var(--line-2);padding-top:14px"><span class="hint">Signed in as <b>${esc(S.me.user.name)}</b> (${esc(S.me.user.username)}, ${esc(S.me.user.role)})</span><span style="display:flex;gap:8px">${S.me.user.role==="admin"?`<a class="btn sm" href="admin.html">Administration</a>`:""}${S.me.authEnabled?`<button class="btn sm" type="button" id="sSignOut">Sign out</button>`:""}</span></div>`:""}
     </div></div>`;
+  /* what's saved is only what was changed here (settingssave.js) */
+  const rateWas = $("#s_rate")?.value;
   const save = $("#sSave"); if(save) save.onclick = async () => {
-    const r = parseFloat($("#s_rate").value); if(!(r>0)) return toast("Enter a rate like 1.37.");
-    if(await guard(()=> S.db.doc("settings/main").set({...S.settings, usdToCad:r}))){ closeModal(); toast("Rate saved"); }
+    const {error, next, message} = window.BinderSettingsSave.plan(S.settings, {rate:rateWas, scales}, {rate:$("#s_rate").value, scales:$("#s_cond").checked});
+    if(error) return toast(error);
+    if(!next) return closeModal();
+    if(await guard(()=> S.db.doc("settings/main").set(next))){ closeModal(); toast(message); }
   };
   const backup = $("#sBackup"); if(backup) backup.onclick = () => window.ledgerBackup?.download();
   const signOut = $("#sSignOut"); if(signOut) signOut.onclick = async () => { try{ await window.ledgerApi.call("POST","api/auth/logout"); }catch(_){} location.replace("login.html"); };
@@ -6211,7 +6222,7 @@ const PV_KEYS = {set: c => window.BinderFilter.setOf(c) || "No set", binder: c =
 const dLabel = (d, year=true) => new Date(d+"T12:00:00Z").toLocaleDateString(undefined, {month:"short", day:"numeric", ...(year?{year:"numeric"}:{}), timeZone:"UTC"});
 const pctText = p => p==null || !isFinite(p) ? "—" : (p>=0?"+":"−") + Math.abs(p).toFixed(1) + "%";
 const tone = n => n>0.004 ? "pos" : n<-0.004 ? "neg" : "";
-const pvValue = (c, p) => { const a = window.BinderCondition.adjust(c, p); return a==null ? null : toCAD({...p, amount:a}); };
+const pvValue = (c, p) => { const a = window.BinderCondition.adjust(c, p, S.settings); return a==null ? null : toCAD({...p, amount:a}); };
 
 function openPricing(){ PV.open = true; PV.hover = null; pvSave(); if(SV.open){ SV.open = false; svSave(); } render(); window.scrollTo({top:0}); }
 function closePricing(){ PV.open = false; PV.hover = null; pvSave(); render(); }
@@ -6249,7 +6260,7 @@ function renderPricing(){
   const startsLate = D.earliest && D.earliest > r.from, yr = r.from.slice(0,4)!==r.to.slice(0,4);
   v.innerHTML = `
     <div class="pv-head">
-      <div><h2>Pricing</h2><p class="hint">${esc(dLabel(r.from))} to ${esc(dLabel(r.to))} · in CAD, at each card's condition</p></div>
+      <div><h2>Pricing</h2><p class="hint">${esc(dLabel(r.from))} to ${esc(dLabel(r.to))} · in CAD, ${window.BinderCondition.scales(S.settings)?"at each card's condition":"at near-mint prices, not scaled by condition"}</p></div>
       <button class="btn" type="button" id="pvClose">‹ Back to binders</button>
     </div>
     <div class="listbar pv-bar" role="group" aria-label="What to show">
@@ -7280,7 +7291,7 @@ async function boot(){
   const onErr = e => { console.error(e); if(e?.code==="revoked"||e?.code==="not_granted"){ S.mode="nodb"; render(); } };
   db.collection("binders").onSnapshot(s => { S.binders = s.docs.map(d=>({id:d.id, ...d.data()})); got.b=true; done(); }, onErr);
   db.collection("cards").onSnapshot(s => { S.cards = s.docs.map(d=>({id:d.id, ...d.data()})); got.c=true; trPrune(); if(S.sel && S.sel!=="__new" && !S.cards.some(c=>c.id===S.sel)) { S.sel=null; } done(); if($("#chkCard")) renderChecks(); }, onErr);
-  db.doc("settings/main").onSnapshot(s => { if(s.exists) S.settings = {...S.settings, ...s.data()}; if(S.mode==="ready") render(); }, onErr);
+  db.doc("settings/main").onSnapshot(s => { S.settings = {usdToCad:1.37, ...(s.exists ? s.data() : {})}; if(S.mode==="ready") render(); trRefresh(); }, onErr);
   db.doc("settings/details").onSnapshot(s => { S.detailsRun = s.exists ? s.data() : {}; const sd=$("#sDetails"); if(sd) sd.outerHTML = detailsSettingsHTML(); const ua=$("#sUpdateAll"); if(ua) ua.outerHTML = updateAllHTML(); }, onErr);
   loadRounding(); document.addEventListener("visibilitychange", () => { if(document.visibilityState==="visible") loadRounding(); });
   db.doc("settings/pricing").onSnapshot(s => { S.pricing = s.exists ? s.data() : {}; if(S.mode==="ready"){ renderBanner(); renderStats(); const sp=$("#sPricing"); if(sp){ sp.outerHTML = pricingSettingsHTML(); scrollRunLog($("#sPricing")); } const ua=$("#sUpdateAll"); if(ua) ua.outerHTML = updateAllHTML(); } }, onErr);

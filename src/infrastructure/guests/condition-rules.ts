@@ -10,20 +10,23 @@ import type { CardRecord } from '#domain/guests/guest-card.ts';
 
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../public/condition.js');
 
-export class PageConditionRules implements ConditionRules {
-  #adjust: ((card: CardRecord, price: Readonly<Record<string, unknown>>) => unknown) | null = null;
+type Fields = Readonly<Record<string, unknown>>;
+type Adjust = (card: CardRecord, price: Fields, settings: Fields | undefined) => unknown;
 
-  adjust(card: CardRecord, price: Readonly<Record<string, unknown>>): number | null {
-    const v = (this.#adjust ??= this.#load())(card, price);
+export class PageConditionRules implements ConditionRules {
+  #adjust: Adjust | null = null;
+
+  adjust(card: CardRecord, price: Fields, settings: Fields | undefined): number | null {
+    const v = (this.#adjust ??= this.#load())(card, price, settings);
     return typeof v === 'number' ? v : null;
   }
 
-  #load(): (card: CardRecord, price: Readonly<Record<string, unknown>>) => unknown {
+  #load(): Adjust {
     const sandbox: { window: Record<string, unknown> } = { window: {} };
     vm.runInNewContext(fs.readFileSync(SCRIPT, 'utf8'), sandbox);
     const rules = sandbox.window['BinderCondition'];
     const fn: unknown = typeof rules === 'object' && rules !== null && 'adjust' in rules ? rules.adjust : undefined;
     if (typeof fn !== 'function') throw new Error('public/condition.js has no BinderCondition.adjust');
-    return (card, price) => Reflect.apply(fn, rules, [card, price]);
+    return (card, price, settings) => Reflect.apply(fn, rules, [card, price, settings]);
   }
 }

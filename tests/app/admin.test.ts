@@ -138,6 +138,7 @@ describe('people and sign-in', () => {
     // The server's own settings can't be written from the page.
     await editor.put('/api/docs/settings/pricing').send({ running: false }).expect(403);
     await editor.put('/api/docs/settings/main').send({ usdToCad: 1.4 }).expect(200);
+    await viewer.patch('/api/docs/settings/main').send({ scaleByCondition: false }).expect(403);
     await viewer.post('/api/restore').send({}).expect(403);
   });
 
