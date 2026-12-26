@@ -50,7 +50,7 @@ const owned = c => held(c) && !c.placeholder && c.watchlist!==true;
 /* price watches (watch.js): a card only on the watchlist isn't in the collection, so it's left out of its lists and totals */
 const W = window.BinderWatch;
 const ledgerCards = () => S.cards.filter(c => !W.onWatchlist(c));
-/* the cards that are in the collection and not only on the Sales tab */
+/* the cards that are in the collection and not only on the Sales view */
 const binderCards = () => window.BinderSales.withoutSales(ledgerCards(), saleInfo);
 const watchList = () => W.list(S.cards, valueOf);
 /* sale record: quick sells store a snapshot; cards sold through the price log are worked out on the fly. Paid beats market as the cost basis. */
@@ -61,7 +61,7 @@ function saleInfo(c){
   const p = latestOf(c,["mysale"]), cb = costBasis(c);
   return {soldCAD:sd, amount:p.amount, currency:p.currency, date:p.date, where:p.where, at:p.at, cost:cb.cost, basis:cb.basis, profit: cb.cost!=null ? Math.round((sd-cb.cost)*100)/100 : null, from:c.sale?.from || null, quick:false};
 }
-/* a sold or traded card with a sale: it is on the Sales tab, in no binder */
+/* a sold or traded card with a sale: it is on the Sales view, in no binder */
 const onSalesTab = c => window.BinderSales.onSalesTab(c, saleInfo(c));
 const salesList = () => S.cards.map(c=>({c, s:saleInfo(c)})).filter(x=>x.s).sort((a,b)=>(b.s.date||"").localeCompare(a.s.date||"") || (b.s.at||"").localeCompare(a.s.at||""));
 function salesTotals(){ const l = salesList(); return {n:l.length, rev:l.reduce((t,x)=>t+x.s.soldCAD,0), cost:l.reduce((t,x)=>t+(x.s.cost??0),0), profit:l.reduce((t,x)=>t+(x.s.profit??0),0), nobasis:l.filter(x=>x.s.profit==null).length}; }
@@ -946,8 +946,8 @@ function quickSellModal(ids){
   const read = () => {
     const cur = $("#qs_cur").value, bundle = qs.mode==="bundle"; let n=0, rev=0, prof=0, anyProf=false, missing=0;
     $("#qs_lead").textContent = bundle
-      ? `Enter what the ${list.length} cards sold for together. It's split across them so each gets its own sale price and profit, and they stay together as one bundle on the Sales tab.`
-      : `Enter what ${many?"each one":"it"} sold for. ${many?"They come":"It comes"} out of the binder, get${many?"":"s"} marked sold, and the profit goes on the Sales tab.`;
+      ? `Enter what the ${list.length} cards sold for together. It's split across them so each gets its own sale price and profit, and they stay together as one bundle on the Sales view.`
+      : `Enter what ${many?"each one":"it"} sold for. ${many?"They come":"It comes"} out of the binder, get${many?"":"s"} marked sold, and the profit goes on the Sales view.`;
     card.querySelectorAll("[data-qs]").forEach(r => {
       const c = S.cards.find(x=>x.id===r.dataset.qs); const raw = r.querySelector("[data-qsamt]").value.trim(); const pl = r.querySelector("[data-qspl]");
       const a = parseFloat(raw);
@@ -1877,7 +1877,7 @@ function trSummary(r){
    next free pocket, a display case, the pocket of a placeholder for it, or Not in a binder for now),
    each with its share of what I gave as its Paid price; my cards are marked Traded, each with its
    share of what I got as its sale (trade.js settle). Saved all at once on the server (POST
-   api/trades, src/domain/ledger/trade.ts), and undone from the toast or the Sales tab. */
+   api/trades, src/domain/ledger/trade.ts), and undone from the toast or the Sales view. */
 let TRR = null;
 const TR_NOWHERE = "";
 /* The dealer's cards as the record step lists them, with the placeholders each could fill. */
@@ -1921,7 +1921,7 @@ function trRecordModal(){
   const cash = [s.gaveCash ? `You pay ${money(s.gaveCash)} cash.` : "", s.gotCash ? `The dealer pays you ${money(s.gotCash)} cash.` : ""].filter(Boolean).join(" ");
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard rt-card" id="rt_card" role="dialog" aria-modal="true" aria-labelledby="rtTitle">
     <h2 id="rtTitle">Record the trade</h2>
-    <p class="lead">The cards you get are added to your ledger, each where you choose, with its share of what you gave (${esc(money(s.forTheirs))}) as its Paid price. Your cards are marked Traded, each with its share of what you got (${esc(money(s.forMine))}), and the trade shows on the Sales tab, where you can undo it.${cash?` ${esc(cash)}`:""}</p>
+    <p class="lead">The cards you get are added to your ledger, each where you choose, with its share of what you gave (${esc(money(s.forTheirs))}) as its Paid price. Your cards are marked Traded, each with its share of what you got (${esc(money(s.forMine))}), and the trade shows on the Sales view, where you can undo it.${cash?` ${esc(cash)}`:""}</p>
     <h3 class="rt-h">You get <span class="hint">${items.length} card${items.length===1?"":"s"}</span></h3>
     <div class="rt-list">${items.length ? items.map(getRow).join("") : `<p class="hint">No cards${s.gotCash?`, ${esc(money(s.gotCash))} cash`:""}.</p>`}</div>
     <h3 class="rt-h">You give <span class="hint">${mine.length} card${mine.length===1?"":"s"}</span></h3>
@@ -4226,7 +4226,7 @@ function ciValidate(P, o){
     let bn = cell("binder"), pg = cell("page"), sl = cell("slot");
     const goneToSales = ["sold","traded"].includes(d.status);
     if(goneToSales && (bn||pg||sl)){
-      W(`Status is ${d.status==="sold"?"Sold":"Traded"}, so it isn't put in a binder: ${r.prices.some(p=>p.type==="mysale") ? "it goes to the Sales tab" : "it goes under Not in a binder (there's no Sold for price to show it on the Sales tab)"}.`);
+      W(`Status is ${d.status==="sold"?"Sold":"Traded"}, so it isn't put in a binder: ${r.prices.some(p=>p.type==="mysale") ? "it goes to the Sales view" : "it goes under Not in a binder (there's no Sold for price to show it on the Sales view)"}.`);
       bn = pg = sl = "";
     }
     if(!bn){ if((pg||sl) && !goneToSales) W("Binder is blank, so Page and Pocket are ignored. The card goes under Not in a binder."); }
@@ -4303,7 +4303,7 @@ async function ciLoad(f){
 }
 function ciCheck(){ if(!CI.P) return; CI.res = ciValidate(CI.P, CI.o); ciRenderRes(); }
 function ciWhere(r){
-  if(!r.bkey) return ["sold","traded"].includes(r.data?.status) && r.prices.some(p => p.type === "mysale") ? "Sales tab" : "Not in a binder";
+  if(!r.bkey) return ["sold","traded"].includes(r.data?.status) && r.prices.some(p => p.type === "mysale") ? "Sales" : "Not in a binder";
   if(!r.page || !r.slot) return `${r.bname}${r.isNew?" (new)":""}`;
   return `${r.bname}${r.isNew?" (new)":""} · p${r.page} · #${r.slot}${r.auto?" · next empty":""}${r.replaceId?` · replaces ${r.replaceName}`:""}`;
 }

@@ -1,7 +1,7 @@
 import type { LedgerData } from '../backups/full-backup.ts';
 import { isRecord } from '../ledger/document.ts';
 
-// A card that is sold or traded is in no binder, page or pocket: the Sales tab is the only place
+// A card that is sold or traded is in no binder, page or pocket: the Sales view is the only place
 // that shows it, and its pocket is free for another card. The place it left is kept as `sale.from`
 // so the Selling view and the binder scope still count the sale under the binder it came from.
 // Every write path goes through this rule (Card applies it), and so do startup and restores.
