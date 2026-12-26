@@ -374,6 +374,15 @@ Prices you log yourself are what that copy is worth and stay as entered, and a g
 priced for its grade (PriceCharting's price for it, see above), so neither is adjusted
 (`public/condition.js`).
 
+*Settings → Scale prices by condition* turns this on or off. It's on until someone turns it off, and
+it's shared: everyone using the ledger, guests' pages included, sees the same prices, and open pages
+update without reloading. Off, every raw card counts the full near-mint price wherever its value is
+used (selling, trades, guests' prices and price watch alerts too), and card details and the Pricing
+view say so. Logged prices, graded cards and prices set for guests are the same either way, and no
+stored price is changed, so turning it back on brings the condition's share back. Editors and
+administrators can change it; view-only people see whether it's on. Switching it changes values, so
+a price watch can be reached at the next check.
+
 ## Owner
 
 Each card's details have an **Owner**: Megan, Justin, Maiya or Both (Megan and Justin's). A card you add starts as its
@@ -491,8 +500,8 @@ binder, or the cards not in a binder:
   *Start*, *End*, *Change* or *%* heading, and again to flip it; ▼ is high to low, ▲ low to high.
   Tap a card to open it; tap a set, binder or owner to see just its cards.
 
-Each day counts the cards you have now at that day's prices (their condition-adjusted value, as
-everywhere else). A card priced only later in the range counts at its first price before then, so
+Each day counts the cards you have now at that day's prices (their condition-adjusted value, unless
+that's turned off in Settings, as everywhere else). A card priced only later in the range counts at its first price before then, so
 the line shows prices moving rather than cards being added. Placeholders and sold or traded cards
 aren't counted. Daily prices are kept for 30 days and one a week before that, so ranges longer than
 a month are weekly at their start.
@@ -542,7 +551,7 @@ PriceCharting products and an eBay search.
   watchlist* link opens it.
 
 The value compared is the one the binder shows: the latest market price or sold comp, a played card's
-automatic price adjusted for its condition, and a graded card's price for its grade. Watches are
+automatic price adjusted for its condition (unless that's turned off in Settings), and a graded card's price for its grade. Watches are
 checked after each price update and a card's *Update now*, and every hour (so a price logged by hand
 counts too), and an alert is sent **once** when a card reaches its price, and again only after its
 value has moved back past it and reaches it again (or its price is changed). An email that couldn't
