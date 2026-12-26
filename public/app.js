@@ -27,7 +27,9 @@ const S = {
   sel:null, draft:null, dirty:false, editPrice:null, confirm:null,
   pick:null, pickConfirm:false, kb:null, shown:[], found:null,
   me:null, meFailed:false,
-  caseSort: store.get("caseSort","value")
+  caseSort: store.get("caseSort","value"),
+  binderSort: store.get("binderSort","added"),
+  recentBinders: (r => Array.isArray(r) ? r : [])(store.get("recentBinders",[]))
 };
 
 /* ---------- money ---------- */
@@ -69,7 +71,7 @@ const BASIS_LABEL = {paid:"vs paid", market:"vs market", none:"no cost"};
 /* ---------- lookups ---------- */
 const binderById = id => S.binders.find(b => b.id === id);
 const sortedBinders = () => S.binders.slice().sort((a,b)=>(a.order??0)-(b.order??0) || (a.name||"").localeCompare(b.name||""));
-/* the tabs that aren't a binder: loose cards, sales and the watchlist */
+/* the views that aren't a binder: loose cards, sales and the watchlist */
 const isSpecial = id => id === "__loose" || id === "__sales" || id === "__watch";
 const curBinder = () => isSpecial(S.binderId) ? null : binderById(S.binderId);
 const cardsIn = id => S.cards.filter(c => c.binderId === id);
@@ -287,22 +289,42 @@ async function runProblemAction(act, btn){
     toast(act==="stop" ? "Update stopped. Start it again when you're ready." : act==="run" ? "Updating every card's price again. This takes a few minutes." : "Dismissed");
   }catch(e){ toast(e?.message || "That didn't work. Try again."); if(btn) btn.disabled = false; }
 }
+/* what each binder holds, and the binders in the order chosen in the binder list (public/binderlist.js) */
+const binderStats = () => window.BinderList.summarise(S.cards, {held, owned, valueOf});
+const orderedBinders = () => window.BinderList.ordered(S.binders, S.binderSort, S.binderSort==="cards" || S.binderSort==="value" ? binderStats() : new Map());
+const binderSwatch = b => `<span class="bsw${isCase(b)?" case":""}" style="--bc:${esc(b.color||BINDER_COLORS[0])}"></span>`;
+/* The bar over the sheet: the open binder (it opens the list), the previous and next binder, the views
+   that aren't a binder, and + New binder. */
 function renderTabs(){
+  const nav = $("#tabs"), had = nav.contains(document.activeElement) ? document.activeElement.id : "";
+  const open = curBinder();
+  let h = "";
+  if(S.binders.length){
+    const near = window.BinderList.neighbours(orderedBinders(), open?.id);
+    const step = (id, to, which, sign) => {
+      const n = to && binderById(to), label = n ? `${which} binder: ${n.name}` : `${which} binder`;
+      return `<button class="btn bbar-step" type="button" id="${id}" ${n?`data-binder="${esc(n.id)}"`:"disabled"} aria-label="${esc(label)}" title="${esc(label)}">${sign}</button>`;
+    };
+    h += step("btnPrevBinder", near.prev, "Previous", "‹")
+      + `<button class="btn bbar-open" type="button" id="btnBinders" aria-haspopup="dialog" aria-expanded="${BP.open}" title="All binders and display cases"${open?` style="--bc:${esc(open.color||BINDER_COLORS[0])}"`:""}>${open ? binderSwatch(open) : ""}<span class="bbar-name">${open ? esc(open.name) : "Choose a binder"}</span><span class="count">${open ? cardsIn(open.id).length : S.binders.length}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>`
+      + step("btnNextBinder", near.next, "Next", "›") + `<span class="bbar-break"></span>`;
+  }
+  const chip = (kind, label, n, extra="", title="") => `<button class="btn bchip ${kind}" type="button" id="bchip_${kind}" data-binder="__${kind}" aria-pressed="${S.binderId==="__"+kind}"${title?` title="${esc(title)}"`:""}><span class="bsw ${kind}"></span><span>${label}</span><span class="count">${n}</span>${extra}</button>`;
   const loose = looseCards().length;
-  const bs = sortedBinders();
-  let h = bs.map(b => `<button class="tab${isCase(b)?" case":""}" role="tab" type="button" data-binder="${esc(b.id)}" aria-selected="${S.binderId===b.id}" title="${S.binderId===b.id&&canEdit()?`Click to rename or edit this ${isCase(b)?"display case":"binder"}`:esc(b.name)+(isCase(b)?" (display case)":"")}" style="--bc:${esc(b.color||BINDER_COLORS[0])}"><span class="swatch"></span><span>${esc(b.name)}</span><span class="count">${cardsIn(b.id).length}</span>${S.binderId===b.id&&canEdit()?`<span class="edit" data-rename="${esc(b.id)}" title="Rename ${isCase(b)?"display case":"binder"}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/></svg></span>`:""}</button>`).join("");
-  if(loose || S.binderId==="__loose") h += `<button class="tab loose" role="tab" type="button" data-binder="__loose" aria-selected="${S.binderId==="__loose"}"><span class="swatch"></span><span>Not in a binder</span><span class="count">${loose}</span></button>`;
+  if(loose || S.binderId==="__loose") h += chip("loose", "Not in a binder", loose);
   const nSales = salesList().length;
-  if(nSales || S.binderId==="__sales" || S.cards.some(c => c.trade?.id)) h += `<button class="tab sales" role="tab" type="button" data-binder="__sales" aria-selected="${S.binderId==="__sales"}"><span class="swatch"></span><span>Sales</span><span class="count">${nSales}</span></button>`;
+  if(nSales || S.binderId==="__sales" || S.cards.some(c => c.trade?.id)) h += chip("sales", "Sales", nSales);
   const nWatch = watchList().length, nHit = W.reachedCount(S.cards, valueOf);
-  if(nWatch || S.binderId==="__watch") h += `<button class="tab watch" role="tab" type="button" data-binder="__watch" aria-selected="${S.binderId==="__watch"}" title="Cards you're watching for a price to buy or sell at${nHit?`: ${nHit} reached`:""}"><span class="swatch"></span><span>Watchlist</span><span class="count">${nWatch}</span>${nHit?`<span class="count hit" aria-label="${nHit} reached">${nHit} ✓</span>`:""}</button>`;
-  if(canEdit()) h += `<button class="tab add" type="button" id="btnNewBinder" title="A binder with pages and pockets, or a display case">+ New binder</button>`;
-  $("#tabs").innerHTML = h;
+  if(nWatch || S.binderId==="__watch") h += chip("watch", "Watchlist", nWatch, nHit?`<span class="count hit" aria-label="${nHit} reached">${nHit} ✓</span>`:"", `Cards you're watching for a price to buy or sell at${nHit?`: ${nHit} reached`:""}`);
+  if(canEdit()) h += `<button class="btn bchip new" type="button" id="btnNewBinder" title="A binder with pages and pockets, or a display case">+ New binder</button>`;
+  nav.innerHTML = h;
+  if(had){ const el = document.getElementById(had); (el && !el.disabled ? el : $("#btnBinders"))?.focus({preventScroll:true}); }
   const b = curBinder(); $("#sheet").style.setProperty("--bc", b?.color || "#77838F");
   $("#btnBinderSettings").textContent = isCase(b) ? "Rename / edit case" : "Rename / edit binder";
   renderAccess();
+  if(BP.open) bpRender();
 }
-/* the buttons only some people get: drawn with the tabs, and again once the server says who is asking */
+/* the buttons only some people get: drawn with the binder bar, and again once the server says who is asking */
 function renderAccess(){
   const b = curBinder();
   $("#btnBinderSettings").hidden = !b || !canEdit();
@@ -2005,6 +2027,7 @@ function closeDrawer(){ S.pricePick=null; S.pickRes=null; S.sel=null; S.draft=nu
 const BACK = window.BackClose.create(history);
 const BACK_VIEW = BACK.layer("view", () => { if(PV.open || SV.open){ closeViews(); PV.hover = SV.hover = null; render(); } });
 const BACK_CARD = BACK.layer("card", () => { if(!S.sel) return; if(discardOk()) closeDrawer(); else BACK_CARD.sync(true); });
+const BACK_BINDERS = BACK.layer("binders", () => closeBinders());
 addEventListener("popstate", e => BACK.popstate(e.state));
 const opt = (list, v) => list.map(o => { const [val,lab] = Array.isArray(o)?o:[o,o]; return `<option value="${esc(val)}" ${String(v)===String(val)?"selected":""}>${esc(lab)}</option>`; }).join("");
 function renderDrawer(force){
@@ -3073,11 +3096,11 @@ function binderModal(id){
     $("#bDelNo").onclick = () => sync();
     $("#bDelYes").onclick = async () => {
       if(!S.db){ toast("Saving isn't available in this view."); return; }
-      let r;
+      let r; const wasOpen = S.binderId===id;
       // The server counts the cards again; if it holds another number, it says so and the question is asked again with that number.
       try{ r = await S.db.deleteBinder(id, n); }catch(e){ writeErr(e); return confirmDel(e?.code==="conflict" ? e.cards : undefined); }
       await dropPhotos(gone.filter(c=>(r?.deleted||[]).includes(c.id)));
-      closeModal(); S.binderId = sortedBinders().find(x=>x.id!==id)?.id || null; persistNav();
+      closeModal(); if(wasOpen) S.binderId = sortedBinders().find(x=>x.id!==id)?.id || null; persistNav();
       toast(n ? `${kind==="case"?"Display case":"Binder"} deleted with its ${n} card${s}` : `${kind==="case"?"Display case":"Binder"} deleted`); render();
     };
   };
@@ -3475,7 +3498,7 @@ function moveModal(ids){
   const list = ids.map(id=>S.cards.find(c=>c.id===id)).filter(c=>c && held(c))
     .sort((a,b)=> SORTS.loc(a) < SORTS.loc(b) ? -1 : SORTS.loc(a) > SORTS.loc(b) ? 1 : 0);
   if(!list.length) return toast("Sold and traded cards can't be moved to a binder.");
-  const bs = sortedBinders(); if(!bs.length) return toast("Make a binder first, with + next to the binder tabs.");
+  const bs = sortedBinders(); if(!bs.length) return toast("Make a binder first, with + New binder.");
   moveTo.bid = window.BinderMove.target(bs.map(b=>b.id), S.binderId, moveTo.bid);
   const one = list.length===1, what = one ? esc(list[0].name||"Unnamed card") : `${list.length} cards`;
   $("#modalRoot").innerHTML = `<div class="modal" data-mclose><div class="mcard narrow" role="dialog" aria-modal="true" aria-labelledby="mvTitle">
@@ -4025,7 +4048,7 @@ async function exportCSV(){
 /* ---------- CSV import ---------- */
 const norm = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]/g,"");
 const CI_COLS = [
-  {k:"binder", h:"Binder", a:["bindername"], d:"Binder or display case name, spelled as on its tab. Leave blank for a card that isn't in a binder. A name that doesn't exist yet creates a new binder."},
+  {k:"binder", h:"Binder", a:["bindername"], d:"Binder or display case name, spelled as in the binder list. Leave blank for a card that isn't in a binder. A name that doesn't exist yet creates a new binder."},
   {k:"page", h:"Page", a:["pg","pageno","pagenumber"], d:"Whole number, 1 or more."},
   {k:"slot", h:"Pocket", a:["slot","pocketno","pocketnumber","position"], d:"Whole number from 1 to the binder's pockets per page. Leave Page and Pocket both blank to use the next empty pocket. Rows for the same card with the same page and pocket go in that pocket together, as copies. If the pocket already has the same card, the row is added as another copy (or overwrites one of them, if you chose Replace); if it has a different card, the imported card replaces it (you can change this in the import box)."},
   {k:"name", h:"Name", a:["cardname","pokemon","card"], req:true, d:"The Pokémon or card name, e.g. Umbreon VMAX."},
@@ -4211,7 +4234,7 @@ function ciValidate(P, o){
       const key = bkeyOf(bn), b = exist.get(key);
       if(b){ r.bkey = "id:"+b.id; r.bname = b.name; }
       else if(o.create){ r.bkey = "new:"+key; r.bname = bn.slice(0,40); r.isNew = true; if(!res.newBinders.has(r.bkey)) res.newBinders.set(r.bkey, {name:bn.slice(0,40), pockets:o.pockets}); }
-      else E(`There's no binder called “${bn}”. Check the spelling against its tab, or set “Binders that don't exist yet” to Create them.`);
+      else E(`There's no binder called “${bn}”. Check the spelling against the binder list, or set “Binders that don't exist yet” to Create them.`);
       if(r.bkey && r.bkey.startsWith("id:") && isCase(binderById(r.bkey.slice(3)))){
         r.inCase = true;
         if(pg || sl) W(`${r.bname} is a display case, so Page and Pocket are ignored.`);
@@ -4403,7 +4426,13 @@ function ciClose(){ if(CI.signedOut) location.assign("login.html"); else closeMo
 window.addEventListener("binder:signedout", e => { if($("#ci_card") && (CI?.busy || CI?.signedOut)){ e.preventDefault(); CI.signedOut = true; } });
 
 /* ---------- events ---------- */
-function persistNav(){ store.set("binder",S.binderId); store.set("page",S.page); store.set("view",S.view); store.set("scope",S.scope); store.set("sort",S.sort); }
+function persistNav(){
+  store.set("binder",S.binderId); store.set("page",S.page); store.set("view",S.view); store.set("scope",S.scope); store.set("sort",S.sort);
+  if(binderById(S.binderId)){
+    const recent = window.BinderList.visited(S.recentBinders, S.binderId);
+    if(recent!==S.recentBinders){ S.recentBinders = recent; store.set("recentBinders", recent); }
+  }
+}
 /* press and hold to select */
 const HOLD_MS = 480;
 let hold = null, suppressClick = false;
@@ -4565,7 +4594,14 @@ document.addEventListener("click", e => {
     ARR = null;
   }
   const tab = t.closest("[data-binder]");
-  if(tab){ const id = tab.dataset.binder; if(S.binderId===id && !isSpecial(id)){ if(canEdit()) binderModal(id); return; } S.binderId=id; S.page=1; if(id==="__loose") S.view="list"; if(S.view==="arrange" && isCase(binderById(id))){ S.view="pages"; ARR=null; } persistNav(); render(); return; }
+  if(tab){
+    const id = tab.dataset.binder, listed = BP.open;
+    closeBinders(false);
+    S.binderId=id; S.page=1; if(id==="__loose") S.view="list"; if(S.view==="arrange" && isCase(binderById(id))){ S.view="pages"; ARR=null; } persistNav(); render();
+    if(listed) $("#btnBinders")?.focus({preventScroll:true});
+    return;
+  }
+  if(t.closest("#btnBinders")) return openBinders();
   if(t.closest("#btnNewBinder") || t.closest("#btnFirstBinder")) return void newBinder();
   if(t.closest("#vArrange")){ if(isSpecial(S.binderId) || isCase(curBinder())) S.binderId = sortedBinders().find(b=>!isCase(b))?.id || null; S.view="arrange"; ARR = null; persistNav(); render(); return; }
   const am = t.closest("[data-arrmove]"); if(am){ const i = +am.closest(".arrrow").dataset.i; return arrMove(i, +am.dataset.arrmove); }
@@ -4719,8 +4755,9 @@ document.addEventListener("pointerdown", () => pocketCancel(), true);
 window.addEventListener("blur", () => pocketCancel());
 document.addEventListener("keydown", e => {
   if(BULK.open){ if(e.key==="Escape"){ e.preventDefault(); bulkClose(); } return; }
-  if(PK.pending && !window.BinderKeys.holds(e) && (FIND.open || window.BinderKeys.shortcut(e) !== "pocket")) pocketCancel();
+  if(PK.pending && !window.BinderKeys.holds(e) && (FIND.open || BP.open || window.BinderKeys.shortcut(e) !== "pocket")) pocketCancel();
   if(FIND.open) return findKey(e);
+  if(BP.open) return bpKey(e);
   const k = window.BinderKeys.shortcut(e);
   if(window.BinderKeys.allowed(k, keyCtx(e.target)) && keyShortcut(k, e)) return;
   if(LB.open){ if(e.key==="Escape"){ e.preventDefault(); closeViewer(); } else if(e.key==="ArrowLeft"||e.key==="ArrowRight"){ e.preventDefault(); lbGo(LB.i+(e.key==="ArrowLeft"?-1:1)); } else if(e.key==="Home"||e.key==="End"){ e.preventDefault(); lbGo(e.key==="Home"?0:LB.list.length-1); } return; }
@@ -4731,7 +4768,7 @@ function pocketCancel(){ clearTimeout(PK.timer); PK.timer = 0; PK.pending = null
 /* the binder page the number keys work on, or null when they may not (el: where focus is) */
 function pocketAt(el){
   const K = window.BinderKeys;
-  if(FIND.open || !K.allowed("pocket", keyCtx(el))) return null;
+  if(FIND.open || BP.open || !K.allowed("pocket", keyCtx(el))) return null;
   const b = curBinder();
   if(!K.canExtend({view:S.view, hasBinder:!!b, isCase:isCase(b), special:isSpecial(S.binderId), swap:!!S.swap, mode:S.mode})) return null;
   const n = pocketsOf(b), filled = []; for(let s=1;s<=n;s++) if(stackAt(b.id, S.page, s).length) filled.push(s);
@@ -4807,6 +4844,111 @@ function updateMoveNote(){
     : plan.kind==="swap" ? `${k>1 ? `${k} copies of ${there} are` : `${there} is`} in that pocket. They'll swap places.`
     : `${there} is in that pocket, and this card is one of several copies. Choose an empty pocket, or use Swap with… to swap the whole pocket.`;
 }
+
+/* ---------- the binder list ----------
+   Every binder and display case, opened from the binder bar: searched, filtered by owner and sorted
+   (public/binderlist.js). Choosing one is a [data-binder] click, as the bar's arrows are. */
+/* key: the highlighted row, "group:binderId" */
+const BP = {open:false, q:"", owner:null, key:null};
+function openBinders(){
+  if(BP.open) return;
+  BP.open = true; BP.q = ""; BP.owner = null; BP.key = null;
+  $("#binderRoot").innerHTML = `<div class="find bp" data-bp="backdrop">
+    <div class="find-card" role="dialog" aria-modal="true" aria-label="Binders" tabindex="-1">
+      <div class="find-bar">
+        <label class="search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="bpQ" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Find a binder" aria-describedby="bpNote" aria-controls="bpList"></label>
+        <button type="button" class="btn ghost" data-bp="close">Close</button>
+      </div>
+      <div class="bp-tools">
+        <div class="bp-owners" id="bpOwners" role="group" aria-label="Owner" hidden></div>
+        <label class="bp-sort">Sort <select id="bpSort">${opt(window.BinderList.SORTS, S.binderSort)}</select></label>
+        <button type="button" class="btn sm" id="bpNew" data-bp="new" hidden>+ New binder</button>
+      </div>
+      <p class="find-note hint" id="bpNote" aria-live="polite"></p>
+      <div class="bp-list" id="bpList"></div>
+    </div></div>`;
+  document.documentElement.style.overflow = "hidden";
+  $("#btnBinders")?.setAttribute("aria-expanded", "true");
+  BACK_BINDERS.sync(true);
+  bpRender();
+  // Not on a touch screen: the keyboard would cover the list.
+  const fine = window.matchMedia && matchMedia("(pointer: fine)").matches;
+  $(fine ? "#bpQ" : "#binderRoot .find-card").focus({preventScroll:true});
+  $("#bpList [aria-current]")?.scrollIntoView({block:"nearest"});
+}
+function closeBinders(restoreFocus=true){
+  if(!BP.open) return;
+  BP.open = false; $("#binderRoot").innerHTML = ""; document.documentElement.style.overflow = "";
+  BACK_BINDERS.sync(false);
+  const b = $("#btnBinders");
+  b?.setAttribute("aria-expanded", "false");
+  if(restoreFocus) b?.focus({preventScroll:true});
+}
+/* Redraws the owners, the note and the rows (never the search box), keeping the focus and the scroll. */
+function bpRender(){
+  if(!BP.open) return;
+  const BL = window.BinderList, root = $("#binderRoot"), list = $("#bpList");
+  const had = root.contains(document.activeElement) ? document.activeElement.id : "";
+  const all = sortedBinders(), stats = binderStats(), edit = canEdit(), open = curBinder()?.id;
+  const owners = BL.owners(all);
+  if(owners.length < 2 || !owners.includes(BP.owner)) BP.owner = null;
+  const who = (o, label) => `<button type="button" class="btn sm" id="bpo_${o===null?"all":"_"+esc(o)}" data-bp="owner"${o===null?"":` data-owner="${esc(o)}"`} aria-pressed="${BP.owner===o}">${esc(label)}</button>`;
+  $("#bpOwners").hidden = owners.length < 2;
+  $("#bpOwners").innerHTML = owners.length < 2 ? "" : who(null, "All") + owners.filter(Boolean).map(o => who(o, o)).join("") + (owners.includes("") ? who("", "Not set") : "");
+  $("#bpNew").hidden = !edit;
+  const gs = BL.groups(all, {query:BP.q, owner:BP.owner, sort:S.binderSort, stats, recent:S.recentBinders, current:open});
+  const keys = gs.flatMap(g => g.items.map(b => `${g.key}:${b.id}`));
+  // while typing, the first match is highlighted; otherwise the open binder, in its own group
+  if(!keys.includes(BP.key)) BP.key = (BP.q.trim() ? keys[0] : keys.find(k => k===`binders:${open}` || k===`cases:${open}`)) ?? null;
+  const note = !all.length ? "No binders yet." : gs.length ? "" : `No binder matches “${BP.q.trim()}”.`;
+  if($("#bpNote").textContent !== note) $("#bpNote").textContent = note;
+  const row = (g, b) => {
+    const key = `${g.key}:${b.id}`, st = stats.get(b.id) || {n:0, owned:0, ph:0, value:0, pages:1};
+    const meta = [`${st.n} card${st.n===1?"":"s"}`, isCase(b) ? "" : `${st.pages} page${st.pages===1?"":"s"}`,
+      st.ph ? `${st.owned} of ${st.owned+st.ph} owned` : "", b.owner || "", b.hiddenFromGuests ? "Hidden from guests" : ""].filter(Boolean).join(" · ");
+    return `<li class="bp-row${key===BP.key?" cur":""}" data-key="${esc(key)}"><button type="button" class="bp-main" id="bpr_${esc(key)}" ${b.id===open?`data-bp="close" aria-current="true"`:`data-binder="${esc(b.id)}"`}>${binderSwatch(b)}<span class="bp-txt"><b>${esc(b.name)}</b><span class="hint">${esc(meta)}</span></span>${st.value?`<span class="bp-val">${money(st.value)}</span>`:""}</button>${edit?`<button type="button" class="btn sm ghost" id="bpe_${esc(key)}" data-bp="edit" data-id="${esc(b.id)}" aria-label="Edit ${esc(b.name)}">Edit</button>`:""}</li>`;
+  };
+  const top = list.scrollTop;
+  list.innerHTML = gs.map(g => `<section><h3>${g.label} <span class="count">${g.items.length}</span></h3><ul aria-label="${g.label}">${g.items.map(b => row(g, b)).join("")}</ul></section>`).join("");
+  list.scrollTop = top;
+  if(had && !root.contains(document.activeElement)) (document.getElementById(had) || $("#binderRoot .find-card")).focus({preventScroll:true});
+}
+function bpKey(e){
+  if(e.key==="Escape"){ e.preventDefault(); return closeBinders(); }
+  if(e.key==="Tab"){
+    const f = [...$("#binderRoot .find-card").querySelectorAll("button,input,select")].filter(x => x.offsetParent);
+    const i = f.indexOf(document.activeElement);
+    if(e.shiftKey ? i<=0 : i<0 || i===f.length-1){ e.preventDefault(); f[e.shiftKey ? f.length-1 : 0]?.focus(); }
+    return;
+  }
+  if(e.target.id!=="bpQ" || e.isComposing) return;
+  const rows = [...$("#bpList").querySelectorAll(".bp-row")], at = rows.findIndex(r => r.dataset.key===BP.key);
+  if(e.key==="ArrowDown" || e.key==="ArrowUp"){
+    if(!rows.length) return;
+    e.preventDefault();
+    const d = e.key==="ArrowDown" ? 1 : -1, i = at<0 ? (d>0 ? 0 : rows.length-1) : (at+d+rows.length)%rows.length;
+    BP.key = rows[i].dataset.key;
+    rows.forEach((r, k) => r.classList.toggle("cur", k===i));
+    rows[i].scrollIntoView({block:"nearest"});
+  } else if(e.key==="Enter"){ e.preventDefault(); rows[at]?.querySelector(".bp-main").click(); }
+}
+$("#binderRoot").addEventListener("click", e => {
+  const a = e.target.closest("[data-bp]"); if(!a) return;
+  const k = a.dataset.bp;
+  if(k==="backdrop"){ if(e.target===a) closeBinders(); return; }
+  if(k==="close") return closeBinders();
+  if(k==="owner"){ BP.owner = a.dataset.owner ?? null; BP.key = null; return bpRender(); }
+  if(k==="edit"){ closeBinders(); return binderModal(a.dataset.id); }
+  if(k==="new"){ closeBinders(); newBinder(); }
+});
+$("#binderRoot").addEventListener("input", e => {
+  if(e.target.id!=="bpQ") return;
+  BP.q = e.target.value; BP.key = null; bpRender(); $("#bpList").scrollTop = 0;
+});
+$("#binderRoot").addEventListener("change", e => {
+  if(e.target.id!=="bpSort") return;
+  S.binderSort = e.target.value; store.set("binderSort", S.binderSort); BP.key = null; renderTabs();
+});
 
 /* ---------- find a card ---------- */
 /* Find (button, "/" or Ctrl+K, the last two on Any card): type a Pokémon name, set, set code or number; each match can be shown where
