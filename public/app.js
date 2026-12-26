@@ -3889,16 +3889,13 @@ function settingsModal(){
     ${detailsSettingsHTML()}
     ${S.me?.user?`<div class="mfoot" style="justify-content:space-between;align-items:center;border-top:1px solid var(--line-2);padding-top:14px"><span class="hint">Signed in as <b>${esc(S.me.user.name)}</b> (${esc(S.me.user.username)}, ${esc(S.me.user.role)})</span><span style="display:flex;gap:8px">${S.me.user.role==="admin"?`<a class="btn sm" href="admin.html">Administration</a>`:""}${S.me.authEnabled?`<button class="btn sm" type="button" id="sSignOut">Sign out</button>`:""}</span></div>`:""}
     </div></div>`;
-  /* Only what was changed here is saved over the settings as they are now, so a dialog left open doesn't undo a daily rate update or someone else's switch */
+  /* what's saved is only what was changed here (settingssave.js) */
   const rateWas = $("#s_rate")?.value;
   const save = $("#sSave"); if(save) save.onclick = async () => {
-    const text = $("#s_rate").value, r = parseFloat(text); if(!(r>0)) return toast("Enter a rate like 1.37.");
-    const on = $("#s_cond").checked, rateChanged = text!==rateWas, condChanged = on!==scales;
-    if(!rateChanged && !condChanged) return closeModal();
-    const next = {...S.settings};
-    if(rateChanged) next.usdToCad = r;
-    if(condChanged) next.scaleByCondition = on;
-    if(await guard(()=> S.db.doc("settings/main").set(next))){ closeModal(); toast(condChanged ? "Settings saved" : "Rate saved"); }
+    const {error, next, message} = window.BinderSettingsSave.plan(S.settings, {rate:rateWas, scales}, {rate:$("#s_rate").value, scales:$("#s_cond").checked});
+    if(error) return toast(error);
+    if(!next) return closeModal();
+    if(await guard(()=> S.db.doc("settings/main").set(next))){ closeModal(); toast(message); }
   };
   const backup = $("#sBackup"); if(backup) backup.onclick = () => window.ledgerBackup?.download();
   const signOut = $("#sSignOut"); if(signOut) signOut.onclick = async () => { try{ await window.ledgerApi.call("POST","api/auth/logout"); }catch(_){} location.replace("login.html"); };
