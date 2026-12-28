@@ -106,6 +106,11 @@ On the VM (`gcloud compute ssh boards --zone=us-central1-a --tunnel-through-iap`
    ( crontab -l; echo "0 3 * * * cd $HOME/pokemon-card-organizer && deploy/backup.sh >> $HOME/binder-backup.log 2>&1" ) | crontab -
    ```
 
+   The app keeps running during a backup, so a `file changed as we read it` line in the log is
+   normal. Each archive is read through before it's kept. A failed run says why on its last line
+   and leaves nothing behind; `.partial` files over a day old, from runs that were killed, are
+   removed by the next run.
+
 **Upgrading** (Boards' `deploy/ops` does this every night): `cd ~/pokemon-card-organizer && git pull && docker compose -f docker-compose.yml -f deploy/with-boards.yml up -d --build`.
 
 **Logs:** *Administration → Logs* (filter by level and category, download a day's file), or
