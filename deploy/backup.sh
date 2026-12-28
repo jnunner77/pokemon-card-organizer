@@ -25,16 +25,19 @@ fail() { echo "Backup failed, nothing kept: $*" >&2; exit 1; }
 
 # The app keeps writing while tar reads, and tar then warns and exits with 1. That's harmless: the
 # app replaces db.json by renaming a finished file over it, so tar reads one whole version. Docker's
-# own errors and a file cut short also exit with 1, so only these warnings are accepted.
+# own errors and a file cut short also exit with 1, so it's accepted only when tar gave one of these
+# warnings and nothing else was said, apart from Compose's warnings (such as a variable that isn't set).
 harmless='^tar: .*: [Ff]ile (changed as we read it|removed before we read it)$'
+compose_warning='^(time="[^"]*" level=warning msg=|WARN\[[0-9]+\] )'
 status=0
 # Secrets (PriceCharting's token) live in their own volume; never copy them should they be under /data.
 errors=$(docker compose exec -T binder tar czf - --exclude=./secrets -C /data . 2>&1 >"$partial") || status=$?
 [ -z "$errors" ] || printf '%s\n' "$errors" >&2
-other=$(grep -Ev "$harmless" <<<"$errors" || true)
+other=$(grep -Ev -e "$harmless" -e "$compose_warning" <<<"$errors" || true)
 if [ "$status" -ne 0 ]; then
-  if [ "$status" -ne 1 ] || ! grep -Eq "$harmless" <<<"$errors" || grep -q '^tar: ' <<<"$other"; then
-    fail "copying /data ended with exit code $status: $(head -n 3 <<<"$other" | tr '\n' ' ')"
+  if [ "$status" -ne 1 ] || [ -n "$other" ] || ! grep -Eq "$harmless" <<<"$errors"; then
+    reason=$(head -n 3 <<<"${other:-no other message from docker or tar}" | tr '\n' ' ')
+    fail "copying /data ended with exit code $status: $reason"
   fi
 fi
 # Read it all the way through (gzip -t misses a tar that was cut short) and look for the ledger.

@@ -32,6 +32,8 @@ afterEach(() => {
 const archive = () => `tar czf - -C '${data}' .`;
 const warns = (line: string) => `echo '${line}' >&2`;
 const changed = 'tar: ./status.txt: file changed as we read it';
+const composeWarning =
+  'time="2026-12-28T00:09:00Z" level=warning msg="The variable is not set. Defaulting to a blank string."';
 
 function docker(script: string) {
   fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/bash\n${script}\n`, { mode: 0o755 });
@@ -89,6 +91,20 @@ describe('deploy/backup.sh', () => {
     });
   }
 
+  it('keeps the archive when Compose warns too', () => {
+    docker(`${archive()}\n${warns(composeWarning)}\n${warns(changed)}\nexit 1`);
+
+    const run = backup();
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toContain(composeWarning);
+    expect(run.stderr).toContain(changed);
+    expect(kept()).toHaveLength(1);
+    expect(partials()).toHaveLength(0);
+  });
+
+  const lost = 'Error response from daemon: connection to container lost';
+  const composeError = 'time="2026-12-28T00:09:00Z" level=error msg="boom"';
+  const silent = 'no other message from docker or tar';
   const shrank = 'tar: ./db.json: File shrank by 5 bytes; padding with zeros';
   const notRunning = 'service "binder" is not running';
   const denied = 'tar: ./auth.json: Cannot open: Permission denied';
@@ -108,6 +124,26 @@ describe('deploy/backup.sh', () => {
       name: 'tar fails, even with a complete archive',
       script: () => `${archive()}\n${warns(denied)}\nexit 2`,
       says: ['exit code 2', denied],
+    },
+    {
+      name: 'docker loses the connection and tar warns',
+      script: () => `${archive()}\n${warns(changed)}\n${warns(lost)}\nexit 1`,
+      says: ['exit code 1', lost],
+    },
+    {
+      name: 'Compose reports an error and tar warns',
+      script: () => `${archive()}\n${warns(changed)}\n${warns(composeError)}\nexit 1`,
+      says: ['exit code 1', 'boom'],
+    },
+    {
+      name: 'only Compose warns',
+      script: () => `${archive()}\n${warns(composeWarning)}\nexit 1`,
+      says: ['exit code 1', silent],
+    },
+    {
+      name: 'tar is killed without a message',
+      script: () => `${archive()}\nexit 137`,
+      says: ['exit code 137', silent],
     },
     { name: 'the archive is cut short', script: short, says: ['damaged'] },
     {
