@@ -10,6 +10,8 @@ export const BLUE: Colour = [30, 70, 160];
 export const WHITE_BORDER: Colour = [232, 232, 228];
 export const DARK_TABLE: Colour = [40, 42, 46];
 export const WEAR: Colour = [238, 238, 234];
+export const SILVER_BORDER: Colour = [150, 152, 156];
+export const PALE: Colour = [200, 202, 205];
 /** The colour of the plain patch of art that a test draws streaks on. */
 export const PLAIN: Colour = [70, 130, 90];
 
@@ -26,6 +28,8 @@ export interface CardPhoto {
   plain?: Rect;
   /** Whitened patches, in card mm. */
   wear?: Rect[];
+  /** A light patch of the border, too near white to judge, in card mm; wear painted over it stays. */
+  pale?: Rect;
   /** Thin light lines from one card point to another, in mm. */
   streaks?: { from: Point; to: Point; width?: number }[];
   /** A corner (0 top left, clockwise) rounded more than the others. */
@@ -130,6 +134,7 @@ export function paint(options: CardPhoto = {}): { data: Uint8ClampedArray; w: nu
     if (!onCard(x, y, options.blunt)) return table;
     if (options.wear?.some((r) => inside(r, x, y))) return WEAR;
     if (options.streaks?.some((s) => onStreak(x, y, s))) return WEAR;
+    if (options.pale && inside(options.pale, x, y)) return PALE;
     if (!inside(art, x, y)) return border;
     if (options.plain && inside(options.plain, x, y)) return PLAIN;
     return artAt(x, y);

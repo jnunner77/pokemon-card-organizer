@@ -124,10 +124,13 @@
     const outside = [];
     for (let u = from; u < to; u += 8) for (let v = -50; v <= -16; v += 4) outside.push(pixel(flat, ...AT[side](u, v)));
     const table = medianColour(outside);
-    if (table && dist3(table, WHITE) < 60 && flagged.length > (to - from) * 0.7) {
+    const whole = flagged.length > (to - from) * 0.7;
+    if (whole && table && dist3(table, WHITE) < 60) {
       unsure.push({ place, why: "the table shows past the edge" });
       return null;
     }
+    // wear is patchy: a light line all along is more often how the border is printed, or the edge set a little out
+    if (whole) unsure.push({ place, why: "light all along, which may be how it's printed" });
     const runs = [];
     for (const f of flagged) {
       const run = runs[runs.length - 1];
@@ -142,7 +145,7 @@
     const mm = worn.reduce((sum, r) => sum + r.to - r.from + 1, 0) / S, depth = Math.max(...worn.map(r => r.depth));
     const level = mm >= 20 || (depth >= 0.9 && mm >= 5) ? 3 : mm >= 6 || (depth >= 0.6 && mm >= 1.5) ? 2 : 1;
     return {
-      id: `edge:${side}`, place, kind: "whitening", level, mm, counts: true,
+      id: `edge:${side}`, place, kind: "whitening", level, mm, counts: !whole && pale <= OPTS.pale,
       marks: worn.map(r => boxMm(side, r.from, r.to + 1, r.depth)),
     };
   }
@@ -161,7 +164,8 @@
     const refs = corner.edges.map(([side, far]) => refAt(flat, side, far ? lengthOf(side) - 5 * S : 5 * S, depths[side])).filter(Boolean);
     if (!refs.length) return { place: `${corner.name} corner`, why: "use a dark, plain surface" };
     const ref = [0, 1, 2].map(c => refs.reduce((sum, r) => sum + r[c], 0) / refs.length);
-    if (!table || dist3(table, WHITE) < 60) return { place: `${corner.name} corner`, why: "use a dark, plain surface" };
+    const light = outside.filter(p => p[3] && dist3(p, WHITE) < 60).length;
+    if (!table || light > outside.length * 0.2) return { place: `${corner.name} corner`, why: "use a dark, plain surface" };
     const least = Math.max(25, dist3(table, ref) / 2), radius = [];
     for (let i = 0; i < OPTS.rays; i++) {
       const t = (i + 0.5) * Math.PI / 2 / OPTS.rays, dx = sx * Math.cos(t), dy = sy * Math.sin(t);
@@ -192,6 +196,7 @@
 
   function checkCorners(flat, depths, unsure) {
     const read = CORNERS.map(c => readCorner(flat, c, depths)), findings = [];
+    const edges = new Set(unsure.map(x => x.place)); // a corner next to an edge that can't be judged is only a possible one
     const radii = read.filter(r => r.middle != null).map(r => r.middle), usual = radii.length ? median(radii) : null;
     read.forEach((r, i) => {
       const name = CORNERS[i].name, place = `${name} corner`, slug = name.replace(" ", "-");
@@ -199,7 +204,8 @@
       if (r.pale) unsure.push({ place, why: "too light to check" });
       if (r.area >= 0.08) {
         findings.push({
-          id: `corner:${slug}`, place, kind: "whitening", level: r.area < 0.5 ? 1 : r.area < 2 ? 2 : 3, mm: null, area: r.area, counts: true,
+          id: `corner:${slug}`, place, kind: "whitening", level: r.area < 0.5 ? 1 : r.area < 2 ? 2 : 3, mm: null, area: r.area, 
+          counts: !CORNERS[i].edges.some(([side]) => edges.has(`${side} edge`)),
           marks: [{ x: r.box.x0, y: r.box.y0, w: r.box.x1 - r.box.x0, h: r.box.y1 - r.box.y0 }],
         });
       }
@@ -287,7 +293,8 @@
   /* flat: the straightened card; innerMm: the printed frame as a quad in card mm; axes: which of its borders exist;
      pxPerMm and rise: how sharp the photo is; outer: the card's quad in the photo. Returns {findings, unsure:
      [{place, why}], quality: [text], checked (false: too few pixels to say anything)}. A finding is {id, place,
-     kind: "whitening"|"blunt"|"mark", level (1-3), mm, marks: [{x, y, w, h} in mm], counts}. */
+     kind: "whitening"|"blunt"|"mark", level (1-3), mm, marks: [{x, y, w, h} in mm], counts}. counts is false for what
+     may well not be wear: it's listed, and counts only once the person gives it a severity. */
   function check({ flat, innerMm, axes = { x: true, y: true }, pxPerMm, rise = null, outer = null }) {
     const notes = quality(flat, pxPerMm, rise, outer);
     if (pxPerMm < OPTS.few) return { findings: [], unsure: [], quality: ["too few pixels to check wear", ...notes.slice(1)], checked: false };

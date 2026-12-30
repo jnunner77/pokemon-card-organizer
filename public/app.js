@@ -6579,6 +6579,7 @@ function ctGraders(){
     }).join("")}</ul>`;
 }
 const CT_KIND = {whitening:"Whitening", blunt:"Blunt corner", mark:"Possible mark", added:"Added by you"};
+const ctKindName = f => f.kind==="whitening" && !f.counts ? "Possible whitening" : CT_KIND[f.kind];
 const ctFindingSize = f => f.kind==="whitening" ? (f.mm!=null ? `${f.mm.toFixed(1)} mm long` : `${f.area.toFixed(1)} mm²`) : f.kind==="blunt" ? `${f.mm.toFixed(1)} mm shorter than the others` : f.kind==="mark" ? `${f.mm.toFixed(1)} mm long` : "";
 function ctWearList(){
   const box = $("#ctWear"); if(!box) return;
@@ -6587,9 +6588,9 @@ function ctWearList(){
   if(!sides.length){ box.innerHTML = ""; return; }
   const list = sides.flatMap(side => ctFindings(side).map(f => ({side, f})));
   const none = !list.some(x => x.f.level) && sides.some(s => CT.sides[s].wear?.checked);
-  const levels = f => [[0, f.kind==="mark" ? "Not counted" : "Not wear"], [1,"Slight"], [2,"Moderate"], [3,"Heavy"]].map(([v, t]) => `<option value="${v}"${v===f.level?" selected":""}>${t}</option>`).join("");
-  box.innerHTML = `<h3>Wear found</h3>${none ? `<p>No wear found in the photo${sides.length>1?"s":""}.</p>` : ""}
-    <ul class="ct-wear">${list.map(({side, f}) => { const what = `${CT_NAME[side]}: ${f.place}, ${CT_KIND[f.kind].toLowerCase()}`; return `<li><span class="ct-what"><b>${CT_NAME[side]}: ${esc(ctCap(f.place))}</b><span class="hint">${esc([CT_KIND[f.kind], ctFindingSize(f)].filter(Boolean).join(", "))}</span></span>${f.marks.length ? `<button type="button" class="btn sm" data-ct-show="${esc(f.key)}" data-ct-key="show-${esc(f.key)}" aria-label="Show ${esc(what)}">Show</button>` : ""}<select data-ct-level="${esc(f.key)}" data-ct-key="level-${esc(f.key)}" aria-label="Severity, ${esc(what)}">${levels(f)}</select></li>`; }).join("")}</ul>
+  const levels = f => [[0, f.counts ? "Not wear" : "Not counted"], [1,"Slight"], [2,"Moderate"], [3,"Heavy"]].map(([v, t]) => `<option value="${v}"${v===f.level?" selected":""}>${t}</option>`).join("");
+  box.innerHTML = `<h3>Wear found</h3>${none ? `<p>${list.length ? "Nothing counted. Set a severity for anything below that is real wear." : `No wear found in the photo${sides.length>1?"s":""}.`}</p>` : ""}
+    <ul class="ct-wear">${list.map(({side, f}) => { const what = `${CT_NAME[side]}: ${f.place}, ${ctKindName(f).toLowerCase()}`; return `<li><span class="ct-what"><b>${CT_NAME[side]}: ${esc(ctCap(f.place))}</b><span class="hint">${esc([ctKindName(f), ctFindingSize(f)].filter(Boolean).join(", "))}</span></span>${f.marks.length ? `<button type="button" class="btn sm" data-ct-show="${esc(f.key)}" data-ct-key="show-${esc(f.key)}" aria-label="Show ${esc(what)}">Show</button>` : ""}<select data-ct-level="${esc(f.key)}" data-ct-key="level-${esc(f.key)}" aria-label="Severity, ${esc(what)}">${levels(f)}</select></li>`; }).join("")}</ul>
     <div class="ct-add"><label for="ctAddSel">Add something I can see</label><select id="ctAddSel" data-ct-key="addsel">${sides.map(s => `<optgroup label="${CT_NAME[s]}">${CT_PLACES.map(p => `<option value="${s}|${p}">${CT_NAME[s]}: ${p}</option>`).join("")}</optgroup>`).join("")}</select><button type="button" class="btn" data-ct="add" data-ct-key="add">Add</button></div>`;
   if(pick && box.querySelector(`#ctAddSel option[value="${pick}"]`)) $("#ctAddSel").value = pick;
   if(had) box.querySelector(`[data-ct-key="${CSS.escape(had)}"]`)?.focus({preventScroll:true});

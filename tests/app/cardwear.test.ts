@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { expect } from './support/expect.ts';
-import { BLUE, box, paint, WHITE_BORDER, YELLOW, type CardPhoto } from './support/cardphoto.ts';
+import { BLUE, box, paint, SILVER_BORDER, WHITE_BORDER, YELLOW, type CardPhoto } from './support/cardphoto.ts';
 import { load, type Finding } from './support/centering-scripts.ts';
 
 const { BinderCentering: BC, BinderCardWear: W } = load();
@@ -94,6 +94,33 @@ describe('what can not be told', () => {
     expect(got.checked).toBe(false);
     expect(got.findings).toEqual([]);
     expect(got.quality[0]).toBe('too few pixels to check wear');
+  });
+});
+
+describe('findings that may not be wear', () => {
+  const patch = { x: 12, y: 0, w: 5, h: 0.5 }, pale = { x: 30, y: 0, w: 20, h: 3 }, corner = { x: 0, y: 0, w: 2.5, h: 2.5 };
+  const silver = (options: CardPhoto) => look({ border: SILVER_BORDER, ...options });
+  const listed = (findings: Finding[], id: string) => findings.find((f) => f.id === id);
+
+  it('counts whitening on a silver border that can be judged', () => {
+    const f = listed(silver({ wear: [patch] }).findings, 'edge:top');
+    expect([f?.level, f?.counts]).toEqual([1, true]);
+  });
+  it('lists but does not count whitening on an edge partly too light to check', () => {
+    const got = silver({ wear: [patch], pale });
+    expect(listed(got.findings, 'edge:top')?.counts).toBe(false);
+    expect(got.unsure).toContainEqual({ place: 'top edge', why: 'too light to check' });
+  });
+  it('takes a light patch of border alone for no whitening', () => {
+    expect(silver({ pale }).findings.filter((f) => f.kind === 'whitening')).toEqual([]);
+  });
+  it('lists but does not count a whitened corner beside an edge that could not be judged', () => {
+    expect(listed(silver({ pale, wear: [corner] }).findings, 'corner:top-left')?.counts).toBe(false);
+  });
+  it('lists but does not count an edge light all along', () => {
+    const got = look({ wear: [{ x: 0, y: 0, w: 63, h: 0.5 }] });
+    expect(listed(got.findings, 'edge:top')?.counts).toBe(false);
+    expect(got.unsure).toContainEqual({ place: 'top edge', why: "light all along, which may be how it's printed" });
   });
 });
 

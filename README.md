@@ -735,7 +735,8 @@ uploaded or saved**; closing the screen forgets them.
   a grader gives none). CGC's figures marked * are for sports cards only.
 - **Wear:** whitening on the edges and corners and corners blunter than the others are listed and
   marked on the picture. Change a severity or set it to **Not wear**, and add anything you can see
-  yourself. Possible surface marks count only once you give them a severity. Borders too light to
+  yourself. Possible surface marks, and possible whitening (on an edge partly too light to judge, a
+  corner beside one, or a light line all along an edge), count only once you give them a severity. Borders too light to
   check, a light table, glare, low resolution, blur and a tilted photo are listed under
   **Couldn't check** rather than passed as clean.
 - **The estimate is a range, and it's the binder's own.** Graders publish no measurements for
