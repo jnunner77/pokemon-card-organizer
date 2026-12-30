@@ -93,7 +93,9 @@ describe('what can not be told', () => {
     const got = look({ width: 450, height: 600, quad: box(85, 101, 279, 390) });
     expect(got.checked).toBe(false);
     expect(got.findings).toEqual([]);
-    expect(got.quality[0]).toBe('too few pixels to check wear');
+    // one line for the size, with what to do about it
+    expect(got.quality[0]).toBe('too few pixels to check wear: move closer');
+    expect(got.quality.filter((q) => q.includes('move closer')).length).toBe(1);
   });
 });
 

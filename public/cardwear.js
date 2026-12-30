@@ -297,7 +297,7 @@
      may well not be wear: it's listed, and counts only once the person gives it a severity. */
   function check({ flat, innerMm, axes = { x: true, y: true }, pxPerMm, rise = null, outer = null }) {
     const notes = quality(flat, pxPerMm, rise, outer);
-    if (pxPerMm < OPTS.few) return { findings: [], unsure: [], quality: ["too few pixels to check wear", ...notes.slice(1)], checked: false };
+    if (pxPerMm < OPTS.few) return { findings: [], unsure: [], quality: ["too few pixels to check wear: move closer", ...notes.slice(1)], checked: false };
     const unsure = [], depths = Object.fromEntries(EDGES.map(side => [side, refDepths(innerMm, axes, side)]));
     const findings = [
       ...EDGES.map(side => checkEdge(flat, side, depths[side], unsure)).filter(Boolean),
