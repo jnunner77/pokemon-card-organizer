@@ -719,7 +719,9 @@ uploaded or saved**; closing the screen forgets them.
 - **Photograph the card** with **Take photo** (the phone's camera) or **Choose photo**; from a
   card's details you can also start from **Use this card's photo**. Take it out of its sleeve and
   lay it flat on a plain, dark surface, shoot from straight above, fill the picture with the card,
-  and use good light with no flash. **Rotate** turns a photo a quarter turn.
+  and use good light with no flash. **Rotate** turns a photo a quarter turn and looks it
+  over afresh: severities you chose and wear you added on that side are cleared, as are its border
+  settings.
 - **Check the lines.** The card's edge and the printed frame are found for you. Choose **Card
   edge** or **Printed frame** and drag any of the four corners or edges; with a keyboard, use the
   arrow keys on a handle (Shift for bigger steps) or the nudge buttons (0.05 mm or 0.5 mm). A

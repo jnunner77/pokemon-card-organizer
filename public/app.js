@@ -6217,7 +6217,7 @@ function centerOpen(cardId){
           </div>
           <div id="ctLines"></div>
           <div class="ct-acts">
-            <button type="button" class="btn" data-ct="rotate">Rotate</button>
+            <button type="button" class="btn" data-ct="rotate" title="Turns the photo and checks it afresh: your changes on this side are cleared">Rotate</button>
             <button type="button" class="btn" data-ct="replace">Replace photo</button>
             <button type="button" class="btn" data-ct="auto">Automatic edges</button>
             <button type="button" class="btn" data-ct="refind">Find the frame again</button>
