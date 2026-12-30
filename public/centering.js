@@ -596,6 +596,22 @@
     return { inner: (f.inner || defaultInner()).map(p => project(P, p)), axes: f.axes, missing: f.missing, doubt: f.doubt, flat };
   }
 
+  const axisOf = side => side === "left" || side === "right" ? "x" : "y";
+
+  /* What a frame search found, under the person's own "No printed border" answers (chosen: {x?, y?}, true = it has
+     one), which stand over every later search. An axis found without a border has only stand-in lines, so both count
+     as missing should the person say there is one. */
+  function withChoices(found, chosen = {}) {
+    return {
+      axes: { x: chosen.x ?? found.axes.x, y: chosen.y ?? found.axes.y },
+      missing: SIDES.filter(s => found.missing.includes(s) || !found.axes[axisOf(s)]),
+      doubt: [...found.doubt],
+    };
+  }
+
+  /* The sides among these that there's something to say about: those whose border is switched on. */
+  const openSides = (axes, sides) => sides.filter(s => axes[axisOf(s)]);
+
   /* Everything a photo shows. A card lying on its side is reported (turned) without looking for its frame. */
   function detect(rgba, w, h) {
     const card = findCard(rgba, w, h);
@@ -605,6 +621,6 @@
 
   root.BinderCentering = {
     CARD, FLAT, SIDES, OPTS, homography, project, toCard, toPhoto, sound, moveCorner, moveEdge, handleAt, localScale, nudge,
-    pxPerMm, warp, measure, robustLine, fitSide, findCard, findInner, findFrame, detect,
+    pxPerMm, warp, measure, robustLine, fitSide, findCard, findInner, findFrame, withChoices, openSides, detect,
   };
 })(window);

@@ -23,6 +23,7 @@ export interface Detected {
   rise: number | null;
   flat: Flat | null;
 }
+export interface FrameFound { axes: { x: boolean; y: boolean }; missing: Side[]; doubt: Side[] }
 type H = number[];
 interface Centering {
   homography: (from: ReadonlyArray<readonly number[]>, to: ReadonlyArray<readonly number[]>) => H | null;
@@ -36,6 +37,8 @@ interface Centering {
   pxPerMm: (outer: Quad) => number;
   warp: (rgba: Uint8ClampedArray, w: number, h: number, outer: Quad) => Flat;
   measure: (outer: Quad, inner: Quad, axes?: { x: boolean; y: boolean }) => Measured;
+  withChoices: (found: FrameFound, chosen?: { x?: boolean; y?: boolean }) => FrameFound;
+  openSides: (axes: { x: boolean; y: boolean }, sides: Side[]) => Side[];
   detect: (rgba: Uint8ClampedArray, w: number, h: number) => Detected;
 }
 

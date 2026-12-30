@@ -67,6 +67,29 @@ describe('geometry', () => {
   });
 });
 
+describe('the person’s “No printed border” answers', () => {
+  const found = { axes: { x: true, y: false }, missing: ['left' as const], doubt: ['right' as const] };
+
+  it('are followed over what a new search finds, both ways', () => {
+    expect(BC.withChoices(found).axes).toEqual({ x: true, y: false });
+    expect(BC.withChoices(found, { x: false }).axes).toEqual({ x: false, y: false });
+    expect(BC.withChoices(found, { y: true }).axes).toEqual({ x: true, y: true });
+  });
+
+  it('leave a border that wasn’t found needing its lines put in place', () => {
+    const r = BC.withChoices(found, { y: true });
+    expect([...r.missing].sort()).toEqual(['bottom', 'left', 'top']);
+    expect([...r.doubt]).toEqual(['right']);
+  });
+
+  it('say nothing about a border that is switched off, and forget nothing about it', () => {
+    const r = BC.withChoices(found, { x: false });
+    expect([...BC.openSides(r.axes, r.missing)]).toEqual([]);
+    expect([...BC.openSides(r.axes, r.doubt)]).toEqual([]);
+    expect([...BC.openSides({ x: true, y: false }, r.doubt)]).toEqual(['right']);
+  });
+});
+
 describe('measure', () => {
   const outer = box(0, 0, 630, 880);
   const inner = (l: number, r: number, t: number, b: number): Quad => box(l * 10, t * 10, (63 - l - r) * 10, (88 - t - b) * 10);

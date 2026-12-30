@@ -6312,8 +6312,10 @@ async function ctDetect(side, cv, stale, turn=true){
   if(!found.inner) found = {...found, ...C.findFrame(rgba, cv.width, cv.height, found.outer)};
   // a card still lying on its side (Rotate turns a quarter at a time) is as good as not found: no ratio for it
   const none = found.how==="none" || found.turned;
-  const P = {photo:cv, rgba, w:cv.width, h:cv.height, how:none ? "none" : found.how, sideways:found.turned, rise:found.rise, outer:found.outer, inner:found.inner, axes:{...found.axes},
-    missing:none ? [] : [...found.missing], doubt:none ? [] : [...found.doubt], weak:[...found.weak], sure:!none && found.sure, moved:false, framed:false, wear:null};
+  const lines = C.withChoices(none ? {...found, missing:[], doubt:[]} : found);
+  // chosen: the person's "No printed border" answers for this photo
+  const P = {photo:cv, rgba, w:cv.width, h:cv.height, how:none ? "none" : found.how, sideways:found.turned, rise:found.rise, outer:found.outer, inner:found.inner, ...lines, chosen:{},
+    weak:[...found.weak], sure:!none && found.sure, moved:false, framed:false, wear:null};
   P.auto = {outer:P.outer, inner:P.inner, axes:{...P.axes}, missing:[...P.missing], doubt:[...P.doubt], weak:[...P.weak], sure:P.sure};
   ctForget(side); ctRelease(CT.sides[side]); CT.sides[side] = P;
   if(CT.side===side){ CT.handle = null; CT.focus = null; CT.box = null; }
@@ -6395,8 +6397,9 @@ function ctLines(){
     : `<p class="ct-warn">${P.sideways ? "The card is lying on its side: tap Rotate until it stands upright." : "Couldn't find the card's edges. Drag the corners onto the card."}</p>`);
   if(ctKnown(P) || found){
     const right = s => `<button type="button" class="btn sm" data-ct-ok="${s}" data-ct-key="ok-${s}">It's right as it is</button>`;
-    for(const s of P.missing) notes.push(`<p class="ct-warn">The ${s} frame line wasn't found: put it in place. ${right(s)}</p>`);
-    for(const s of P.doubt.filter(x => !P.missing.includes(x))) notes.push(`<p class="ct-warn">The ${s} frame line may be wrong: check it in the close-up. ${right(s)}</p>`);
+    const open = sides => window.BinderCentering.openSides(P.axes, sides);
+    for(const s of open(P.missing)) notes.push(`<p class="ct-warn">The ${s} frame line wasn't found: put it in place. ${right(s)}</p>`);
+    for(const s of open(P.doubt).filter(x => !P.missing.includes(x))) notes.push(`<p class="ct-warn">The ${s} frame line may be wrong: check it in the close-up. ${right(s)}</p>`);
     for(const s of P.weak) notes.push(`<p class="ct-warn">Check the ${s} edge: it was hard to see.</p>`);
   }
   box.innerHTML = notes.join("") + [["x","left and right"],["y","top and bottom"]].map(([a, t]) => `<label class="ct-switch"><input type="checkbox" role="switch" data-ct-noborder="${a}" data-ct-key="nb-${a}" ${P.axes[a]?"":"checked"}><span>No printed border ${t}</span></label>`).join("");
@@ -6496,8 +6499,8 @@ function ctMoved(){
   ctControls(); ctLines(); ctSettle(); ctResults(); ctLater(CT.side);
 }
 function ctRefind(){
-  const P = ctPhoto(), f = window.BinderCentering.findFrame(P.rgba, P.w, P.h, P.outer);
-  P.inner = f.inner; P.axes = {...f.axes}; P.missing = [...f.missing]; P.doubt = [...f.doubt]; P.framed = false; CT.focus = null;
+  const P = ctPhoto(), C = window.BinderCentering, f = C.findFrame(P.rgba, P.w, P.h, P.outer);
+  Object.assign(P, C.withChoices(f, P.chosen), {inner:f.inner, framed:false}); CT.focus = null;
 }
 function ctNudge(k, dir){
   const P = ctPhoto(), h = CT_HANDLES[k], C = window.BinderCentering;
@@ -6652,7 +6655,7 @@ function ctAction(k){
     return void ctDetect(side, cv, stale, false).catch(e => { console.error(e); CT.error[side] = "The photo couldn't be checked."; }).finally(() => { if(!stale()){ CT.busy[side] = ""; ctRender(); } });
   }
   if(k==="auto"){
-    Object.assign(P, {outer:P.auto.outer, inner:P.auto.inner, axes:{...P.auto.axes}, missing:[...P.auto.missing], doubt:[...P.auto.doubt], weak:[...P.auto.weak], sure:P.auto.sure, moved:false, framed:false});
+    Object.assign(P, {outer:P.auto.outer, inner:P.auto.inner, axes:{...P.auto.axes}, missing:[...P.auto.missing], doubt:[...P.auto.doubt], weak:[...P.auto.weak], sure:P.auto.sure, chosen:{}, moved:false, framed:false});
     CT.focus = null; ctWear(side); return ctRender();
   }
   if(k==="refind"){ ctRefind(); ctWear(side); return ctRender(); }
@@ -6678,11 +6681,10 @@ $("#centerRoot").addEventListener("change", e => {
   if(t.matches("[data-ct-file]")){ const f = t.files && t.files[0]; try{ t.value = ""; }catch(_){} if(f) void ctLoad(CT.side, async () => f); return; }
   if(t.id==="ctHandleSel"){ CT.handle = null; if(t.value!=="") return ctChoose(+t.value); ctControls(); return ctDraw(); }
   if(t.dataset.ctNoborder){
-    const P = ctPhoto(), axis = t.dataset.ctNoborder, sides = axis==="x" ? ["left","right"] : ["top","bottom"];
+    const P = ctPhoto(), axis = t.dataset.ctNoborder;
+    // what was missing or in doubt stays so: switching a border off and on again confirms nothing
+    P.chosen = {...P.chosen, [axis]: !t.checked};
     P.axes = {...P.axes, [axis]: !t.checked};
-    ctSettled(P, sides);
-    // a border that wasn't found has its lines at a stand-in place: they need putting right before they count
-    if(!t.checked && !P.auto.axes[axis]) P.missing.push(...sides);
     ctControls(); ctLines(); ctSettle(); ctResults(); return ctLater(CT.side);
   }
   if(t.dataset.ctLevel){ CT.choices[t.dataset.ctLevel] = +t.value; ctResults(); return ctDraw(); }

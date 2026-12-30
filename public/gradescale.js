@@ -36,9 +36,9 @@
       id: "CGC", source: SECOND_HAND,
       rows: rows(["Pristine 10", 10, 50, null], ["Gem Mint 10", 10, 55, 75], ["9", 9, 60, 90, sports], ["8", 8, 65, null, sports],
         ["7.5", 7.5, 65, null, sports], ["7", 7, 70, null, sports], ["6", 6, 75, null, sports], ["4.5", 4.5, 85, null, sports],
-        ["3.5", 3.5, 90, null, sports]),
+        ["3.5", 3.5, 90, null]),
       under: { label: "under 3.5", n: 3, none: true },
-      notes: ["* CGC gives these figures for sports cards only. It publishes no ratio for trading card games below Gem Mint 10.", "CGC no longer gives subgrades."],
+      notes: ["* CGC gives these figures for sports cards only. It publishes no ratio for trading card games below Gem Mint 10. Its 3.5 figure names no card type.", "CGC no longer gives subgrades."],
     },
     {
       id: "BGS", source: SECOND_HAND,

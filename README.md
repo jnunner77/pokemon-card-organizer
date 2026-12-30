@@ -728,7 +728,8 @@ uploaded or saved**; closing the screen forgets them.
   you set it (or say it's right as it is). When it isn't sure of what it found (a picture already
   cropped to the card, say, or a line that may not be the frame), it shows the line dashed and asks
   you to confirm it first. Turn on **No printed border** for left and right, or top
-  and bottom, on full-art and borderless cards.
+  and bottom, on full-art and borderless cards; what you set there stays, even when the frame is
+  looked for again, until you use **Automatic edges**, a new photo or **Rotate**.
 - **Centering** is shown as left/right and top/bottom percentages for each side, with a measuring
   tolerance, taken at the most off-centre part of the card. For each grader you see the best grade
   the centering allows, what holds it back, and its figures for that grade (**not published** where

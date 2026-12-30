@@ -54,6 +54,13 @@ describe('the graders', () => {
     expect(grade('BGS', of([55, 55], [55, 50]))).toBe('9');
   });
 
+  it('star CGC’s sports-card figures only, which 3.5 isn’t one of', () => {
+    const cgc = G.GRADERS.find((g) => g.id === 'CGC');
+    expect(cgc?.rows.filter((r) => r.sports).map((r) => r.label)).toEqual(['9', '8', '7.5', '7', '6', '4.5']);
+    const low = G.centeringGrade('CGC', of([88, 50]));
+    expect(low && G.rowLabel(low.row)).toBe('3.5');
+  });
+
   it('put CGC past 90 on the front under 3.5', () => {
     const g = G.centeringGrade('CGC', of([92, 50]));
     expect(g?.row.label).toBe('under 3.5');
