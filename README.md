@@ -708,6 +708,46 @@ its own cards, cash, percentages and search.
   can't record them.
 - A trade kept in this browser by an earlier version becomes an open trade.
 
+## Check centering
+
+**Check centering**, at the top of the page or in a card's details (not for sealed products),
+measures a card from a photo of its front and one of its back, looks it over for wear, and compares
+it with what PSA, TAG, CGC, BGS, SGC and ACE publish, to help you decide whether it's worth
+grading. View-only accounts can use it too. **The photos are checked on your device and are never
+uploaded or saved**; closing the screen forgets them.
+
+- **Photograph the card** with **Take photo** (the phone's camera) or **Choose photo**; from a
+  card's details you can also start from **Use this card's photo**. Take it out of its sleeve and
+  lay it flat on a plain, dark surface, shoot from straight above, fill the picture with the card,
+  and use good light with no flash. **Rotate** turns a photo a quarter turn.
+- **Check the lines.** The card's edge and the printed frame are found for you. Choose **Card
+  edge** or **Printed frame** and drag any of the four corners or edges; with a keyboard, use the
+  arrow keys on a handle (Shift for bigger steps) or the nudge buttons (0.05 mm or 0.5 mm). A
+  magnifier follows the handle, **Close-up** zooms in, and **Automatic edges** puts everything
+  back. When the card or a frame line isn't found, the page says so and gives no ratio for it until
+  you set it (or say it's right as it is). Turn on **No printed border** for left and right, or top
+  and bottom, on full-art and borderless cards.
+- **Centering** is shown as left/right and top/bottom percentages for each side, with a measuring
+  tolerance, taken at the most off-centre part of the card. For each grader you see the best grade
+  the centering allows, what holds it back, and its figures for that grade (**not published** where
+  a grader gives none). CGC's figures marked * are for sports cards only.
+- **Wear:** whitening on the edges and corners and corners blunter than the others are listed and
+  marked on the picture. Change a severity or set it to **Not wear**, and add anything you can see
+  yourself. Possible surface marks count only once you give them a severity. Borders too light to
+  check, a light table, glare, low resolution, blur and a tilted photo are listed under
+  **Couldn't check** rather than passed as clean.
+- **The estimate is a range, and it's the binder's own.** Graders publish no measurements for
+  whitening, and a photo can't show everything (dents, print lines and surface scratches are often
+  invisible), so treat it as a guide, never a grade.
+- **Keep the result** with **Copy result**, or, from a card, **Add to this card's notes** (editors).
+
+The figures were read on 2026-12-30: ACE's from its own grading scale, TAG's Pristine and score
+bands from TAG and its other limits second-hand, PSA's from GameStop's copy of PSA's standards, and
+CGC's, BGS's and SGC's second-hand (blakecrosley.com, quoting the graders). **Where the figures come
+from** on the screen shows them all. Graders change their standards, so check theirs before you send
+a card in. A photo can't prove a card is exactly 50/50, so up to 51/49 is accepted where a grader
+asks for 50/50.
+
 ## Master sets
 
 A **master set** is every card of one set in every variant. *+ New binder → Master set…* makes one
@@ -1521,7 +1561,7 @@ in (`gate.ts`), the cross-site check, the routes, and the pages and fonts from `
   `guest.html`/`guest.js` (the guest page).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in
   `tests/app/search.test.ts`); `watch.js` is the price watches and the Watchlist; `portfolio.js` and `selling.js` work out the Pricing and Selling views'
-  numbers; `binderlist.js` summarises, searches, groups and orders the binders for the binder bar and list (tested in `tests/app/binderlist.test.ts`); `back.js` makes Back close a card's details, the binder list and the Pricing and Selling views (tested in `tests/app/back.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/app/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/app/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `importerrors.js` words why a row didn't save or the import stopped (tested in `tests/app/importerrors.test.ts`); `runtime.js` connects it to the server.
+  numbers; `binderlist.js` summarises, searches, groups and orders the binders for the binder bar and list (tested in `tests/app/binderlist.test.ts`); `back.js` makes Back close a card's details, the binder list and the Pricing and Selling views (tested in `tests/app/back.test.ts`); `centering.js`, `gradescale.js` and `cardwear.js` are Check centering's measuring, graders' tables and wear checks (tested in `tests/app/centering.test.ts`, `gradescale.test.ts` and `cardwear.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/app/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/app/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `importerrors.js` words why a row didn't save or the import stopped (tested in `tests/app/importerrors.test.ts`); `runtime.js` connects it to the server.
 
 Tests: everything runs on node:test. `tests/<layer>/` holds the tests for `src/` (the domain
 without fakes, use cases with the in-memory adapters); `tests/app/` holds the suites that drive the
