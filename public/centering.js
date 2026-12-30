@@ -14,11 +14,20 @@
   const SIDES = ["top", "right", "bottom", "left"]; // side i joins corners i and (i+1)%4
 
   /* found: longest side of the shrunk picture the card is looked for in; ring: share of it that counts as background;
-     area: smallest share of the photo a card may be; shape: how far width/height may be off 63:88; edge: the smallest
-     colour step that makes an edge; cover: share of a side's samples that must be on its line. */
+     masks and openings: the further difference thresholds, and line widths rubbed out (pixels of the shrunk picture),
+     that outlines are looked for with besides Otsu's (clamped to tMin and tMax); area: smallest share of the photo a
+     card may be; shape: how far width/height may be off 63:88; edge: the smallest colour step that makes an edge;
+     samples: positions a side is fitted at; weak: a side with a smaller share of them on its line is pointed out.
+     For being sure of an outline: round: how far in (mm) the colour outside a round corner lasts; hug: how near the
+     photo's edge (share of its longest side) a side can't be told from it; sureCover: share of samples every side needs.
+     guessCover: the same for an outline fitted from the guessed box.
+     For the printed frame: frameStep and frameCover: the colour step, and share of a side showing it, that make a line;
+     thin: a line nearer the card's edge than this (mm) is doubted; narrow: so are both sides of an axis whose borders
+     add up to less (mm); uneven: and the thinner side past this share (percent). */
   const OPTS = {
-    found: 480, ring: 0.02, tMin: 20, tMax: 60, area: 0.12, shape: 0.18, edge: 12, samples: 60,
-    weak: 0.5, guessCover: 0.6, frameStep: 12, frameCover: 0.6,
+    found: 480, ring: 0.02, tMin: 20, tMax: 60, masks: [60, 90], openings: [0, 2, 4], area: 0.12, shape: 0.18, edge: 12,
+    samples: 60, weak: 0.5, round: [0.55, 1.45], hug: 0.012, sureCover: 0.6, guessCover: 0.6, frameStep: 12, frameCover: 0.6,
+    thin: 1, narrow: 2.5, uneven: 85,
   };
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -225,25 +234,58 @@
     return at;
   }
 
-  /* The corners of the largest thing that differs from the photo's border, in photo pixels; null when nothing does. */
-  function blob(rgba, w, h) {
+  /* How far every pixel of the shrunk photo is from the nearest of the four sides' own background colours. */
+  function awayFromRim(rgba, w, h) {
     const small = shrink(rgba, w, h, OPTS.found), sw = small.w, sh = small.h, n = sw * sh;
     const ring = Math.max(1, Math.round(OPTS.ring * Math.max(sw, sh)));
-    const edge = [[], [], []];
+    const rim = SIDES.map(() => [[], [], []]);
     for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
-      if (x >= ring && y >= ring && x < sw - ring && y < sh - ring) continue;
-      for (let c = 0; c < 3; c++) edge[c].push(small.data[(y * sw + x) * 3 + c]);
+      const on = [y < ring, x >= sw - ring, y >= sh - ring, x < ring];
+      for (let i = 0; i < 4; i++) if (on[i]) for (let c = 0; c < 3; c++) rim[i][c].push(small.data[(y * sw + x) * 3 + c]);
     }
-    const bg = edge.map(median), d = new Uint8Array(n), hist = new Uint32Array(256);
+    const bg = rim.map(side => side.map(median)), d = new Uint8Array(n), hist = new Uint32Array(256);
     for (let i = 0; i < n; i++) {
-      d[i] = Math.min(255, Math.round(Math.hypot(small.data[i * 3] - bg[0], small.data[i * 3 + 1] - bg[1], small.data[i * 3 + 2] - bg[2])));
+      let least = 255;
+      for (const b of bg) least = Math.min(least, Math.hypot(small.data[i * 3] - b[0], small.data[i * 3 + 1] - b[1], small.data[i * 3 + 2] - b[2]));
+      d[i] = Math.round(least);
       hist[d[i]]++;
     }
-    const T = clamp(otsu(hist, n), OPTS.tMin, OPTS.tMax);
+    return { d, w: sw, h: sh, T: clamp(otsu(hist, n), OPTS.tMin, OPTS.tMax) };
+  }
+
+  /* The mask with everything thinner than 2r+1 pixels rubbed out (a sleeve's or top loader's edge, a line in the table). */
+  function opened(mask, w, h, r) {
+    if (!r) return mask;
+    // Each pixel becomes `want` when any pixel within r of it along the line is; a running count keeps it quick.
+    const run = (from, to, len, count, along, across, want) => {
+      for (let line = 0; line < count; line++) {
+        const start = line * across;
+        let n = 0;
+        for (let i = 0; i < Math.min(r, len); i++) if (from[start + i * along] === want) n++;
+        for (let i = 0; i < len; i++) {
+          if (i + r < len && from[start + (i + r) * along] === want) n++;
+          if (i > r && from[start + (i - r - 1) * along] === want) n--;
+          to[start + i * along] = n ? want : 1 - want;
+        }
+      }
+    };
+    const pass = (src, want) => {
+      const mid = new Uint8Array(src.length), out = new Uint8Array(src.length);
+      run(src, mid, w, h, 1, w, want);
+      run(mid, out, h, w, w, 1, want);
+      return out;
+    };
+    return pass(pass(mask, 0), 1);
+  }
+
+  /* The corners of the largest thing in the mask, in photo pixels; null when it's empty. */
+  function blob(map, T, r, w, h) {
+    const sw = map.w, sh = map.h, n = sw * sh;
+    const mask = opened(map.d.map(v => (v > T ? 1 : 0)), sw, sh, r);
     const seen = new Uint8Array(n), stack = new Int32Array(n);
     let best = null;
     for (let start = 0; start < n; start++) {
-      if (seen[start] || d[start] <= T) continue;
+      if (seen[start] || !mask[start]) continue;
       seen[start] = 1;
       let top = 0, size = 0;
       stack[top++] = start;
@@ -257,7 +299,7 @@
         if (px + py > c[2][2]) c[2] = [px, py, px + py];
         if (px - py < c[3][2]) c[3] = [px, py, px - py];
         const next = [x > 0 ? i - 1 : -1, x < sw - 1 ? i + 1 : -1, y > 0 ? i - sw : -1, y < sh - 1 ? i + sw : -1];
-        for (const j of next) if (j >= 0 && !seen[j] && d[j] > T) { seen[j] = 1; stack[top++] = j; }
+        for (const j of next) if (j >= 0 && !seen[j] && mask[j]) { seen[j] = 1; stack[top++] = j; }
       }
       if (!best || size > best.size) best = { size, c };
     }
@@ -351,41 +393,97 @@
     return { quad: next && sound(next) ? next : quad, sides };
   }
 
+  /* How many of the quad's corners are rounded like a card's: going in along the corner's diagonal, the colour outside
+     lasts for ROUND mm of each side (a 3 mm radius leaves 0.88). A printed frame's corners are square, or nearly. */
+  function roundCorners(rgba, w, h, quad) {
+    const P = toPhoto(quad);
+    if (!P) return 0;
+    const colour = (X, Y) => {
+      const p = project(P, [X, Y]), out = [0, 0, 0];
+      let n = 0;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const x = Math.floor(p[0]) + i, y = Math.floor(p[1]) + j;
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        for (let c = 0; c < 3; c++) out[c] += rgba[(y * w + x) * 4 + c];
+        n++;
+      }
+      return n ? out.map(v => v / n) : null;
+    };
+    const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    let count = 0;
+    for (let i = 0; i < 4; i++) {
+      const at = v => colour(i === 0 || i === 3 ? v : CARD.w - v, i < 2 ? v : CARD.h - v);
+      const out = at(-0.7), into = at(1.8);
+      if (!out || !into) continue;
+      const least = Math.max(12, apart(out, into) / 2);
+      let v = -0.5;
+      for (; v < 3; v += 0.05) { const c = at(v); if (c && apart(c, out) > least) break; }
+      if (v >= OPTS.round[0] && v <= OPTS.round[1]) count++;
+    }
+    return count;
+  }
+
+  /* Whether a side of the quad lies along the photo's own edge, where a card's edge can't be told from the photo's. */
+  function hugs(quad, w, h) {
+    const m = OPTS.hug * Math.max(w, h);
+    return [quad[0][1] < m && quad[1][1] < m, quad[1][0] > w - m && quad[2][0] > w - m, quad[2][1] > h - m && quad[3][1] > h - m, quad[3][0] < m && quad[0][0] < m];
+  }
+
   /* The card's cut edge in a photo: {how: "background"|"guess"|"cropped"|"none", outer, turned (the card lies on its
-     side), weak (sides with little to go on), rise}. With "none", outer is only a place to start from. */
+     side), weak (sides with little to go on), rise, sure}. sure is false when the outline may not be the card's edge:
+     the person is asked before anything is measured from it. "cropped" (the photo's own corners, for a photo of the
+     card's shape with no sure card in it) is never sure. With "none", outer is only a place to start from. */
   function findCard(rgba, w, h) {
-    const frame = [[0, 0], [w, 0], [w, h], [0, h]];
-    if (Math.abs((w / h) / (CARD.w / CARD.h) - 1) <= 0.03) return { how: "cropped", outer: frame, turned: false, weak: [], rise: null };
     const found = (how, first, share) => {
       const one = fitQuad(rgba, w, h, first, share), two = fitQuad(rgba, w, h, one.quad, 0.01);
       const rises = two.sides.map(s => s.rise).filter(v => v != null);
-      // A side the finer pass lost keeps what the wider one saw.
-      const cover = two.sides.map((s, i) => Math.max(s.cover, one.sides[i].cover));
+      const cover = two.sides.map((s, i) => Math.max(s.cover, one.sides[i].cover)), hug = hugs(two.quad, w, h);
+      const ok = plausible(two.quad, w, h), round = ok ? roundCorners(rgba, w, h, two.quad) : 0;
       return {
-        how, outer: two.quad, turned: false, rise: rises.length ? median(rises) : null,
-        weak: SIDES.filter((_, i) => cover[i] < OPTS.weak), cover,
+        ok, round, cover: Math.min(...cover),
+        // Sure only of an outline with a card's round corners, a clear edge all round, and table on every side.
+        card: {
+          how, outer: two.quad, turned: false, rise: rises.length ? median(rises) : null,
+          weak: SIDES.filter((_, i) => cover[i] < OPTS.weak || hug[i]),
+          sure: ok && round >= 3 && cover.every(c => c >= OPTS.sureCover) && !hug.includes(true),
+        },
       };
     };
-    const corners = blob(rgba, w, h);
-    if (corners && sound(corners) && areaOf(corners) >= OPTS.area * w * h) {
-      if (plausible(corners, w, h)) {
-        const r = found("background", corners, 0.04);
-        delete r.cover;
-        return r;
+    const map = awayFromRim(rgba, w, h), tried = [];
+    let turned = null, best = null;
+    for (const T of [map.T, ...OPTS.masks]) for (const r of OPTS.openings) {
+      const c = blob(map, T, r, w, h);
+      if (!c || !sound(c) || areaOf(c) < OPTS.area * w * h) continue;
+      if (tried.some(q => q.every((p, i) => dist(p, c[i]) < 3))) continue;
+      tried.push(c);
+      if (near(shapeOf(c), CARD.h / CARD.w)) { turned = turned || c; continue; }
+      if (!plausible(c, w, h)) continue;
+      // A round corner's furthest point lies 0.88 mm in from both sides: start from where the sides would meet, looking
+      // only close by, then more widely (a line in the table near the card can be taken for its edge that way).
+      const P = toPhoto(c), wide = [[-0.88, -0.88], [CARD.w + 0.88, -0.88], [CARD.w + 0.88, CARD.h + 0.88], [-0.88, CARD.h + 0.88]].map(p => project(P, p));
+      for (const [start, reach] of [[wide, 0.012], [c, 0.04]]) {
+        const got = found("background", start, reach);
+        if (!got.ok) continue;
+        if (got.card.sure) return got.card;
+        if (!best || got.round > best.round || (got.round === best.round && got.cover > best.cover)) best = got;
       }
-      if (near(shapeOf(corners), CARD.h / CARD.w)) return { how: "background", outer: corners, turned: true, weak: [], rise: null };
     }
+    if (Math.abs((w / h) / (CARD.w / CARD.h) - 1) <= 0.03) {
+      return { how: "cropped", outer: [[0, 0], [w, 0], [w, h], [0, h]], turned: false, weak: [], rise: null, sure: false };
+    }
+    if (best) return best.card;
+    if (turned) return { how: "background", outer: turned, turned: true, weak: [], rise: null, sure: false };
     let bh = 0.8 * h, bw = bh * CARD.w / CARD.h;
     if (bw > 0.9 * w) { bw = 0.9 * w; bh = bw * CARD.h / CARD.w; }
     const x = (w - bw) / 2, y = (h - bh) / 2, box = [[x, y], [x + bw, y], [x + bw, y + bh], [x, y + bh]];
-    const guess = found("guess", box, 0.12), ok = guess.cover.every(c => c >= OPTS.guessCover) && plausible(guess.outer, w, h);
-    delete guess.cover;
-    return ok ? guess : { how: "none", outer: box, turned: false, weak: [], rise: null };
+    const guess = found("guess", box, 0.12);
+    return guess.ok && guess.cover >= OPTS.guessCover ? guess.card : { how: "none", outer: box, turned: false, weak: [], rise: null, sure: false };
   }
 
   /* ---------- finding the printed frame ---------- */
 
-  /* The frame in the straightened card: {inner (a quad in card mm), axes: {x, y}, missing: [sides]}. */
+  /* The frame in the straightened card: {inner (a quad in card mm), axes: {x, y}, missing: [sides], doubt: [sides]}.
+     A side in doubt has a line that may well not be the printed frame: no ratio from it until the person says so. */
   function findInner(flat) {
     const { s, m } = FLAT, data = flat.data, W = flat.w;
     const x0 = m * s, y0 = m * s, cw = CARD.w * s, ch = CARD.h * s;
@@ -435,10 +533,18 @@
         }
         rows.push(best);
       }
-      const from = rows.findIndex(r => r.cover >= OPTS.frameCover);
-      if (from < 0) return null;
-      let pick = rows[from];
-      for (let i = from + 1; i < rows.length && rows[i].cover >= OPTS.frameCover; i++) if (rows[i].mean > pick.mean) pick = rows[i];
+      // Each run of depths with a line: its strongest depth.
+      const runs = [];
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i].cover < OPTS.frameCover) continue;
+        let top = rows[i];
+        for (; i < rows.length && rows[i].cover >= OPTS.frameCover; i++) if (rows[i].mean > top.mean) top = rows[i];
+        runs.push(top);
+      }
+      if (!runs.length) return null;
+      // A line under 1 mm in is more often the card's own thickness, its shadow or a bevel: take the next one, if there is one near.
+      const deeper = runs.find(r => r.k >= OPTS.thin * s && r.k <= 5 * s);
+      const thin = runs[0].k < OPTS.thin * s, pick = thin && deeper ? deeper : runs[0];
       const points = [];
       for (let t = 0; t < POS; t++) {
         const step = steps[t], centre = Math.round(pick.k + pick.slope * (at[t] - mid));
@@ -448,12 +554,21 @@
         if (step[k] >= OPTS.frameStep) points.push([at[t], k + peak(step[k - 1], step[k], step[k + 1]) + 0.5]);
       }
       const line = robustLine(points, Math.max(1.5, 0.0015 * len));
-      return line && { a: line.a, b: line.b, mid: line.a + line.b * mid, len };
+      return line && { a: line.a, b: line.b, mid: line.a + line.b * mid, len, thin };
     });
     const missing = [], axes = { x: true, y: true };
     for (const [axis, one, two] of [["x", 3, 1], ["y", 0, 2]]) {
       if (!lines[one] && !lines[two]) axes[axis] = false;
       else for (const [i, other] of [[one, two], [two, one]]) if (!lines[i]) missing.push(SIDES[i]);
+    }
+    const doubt = new Set();
+    for (const [one, two] of [[3, 1], [0, 2]]) {
+      const a = lines[one], b = lines[two];
+      for (const i of [one, two]) if (lines[i] && lines[i].thin) doubt.add(SIDES[i]);
+      if (!a || !b) continue;
+      const least = Math.min(a.mid, b.mid) / s, sum = (a.mid + b.mid) / s;
+      if (sum < OPTS.narrow) { doubt.add(SIDES[one]); doubt.add(SIDES[two]); }
+      else if (100 * (1 - least / sum) > OPTS.uneven) doubt.add(SIDES[a.mid < b.mid ? one : two]);
     }
     const depth = (i, u) => {
       const own = lines[i], opposite = lines[(i + 2) % 4];
@@ -469,22 +584,22 @@
         [[a, 0], [b, L]],
       ][i];
     };
-    return { inner: quadOf([0, 1, 2, 3].map(end)), axes, missing: SIDES.filter(x => missing.includes(x)) };
+    return { inner: quadOf([0, 1, 2, 3].map(end)), axes, missing: SIDES.filter(x => missing.includes(x)), doubt: SIDES.filter(x => doubt.has(x)) };
   }
 
   /* The frame lines 3 mm in, for when there's nothing to go on. */
   const defaultInner = () => [[3, 3], [CARD.w - 3, 3], [CARD.w - 3, CARD.h - 3], [3, CARD.h - 3]];
 
-  /* The printed frame for a card edge already placed: inner in photo pixels, plus axes, missing and the flat picture. */
+  /* The printed frame for a card edge already placed: inner in photo pixels, plus axes, missing, doubt and the flat picture. */
   function findFrame(rgba, w, h, outer) {
     const flat = warp(rgba, w, h, outer), f = findInner(flat), P = toPhoto(outer);
-    return { inner: (f.inner || defaultInner()).map(p => project(P, p)), axes: f.axes, missing: f.missing, flat };
+    return { inner: (f.inner || defaultInner()).map(p => project(P, p)), axes: f.axes, missing: f.missing, doubt: f.doubt, flat };
   }
 
   /* Everything a photo shows. A card lying on its side is reported (turned) without looking for its frame. */
   function detect(rgba, w, h) {
     const card = findCard(rgba, w, h);
-    if (card.turned) return { ...card, inner: null, axes: { x: true, y: true }, missing: [], flat: null };
+    if (card.turned) return { ...card, inner: null, axes: { x: true, y: true }, missing: [], doubt: [], flat: null };
     return { ...card, ...findFrame(rgba, w, h, card.outer) };
   }
 

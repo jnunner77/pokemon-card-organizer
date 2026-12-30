@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { expect } from './support/expect.ts';
-import { BLUE, box, paint, turned, UPRIGHT, WHITE_BORDER, YELLOW, type CardPhoto, type Quad } from './support/cardphoto.ts';
+import { BLUE, box, paint, turned, UPRIGHT, WHITE_BORDER, YELLOW, type CardPhoto, type Colour, type Quad } from './support/cardphoto.ts';
 import { load } from './support/centering-scripts.ts';
 
 const { BinderCentering: BC } = load();
@@ -145,6 +145,7 @@ describe('detect', () => {
     const photo = paint({ width: 630, height: 880, quad: box(0, 0, 630, 880) });
     const got = BC.detect(photo.data, photo.w, photo.h);
     expect(got.how).toBe('cropped');
+    expect(got.sure).toBe(false);
     expect(got.outer).toEqual(box(0, 0, 630, 880));
     close(BC.measure(got.outer, got.inner ?? got.outer, got.axes).x?.share ?? 0, 50, 1.5);
   });
@@ -154,5 +155,81 @@ describe('detect', () => {
     const got = BC.detect(data, 900, 1200);
     expect(got.how).toBe('none');
     expect(BC.sound(got.outer)).toBe(true);
+  });
+});
+
+// Pictures like the ones real cards were photographed or scanned in, which were once measured with confidence and wrong.
+describe('detect on harder pictures', () => {
+  const SMALL = { width: 728, height: 1000 };
+  const CARD = box(40, 45, 644, 900);
+  type Photo = ReturnType<typeof paint>;
+
+  /** Paints over the photo wherever `at` gives a colour. */
+  function redraw(photo: Photo, at: (x: number, y: number) => Colour | null): Photo {
+    for (let y = 0, o = 0; y < photo.h; y++) {
+      for (let x = 0; x < photo.w; x++, o += 4) {
+        const colour = at(x, y);
+        if (colour) photo.data.set(colour, o);
+      }
+    }
+    return photo;
+  }
+  const see = (photo: Photo) => BC.detect(photo.data, photo.w, photo.h);
+  function found(photo: Photo, quad: Quad): void {
+    const got = see(photo);
+    expect(got.how).toBe('background');
+    expect(got.sure).toBe(true);
+    got.outer.forEach((p, i) => close(Math.hypot(p[0] - (quad[i]?.[0] ?? 0), p[1] - (quad[i]?.[1] ?? 0)), 0, 3));
+  }
+
+  for (const [name, table] of [['a brown', [95, 60, 38]], ['a black', [8, 8, 8]]] as const) {
+    it(`finds a card with a narrow margin of ${name} table round it, in a picture of the card's shape`, () => {
+      found(paint({ ...SMALL, quad: CARD, table: [...table] }), CARD);
+    });
+  }
+
+  it('finds a card on a light table with a dark strip along one side of the photo', () => {
+    const photo = paint({ ...SMALL, quad: CARD, table: [215, 214, 212] });
+    found(redraw(photo, (_, y) => (y >= 960 ? [20, 20, 22] : null)), CARD);
+  });
+
+  it('finds a card inside the thin lines of a sleeve or top loader', () => {
+    const quad = box(75, 95, 616, 860);
+    const photo = paint({ width: 764, height: 1000, quad, table: [10, 10, 14] });
+    const outside = (x: number, y: number) => x < 75 || y < 95 || x >= 691 || y >= 955;
+    const line = (x: number, y: number) => [6, 40, 757].some((v) => Math.abs(x - v) < 2) || [5, 60, 993].some((v) => Math.abs(y - v) < 2);
+    found(redraw(photo, (x, y) => (outside(x, y) && line(x, y) ? [120, 120, 130] : null)), quad);
+  });
+
+  it('doubts a frame that may be the light line of a silver border’s bevel', () => {
+    const photo = paint({ border: [170, 172, 176] }), scale = 716 / 63;
+    const got = see(redraw(photo, (x, y) => {
+      const dx = Math.min(x - 92, 807 - x) / scale, dy = Math.min(y - 100, 1099 - y) / scale, depth = Math.min(dx, dy);
+      return depth > 0.6 && depth < 0.8 && !(dx < 3 && dy < 3) ? [225, 227, 230] : null;
+    }));
+    expect(got.doubt).toEqual(['top', 'right', 'bottom', 'left']);
+  });
+
+  for (const [name, wide, thin] of [['70/30', 4.2, 1.8], ['80/20', 4.8, 1.2]] as const) {
+    it(`is sure of a card ${name} off centre, with nothing in doubt`, () => {
+      const got = see(paint({ frame: frame(wide, thin, thin, wide) }));
+      expect(got.sure).toBe(true);
+      expect(got.doubt).toEqual([]);
+      const m = BC.measure(got.outer, got.inner ?? got.outer, got.axes);
+      close(m.x?.share ?? 0, share(wide, thin), 1.5);
+      close(m.y?.share ?? 0, share(thin, wide), 1.5);
+    });
+  }
+
+  it('doubts a border far thinner than the one across from it', () => {
+    expect(see(paint({ frame: frame(5.5, 0.7, 3, 3) })).doubt).toContain('right');
+  });
+
+  it('is not sure of a card running to the edge of the photo', () => {
+    expect(see(paint({ quad: box(92, 200, 716, 1000) })).sure).toBe(false);
+  });
+
+  it('is not sure of a white border on a light table', () => {
+    expect(see(paint({ border: WHITE_BORDER, table: [225, 225, 222] })).sure).toBe(false);
   });
 });

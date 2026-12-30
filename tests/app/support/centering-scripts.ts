@@ -15,8 +15,10 @@ export interface Detected {
   outer: Quad;
   inner: Quad | null;
   turned: boolean;
+  sure: boolean;
   weak: Side[];
   missing: Side[];
+  doubt: Side[];
   axes: { x: boolean; y: boolean };
   rise: number | null;
   flat: Flat | null;
