@@ -721,6 +721,45 @@ try {
   await bb.getByText('Undone: 3 cards are placeholders again').waitFor();
   if ((await boughtCards()).some((c) => !c.placeholder || c.prices?.length)) fail('the Bulk buy Undo did not restore the placeholders');
 
+  // Check centering on a phone: a drawn card's front is measured, moving the frame changes the ratio, nothing scrolls sideways.
+  const ct = await phone.newPage();
+  watch(ct);
+  await ct.goto(BASE);
+  const drawn = await ct.evaluate(() => {
+    const cv = document.createElement('canvas');
+    cv.width = 900;
+    cv.height = 1200;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#2a2c30';
+    g.fillRect(0, 0, 900, 1200);
+    const k = 1000 / 88;
+    g.translate((900 - 63 * k) / 2, 100);
+    g.scale(k, k);
+    g.fillStyle = '#f0cd3c';
+    g.beginPath();
+    g.roundRect(0, 0, 63, 88, 3);
+    g.fill();
+    g.fillStyle = '#325a8c';
+    g.fillRect(3.4, 3, 57, 82);
+    return cv.toDataURL('image/png').split(',')[1];
+  });
+  await ct.locator('#btnCenter').tap();
+  await ct.getByLabel('Choose a photo of the front').setInputFiles({ name: 'front.png', mimeType: 'image/png', buffer: Buffer.from(drawn, 'base64') });
+  const ratio = ct.locator('[data-ct-ratios="front"] li').first();
+  await ratio.filter({ hasText: /Left \d/ }).waitFor();
+  const measured = await ratio.innerText();
+  if (!/Left (56\.[5-9]|57\.[0-2]) · Right/.test(measured)) fail(`Check centering measured ${measured}`);
+  await ct.getByRole('button', { name: 'Printed frame', exact: true }).tap();
+  await ct.getByRole('button', { name: 'Coarse 0.5 mm' }).tap();
+  await ct.locator('#ctHandleSel').selectOption({ label: 'Left edge' });
+  await ct.getByRole('button', { name: 'Move right' }).tap();
+  if ((await ratio.innerText()) === measured) fail('nudging the printed frame did not change the ratio');
+  const ctSideways = await ct.evaluate(() => Math.max(...[document.documentElement, ...document.querySelectorAll('.ct, .ct-body')].map((e) => e.scrollWidth - e.clientWidth)));
+  if (ctSideways > 1) fail(`phone Check centering scrolls sideways by ${ctSideways}px`);
+  ct.once('dialog', (d) => d.accept());
+  await ct.getByRole('button', { name: 'Close Check centering' }).tap();
+  await ct.locator('.ct').waitFor({ state: 'detached' });
+
   if (errors.length) fail(`page errors:\n${errors.join('\n')}`);
   console.log('Binder smoke test passed');
 } finally {
