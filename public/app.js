@@ -6514,26 +6514,17 @@ function ctChoose(k){
 }
 
 /* ---- results ---- */
-function ctFindings(side){
-  const P = CT.sides[side]; if(!P) return [];
-  const found = [...(P.wear?.findings || []), ...CT.added.filter(a => a.side===side)];
-  return found.map(f => ({...f, key:`${side}:${f.id}`, level: CT.choices[`${side}:${f.id}`] ?? (f.counts ? f.level : 0)}));
-}
+const ctTally = () => window.BinderGradeScale.tally(CT.sides, CT.choices, CT.added);
+const ctFindings = side => ctTally().findings[side];
 function ctResult(){
   const G = window.BinderGradeScale, sides = {}, shares = {}, tols = {};
-  let checked = false, unsure = false;
-  const levels = [];
+  const {levels, checked, unsure} = ctTally();
   for(const side of CT_SIDES){
     const P = CT.sides[side], m = P ? ctMeasure(P) : null;
     sides[side] = m;
-    shares[side] = m && {x: m.x?.share ?? null, y: m.y?.share ?? null};
+    shares[side] = m && {x: m.x?.share ?? null, y: m.y?.share ?? null, bigger: {x: m.x?.bigger, y: m.y?.bigger}};
     tols[side] = m && {x: m.x?.tol ?? 0, y: m.y?.tol ?? 0};
-    if(!P) unsure = true;
-    if(P?.wear?.checked) checked = true;
-    if(P && (!P.wear?.checked || P.wear.unsure.length || P.wear.quality.length)) unsure = true;
-    levels.push(...ctFindings(side).map(f => f.level).filter(Boolean));
   }
-  if(levels.length) checked = true;
   const graders = G.GRADERS.map(g => {
     const centering = G.centeringGrade(g.id, shares);
     const range = centering || checked ? G.estimate(g.id, {centering, levels, checked, unsure}) : null;
@@ -6569,7 +6560,7 @@ function ctGraders(){
       const c = x.centering, lines = [];
       if(c){
         if(x.within && x.within.best.label!==x.within.worst.label) lines.push(`Within the measuring tolerance it could be ${esc(G.rowLabel(x.within.best))} or ${esc(G.rowLabel(x.within.worst))}.`);
-        if(c.heldBy.length) lines.push(`Held back by ${c.heldBy.map(h => `the ${h.side}, ${CT_AXIS[h.axis]}: ${h.share.toFixed(1)}, limit ${h.limit}`).join("; ")}.`);
+        if(c.heldBy.length) lines.push(`Held back by ${c.heldBy.map(h => `the ${h.side}, ${CT_AXIS[h.axis]}: ${h.share.toFixed(1)}, limit ${h.limit} (${h.bigger} border is wider)`).join("; ")}.`);
         if(!c.row.none) lines.push(`Limits for ${esc(G.rowLabel(c.row))}: front ${figure(c.row.f, c.row)}, back ${figure(c.row.b, c.row)}.`);
         if(c.row.sports) lines.push("* CGC states this figure for sports cards only.");
         const more = x.id==="PSA" && G.leeway(R.shares);
@@ -6586,8 +6577,8 @@ function ctWearList(){
   const had = document.activeElement && box.contains(document.activeElement) ? document.activeElement.getAttribute("data-ct-key") : null;
   const sides = CT_SIDES.filter(s => CT.sides[s]), pick = $("#ctAddSel")?.value;
   if(!sides.length){ box.innerHTML = ""; return; }
-  const list = sides.flatMap(side => ctFindings(side).map(f => ({side, f})));
-  const none = !list.some(x => x.f.level) && sides.some(s => CT.sides[s].wear?.checked);
+  const {findings, clean: none} = ctTally();
+  const list = sides.flatMap(side => findings[side].map(f => ({side, f})));
   const levels = f => [[0, f.counts ? "Not wear" : "Not counted"], [1,"Slight"], [2,"Moderate"], [3,"Heavy"]].map(([v, t]) => `<option value="${v}"${v===f.level?" selected":""}>${t}</option>`).join("");
   box.innerHTML = `<h3>Wear found</h3>${none ? `<p>${list.length ? "Nothing counted. Set a severity for anything below that is real wear." : `No wear found in the photo${sides.length>1?"s":""}.`}</p>` : ""}
     <ul class="ct-wear">${list.map(({side, f}) => { const what = `${CT_NAME[side]}: ${f.place}, ${ctKindName(f).toLowerCase()}`; return `<li><span class="ct-what"><b>${CT_NAME[side]}: ${esc(ctCap(f.place))}</b><span class="hint">${esc([ctKindName(f), ctFindingSize(f)].filter(Boolean).join(", "))}</span></span>${f.marks.length ? `<button type="button" class="btn sm" data-ct-show="${esc(f.key)}" data-ct-key="show-${esc(f.key)}" aria-label="Show ${esc(what)}">Show</button>` : ""}<select data-ct-level="${esc(f.key)}" data-ct-key="level-${esc(f.key)}" aria-label="Severity, ${esc(what)}">${levels(f)}</select></li>`; }).join("")}</ul>

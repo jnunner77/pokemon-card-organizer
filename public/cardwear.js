@@ -134,7 +134,7 @@
     const runs = [];
     for (const f of flagged) {
       const run = runs[runs.length - 1];
-      if (run && f.u - run.to - 1 <= 10) { run.to = f.u; run.n++; run.full += f.full; run.depth = Math.max(run.depth, f.depth); }
+      if (run && f.u - run.to - 1 <= 10) { run.to = f.u; run.n++; run.full += Number(f.full); run.depth = Math.max(run.depth, f.depth); }
       else runs.push({ from: f.u, to: f.u, n: 1, full: Number(f.full), depth: f.depth });
     }
     const kept = runs.filter(r => r.to - r.from + 1 >= 8);
@@ -204,7 +204,7 @@
       if (r.pale) unsure.push({ place, why: "too light to check" });
       if (r.area >= 0.08) {
         findings.push({
-          id: `corner:${slug}`, place, kind: "whitening", level: r.area < 0.5 ? 1 : r.area < 2 ? 2 : 3, mm: null, area: r.area, 
+          id: `corner:${slug}`, place, kind: "whitening", level: r.area < 0.5 ? 1 : r.area < 2 ? 2 : 3, mm: null, area: r.area,
           counts: !CORNERS[i].edges.some(([side]) => edges.has(`${side} edge`)),
           marks: [{ x: r.box.x0, y: r.box.y0, w: r.box.x1 - r.box.x0, h: r.box.y1 - r.box.y0 }],
         });

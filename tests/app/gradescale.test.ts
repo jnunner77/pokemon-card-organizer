@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { expect } from './support/expect.ts';
-import { load, type Shares } from './support/centering-scripts.ts';
+import { load, type Finding, type Shares, type Wear } from './support/centering-scripts.ts';
 
 const { BinderGradeScale: G } = load();
 const IDS = ['PSA', 'TAG', 'CGC', 'BGS', 'SGC', 'ACE'];
@@ -71,6 +71,14 @@ describe('the graders', () => {
     expect(g?.next?.label).toBe('10');
     expect(g?.heldBy).toEqual([{ side: 'back', axis: 'x', share: 78, limit: 75 }]);
     expect(G.centeringGrade('PSA', of([50, 50], [50, 50]))?.heldBy).toEqual([]);
+  });
+
+  it('say which border is wider on what holds it back', () => {
+    const shares: Shares = { front: { x: 57.1, y: 50, bigger: { x: 'left', y: 'top' } }, back: { x: 50, y: 78, bigger: { x: 'left', y: 'bottom' } } };
+    expect(G.centeringGrade('PSA', shares)?.heldBy.map((h) => [h.side, h.axis, h.bigger])).toEqual([['front', 'x', 'left'], ['back', 'y', 'bottom']]);
+    // BGS's "one direction must be exact" names the worse one's wider border too.
+    const exact: Shares = { front: { x: 52, y: 53, bigger: { x: 'left', y: 'bottom' } }, back: null };
+    expect(G.centeringGrade('BGS', exact)?.heldBy.map((h) => [h.limit, h.bigger])).toEqual([[50, 'bottom']]);
   });
 
   it('use what was measured: front only, one direction only, or nothing', () => {
@@ -162,5 +170,37 @@ describe('the estimate', () => {
       'Centering 2026-12-30: front 56.3/43.7 left/right, 52.0/48.0 top/bottom; back 50.0/50.0 left/right. Centering allows PSA 9, CGC 9*. Photo estimate: PSA 7–9, CGC up to 9.',
     );
     expect(text).not.toContain('\n');
+  });
+});
+
+describe('what the estimate is fed', () => {
+  const finding = (id: string, level: number, counts = true): Finding => ({ id, place: id, kind: 'whitening', level, mm: 1, marks: [], counts });
+  const wear = (findings: Finding[] = [], extra: Partial<Wear> = {}): Wear => ({ findings, unsure: [], quality: [], checked: true, ...extra });
+
+  it('is sure only when both sides were looked at with nothing in doubt', () => {
+    expect(G.tally({ front: { wear: wear() }, back: { wear: wear() } })).toEqual({ findings: { front: [], back: [] }, levels: [], checked: true, unsure: false, clean: true });
+    expect(G.tally({ front: { wear: wear() }, back: null }).unsure).toBe(true);
+    expect(G.tally({ front: { wear: wear() }, back: { wear: null } }).unsure).toBe(true);
+    expect(G.tally({ front: { wear: wear() }, back: { wear: wear([], { quality: ['blurred'] }) } }).unsure).toBe(true);
+    expect(G.tally({ front: { wear: wear() }, back: { wear: wear([], { unsure: [{ place: 'top edge', why: 'glare' }] }) } }).unsure).toBe(true);
+  });
+
+  it('is unchecked when no side’s wear could be looked at, until the person adds something', () => {
+    const sides = { front: { wear: wear([], { checked: false }) }, back: null };
+    expect(G.tally(sides).checked).toBe(false);
+    expect(G.tally(sides).clean).toBe(false);
+    const added = G.tally(sides, {}, [{ ...finding('added:1', 2), side: 'front' }, { ...finding('added:2', 3), side: 'back' }]);
+    expect(added.levels).toEqual([2]); // there is no back photo
+    expect(added.checked).toBe(true);
+  });
+
+  it('takes the person’s severity, and leaves out what doesn’t count until given one', () => {
+    const sides = { front: { wear: wear([finding('a', 2), finding('b', 3, false)]) }, back: { wear: wear([finding('a', 1)]) } };
+    expect(G.tally(sides).levels).toEqual([2, 1]);
+    expect(G.tally(sides).findings.front.map((f) => [f.key, f.level])).toEqual([['front:a', 2], ['front:b', 0]]);
+    expect(G.tally(sides, { 'front:a': 0, 'front:b': 1 }).levels).toEqual([1, 1]);
+    const none = G.tally(sides, { 'front:a': 0, 'back:a': 0 });
+    expect(none.levels).toEqual([]);
+    expect(none.clean).toBe(true);
   });
 });

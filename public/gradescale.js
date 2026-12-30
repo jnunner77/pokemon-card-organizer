@@ -57,7 +57,7 @@
       id: "ACE", source: "ACE's grading scale (official)", strict: true,
       rows: rows(["10", 10, 60, 60], ["9", 9, 65, 70], ["8", 8, 70, 75], ["7", 7, 75, 80], ["6", 6, 80, 80], ["5", 5, 80, 80],
         ["4", 4, 80, 80], ["3", 3, 85, 85], ["2", 2, 85, 85], ["1", 1, null, null]),
-      notes: ["ACE gives one figure for a 10 (used here for both sides) and only whole grades. Its figures must be bettered, so 60/40 misses a 10.", "ACE may add an OC mark when centering is 2 or more grades below the rest."],
+      notes: ["ACE gives one figure for a 10 (used here for both sides) and only whole grades. Its figures must be bettered, so 60/40 misses a 10.", "ACE may add an OC mark when centering is 2 or more grades below the rest.", "1 is ACE's lowest grade, so its 85/85 for it isn't applied as a limit."],
     },
   ];
 
@@ -73,7 +73,7 @@
       if (!grader.rows.some(r => r[key] != null)) continue;
       for (const axis of AXES) {
         const share = shares[side]?.[axis];
-        if (share != null) out.push({ side, axis, share });
+        if (share != null) out.push({ side, axis, share, bigger: shares[side].bigger?.[axis] });
       }
     }
     return out;
@@ -114,8 +114,8 @@
     };
   }
 
-  /* shares = {front: {x, y} | null, back: {x, y} | null} of the larger share per axis (or null). Returns {row, next,
-     heldBy: what misses the next better row, frontOnly}, or null when nothing this grader has a figure for was measured. */
+  /* shares = {front: {x, y, bigger?} | null, back: {x, y, bigger?} | null} of the larger share per axis (or null);
+     bigger: {x, y} names the wider border. Returns {row, next, heldBy: what misses the next better row, frontOnly}, or null when nothing this grader has a figure for was measured. */
   function centeringGrade(id, shares) {
     const grader = byId(id);
     return gradeOn(grader, grader.rows, shares);
@@ -150,6 +150,26 @@
     if (slight >= 2) return { lo: 6, hi: 8 };
     if (slight) return { lo: 7, hi: 9 };
     return { lo: 8, hi: 10 };
+  }
+
+  /* What the estimate is fed. sides = {front: {wear} | null, back}: null is a side with no photo, wear is what
+     BinderCardWear.check returned (or null). choices: severity by "side:id"; added: findings the person entered, each
+     with its side. A finding that doesn't count stays at level 0 until it's given a severity. Returns {findings by
+     side, levels, checked, unsure, clean: wear was looked at and nothing counts}. */
+  function tally(sides, choices = {}, added = []) {
+    const findings = {}, levels = [];
+    let looked = false, unsure = false;
+    for (const side of SIDES) {
+      const photo = sides[side], wear = photo?.wear;
+      findings[side] = !photo ? [] : [...(wear?.findings || []), ...added.filter(a => a.side === side)].map(f => {
+        const key = `${side}:${f.id}`;
+        return { ...f, key, level: choices[key] ?? (f.counts ? f.level : 0) };
+      });
+      levels.push(...findings[side].map(f => f.level).filter(Boolean));
+      if (wear?.checked) looked = true;
+      if (!wear?.checked || wear.unsure.length || wear.quality.length) unsure = true;
+    }
+    return { findings, levels, checked: looked || levels.length > 0, unsure, clean: looked && !levels.length };
   }
 
   /* The estimate for one grader: {lo, hi, noCentering?}. lo is null when no side's wear could be checked ("up to hi").
@@ -188,5 +208,5 @@
     return out.join(" ");
   }
 
-  root.BinderGradeScale = { AS_OF, EVEN, GRADERS, centeringGrade, centeringRange, leeway, wearBand, estimate, rowLabel, rangeText, summary };
+  root.BinderGradeScale = { AS_OF, EVEN, GRADERS, centeringGrade, centeringRange, leeway, wearBand, tally, estimate, rowLabel, rangeText, summary };
 })(window);

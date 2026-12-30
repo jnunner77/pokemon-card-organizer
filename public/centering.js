@@ -559,7 +559,7 @@
     const missing = [], axes = { x: true, y: true };
     for (const [axis, one, two] of [["x", 3, 1], ["y", 0, 2]]) {
       if (!lines[one] && !lines[two]) axes[axis] = false;
-      else for (const [i, other] of [[one, two], [two, one]]) if (!lines[i]) missing.push(SIDES[i]);
+      else for (const i of [one, two]) if (!lines[i]) missing.push(SIDES[i]);
     }
     const doubt = new Set();
     for (const [one, two] of [[3, 1], [0, 2]]) {

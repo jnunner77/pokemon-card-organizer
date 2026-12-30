@@ -39,10 +39,18 @@ interface Centering {
   detect: (rgba: Uint8ClampedArray, w: number, h: number) => Detected;
 }
 
-export type Shares = { front: { x: number | null; y: number | null } | null; back: { x: number | null; y: number | null } | null };
+interface SideShares { x: number | null; y: number | null; bigger?: { x?: Side; y?: Side } }
+export type Shares = { front: SideShares | null; back: SideShares | null };
 export interface Row { label: string; n: number; f: number | null; b: number | null; sports?: boolean; none?: boolean }
-export interface Grade { row: Row; next: Row | null; heldBy: { side: string; axis: string; share: number; limit: number }[]; frontOnly: boolean }
+export interface Grade { row: Row; next: Row | null; heldBy: { side: string; axis: string; share: number; limit: number; bigger?: Side }[]; frontOnly: boolean }
 export interface Estimate { lo: number | null; hi: number; noCentering?: boolean }
+export interface Tally {
+  findings: { front: (Finding & { key: string })[]; back: (Finding & { key: string })[] };
+  levels: number[];
+  checked: boolean;
+  unsure: boolean;
+  clean: boolean;
+}
 interface GradeScale {
   AS_OF: string;
   GRADERS: { id: string; source: string; rows: Row[]; notes: string[] }[];
@@ -50,6 +58,7 @@ interface GradeScale {
   centeringRange: (id: string, shares: Shares, tols: Shares) => { best: Row; worst: Row } | null;
   leeway: (shares: Shares) => Row | null;
   wearBand: (levels: number[]) => { lo: number; hi: number };
+  tally: (sides: { front: { wear: Wear | null } | null; back: { wear: Wear | null } | null }, choices?: Record<string, number>, added?: (Finding & { side: 'front' | 'back' })[]) => Tally;
   estimate: (id: string, input: { centering: Grade | null; levels?: number[]; checked?: boolean; unsure?: boolean }) => Estimate;
   summary: (result: unknown, date: string) => string;
   rowLabel: (row: Row) => string;
