@@ -725,7 +725,9 @@ uploaded or saved**; closing the screen forgets them.
   arrow keys on a handle (Shift for bigger steps) or the nudge buttons (0.05 mm or 0.5 mm). A
   magnifier follows the handle, **Close-up** zooms in, and **Automatic edges** puts everything
   back. When the card or a frame line isn't found, the page says so and gives no ratio for it until
-  you set it (or say it's right as it is). Turn on **No printed border** for left and right, or top
+  you set it (or say it's right as it is). When it isn't sure of what it found (a picture already
+  cropped to the card, say, or a line that may not be the frame), it shows the line dashed and asks
+  you to confirm it first. Turn on **No printed border** for left and right, or top
   and bottom, on full-art and borderless cards.
 - **Centering** is shown as left/right and top/bottom percentages for each side, with a measuring
   tolerance, taken at the most off-centre part of the card. For each grader you see the best grade
