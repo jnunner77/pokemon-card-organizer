@@ -729,7 +729,8 @@ uploaded or saved**; closing the screen forgets them.
   back. When the card or a frame line isn't found, the page says so and gives no ratio for it until
   you set it (or say it's right as it is). When it isn't sure of what it found (a picture already
   cropped to the card, say, or a line that may not be the frame), it shows the line dashed and asks
-  you to confirm it first. Turn on **No printed border** for left and right, or top
+  you to confirm it first; an edge that was hard to see is pointed out until you move it or say it's
+  right. Turn on **No printed border** for left and right, or top
   and bottom, on full-art and borderless cards; what you set there stays, even when the frame is
   looked for again, until you use **Automatic edges**, a new photo or **Rotate**.
 - **Centering** is shown as left/right and top/bottom percentages for each side, with a measuring

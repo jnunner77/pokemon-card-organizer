@@ -114,6 +114,15 @@ describe('what a photo’s lines are good for', () => {
     expect([...BC.settled(lines, ['top', 'right']).doubt]).toEqual([]);
   });
 
+  it('knows the edges once they are set, and stops pointing out the sides that were', () => {
+    const photo = { weak: ['top' as const, 'left' as const], sure: false, moved: false };
+    const all = BC.edgeSet(photo), one = BC.edgeSet(photo, ['left']);
+    expect([[...all.weak], all.moved]).toEqual([[], true]);
+    expect([[...one.weak], one.moved]).toEqual([['top'], true]);
+    expect(BC.edgeKnown({ ...photo, ...all })).toBe(true);
+    expect(photo).toEqual({ weak: ['top', 'left'], sure: false, moved: false });
+  });
+
   it('takes two sides with a corner and one with an edge', () => {
     expect([...BC.sidesOf({ kind: 'corner', i: 0 })]).toEqual(['top', 'left']);
     expect([...BC.sidesOf({ kind: 'corner', i: 2 })]).toEqual(['bottom', 'right']);

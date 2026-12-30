@@ -206,10 +206,12 @@
 
   /* ---------- what a photo's lines are good for ---------- */
 
-  /* A photo here is the page's record of one: {outer, inner, axes, missing, doubt, sure, moved}. */
+  /* A photo here is the page's record of one: {outer, inner, axes, missing, doubt, weak, sure, moved}. */
 
   /* Whether the card's edges are known: found for certain, or put there or confirmed by the person. */
   const edgeKnown = photo => !!photo && !!(photo.sure || photo.moved);
+  /* Card edges the person has moved, or said are right, are known and no longer hard to see. */
+  const edgeSet = (photo, sides = SIDES) => ({ moved: true, weak: photo.weak.filter(s => !sides.includes(s)) });
   const lineOk = (lines, side) => !lines.missing.includes(side) && !lines.doubt.includes(side);
   /* The axes a ratio can be had on: switched on, with both lines neither missing nor in doubt. */
   const usableAxes = lines => ({
@@ -641,7 +643,7 @@
   }
 
   root.BinderCentering = {
-    CARD, FLAT, SIDES, OPTS, homography, project, toCard, toPhoto, sound, moveCorner, moveEdge, handleAt, localScale, nudge,
-    pxPerMm, warp, measure, edgeKnown, lineOk, usableAxes, settled, sidesOf, ratios, robustLine, fitSide, findCard, findInner, findFrame, withChoices, openSides, detect,
+    SIDES, homography, project, toCard, toPhoto, sound, moveCorner, moveEdge, handleAt, localScale, nudge,
+    pxPerMm, warp, measure, edgeKnown, edgeSet, lineOk, usableAxes, settled, sidesOf, ratios, findFrame, withChoices, openSides, detect,
   };
 })(window);

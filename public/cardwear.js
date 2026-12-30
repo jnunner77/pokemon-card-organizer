@@ -307,5 +307,5 @@
     return { findings, unsure, quality: notes, checked: true };
   }
 
-  root.BinderCardWear = { OPTS, CORNERS, EDGES, check };
+  root.BinderCardWear = { check };
 })(window);

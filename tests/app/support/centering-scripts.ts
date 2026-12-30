@@ -41,6 +41,7 @@ interface Centering {
   warp: (rgba: Uint8ClampedArray, w: number, h: number, outer: Quad) => Flat;
   measure: (outer: Quad, inner: Quad, axes?: { x: boolean; y: boolean }) => Measured;
   edgeKnown: (photo: { sure?: boolean; moved?: boolean } | null) => boolean;
+  edgeSet: (photo: { weak: Side[] }, sides?: Side[]) => { moved: boolean; weak: Side[] };
   lineOk: (lines: Lines, side: Side) => boolean;
   usableAxes: (lines: Lines) => Axes;
   settled: (lines: Lines, sides: Side[]) => Pick<Lines, 'missing' | 'doubt'>;

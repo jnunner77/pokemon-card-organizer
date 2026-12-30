@@ -6396,7 +6396,8 @@ function ctLines(){
     const open = sides => window.BinderCentering.openSides(P.axes, sides);
     for(const s of open(P.missing)) notes.push(`<p class="ct-warn">The ${s} frame line wasn't found: put it in place. ${right(s)}</p>`);
     for(const s of open(P.doubt).filter(x => !P.missing.includes(x))) notes.push(`<p class="ct-warn">The ${s} frame line may be wrong: check it in the close-up. ${right(s)}</p>`);
-    for(const s of P.weak) notes.push(`<p class="ct-warn">Check the ${s} edge: it was hard to see.</p>`);
+    // until the edges are known, The edge is right above answers for these too
+    for(const s of P.weak) notes.push(`<p class="ct-warn">Check the ${s} edge: it was hard to see.${known ? ` <button type="button" class="btn sm" data-ct-edgeok="${s}" data-ct-key="edgeok-${s}">It's right as it is</button>` : ""}</p>`);
   }
   box.innerHTML = notes.join("") + [["x","left and right"],["y","top and bottom"]].map(([a, t]) => `<label class="ct-switch"><input type="checkbox" role="switch" data-ct-noborder="${a}" data-ct-key="nb-${a}" ${P.axes[a]?"":"checked"}><span>No printed border ${t}</span></label>`).join("");
   if(had) (box.querySelector(`[data-ct-key="${had}"]`) || box.querySelector("[data-ct-key]"))?.focus({preventScroll:true});
@@ -6477,7 +6478,7 @@ function ctLoupe(v, cw){
 function ctSetQuad(h, quad){
   const P = ctPhoto(); if(quad===ctQuad(P)) return false;
   const C = window.BinderCentering, sides = C.sidesOf(h);
-  if(CT.adjust==="outer"){ P.outer = quad; P.moved = true; P.weak = P.weak.filter(s => !sides.includes(s)); }
+  if(CT.adjust==="outer"){ P.outer = quad; Object.assign(P, C.edgeSet(P, sides)); }
   else{ P.inner = quad; P.framed = true; Object.assign(P, C.settled(P, sides)); }
   CT.focus = null;
   return true;
@@ -6495,11 +6496,7 @@ function ctRefind(){
 function ctNudge(k, dir){
   const P = ctPhoto(), h = CT_HANDLES[k], C = window.BinderCentering;
   if(h.kind==="edge" && (h.i%2 ? !dir[0] : !dir[1])) return;
-  if(ctSetQuad(h, C.nudge(ctQuad(P), h, dir, CT_STEP[CT.step], P.outer))){
-    const p = C.handleAt(ctQuad(P), h), stage = $("#ctStage"), v = ctPlace(stage.clientWidth, stage.clientHeight), x = v.x+p[0]*v.k, y = v.y+p[1]*v.k;
-    ctMoved();
-    if(CT.view!=="close" && (x<0 || y<0 || x>stage.clientWidth || y>stage.clientHeight)) ctSettle();
-  }
+  if(ctSetQuad(h, C.nudge(ctQuad(P), h, dir, CT_STEP[CT.step], P.outer))) ctMoved();
 }
 function ctChoose(k){
   if(CT.handle===k && !CT.focus) return;
@@ -6607,7 +6604,7 @@ function ctShow(key){
   const side = key.slice(0, key.indexOf(":")), f = ctFindings(side).find(x => x.key===key), P = CT.sides[side];
   if(!f || !P || !f.marks.length) return;
   const C = window.BinderCentering, m = f.marks[0];
-  CT.side = side; CT.picking[side] = false; CT.view = "close"; CT.handle = null; CT.shown = key;
+  CT.side = side; CT.picking[side] = false; CT.error[side] = ""; CT.view = "close"; CT.handle = null; CT.shown = key;
   CT.focus = C.project(C.toPhoto(P.outer), [m.x + m.w/2, m.y + m.h/2]);
   ctRender();
   $("#ctStage")?.scrollIntoView({block:"nearest"});
@@ -6616,7 +6613,7 @@ function ctAction(k){
   const side = CT.side, P = ctPhoto();
   if(k==="close") return centerClose();
   if(k==="cardphoto"){ const c = ctCard(); if(!c?.imageId) return; return void ctLoad(side, async () => { const r = await fetch(imgURL(c.imageId)); if(!r.ok) throw new Error(`photo ${r.status}`); return r.blob(); }); }
-  if(k==="keep"){ CT.picking[side] = false; return ctRender(); }
+  if(k==="keep"){ CT.picking[side] = false; CT.error[side] = ""; return ctRender(); }
   if(k==="replace"){ CT.picking[side] = true; ctRender(); return $("#ctPick input")?.focus(); }
   if(k==="copy") return void ctCopy();
   if(k==="notes") return void ctAddNotes();
@@ -6626,7 +6623,7 @@ function ctAction(k){
     return ctResults();
   }
   if(!P) return;
-  if(k==="edge"){ P.moved = true; ctWear(side); ctRender(); return $("#ctStage")?.scrollIntoView({block:"nearest"}); }
+  if(k==="edge"){ Object.assign(P, window.BinderCentering.edgeSet(P)); ctWear(side); ctRender(); return $("#ctStage")?.scrollIntoView({block:"nearest"}); }
   if(k==="rotate"){
     const gen = ++CT.gen[side], stale = () => !CT.open || CT.gen[side]!==gen;
     CT.busy[side] = "Checking the photo…";
@@ -6651,6 +6648,7 @@ $("#centerRoot").addEventListener("click", e => {
   if(d.ctStep){ CT.step = d.ctStep; return ctControls(); }
   if(d.ctNudge && CT.handle!=null) return ctNudge(CT.handle, CT_ARROWS[d.ctNudge]);
   if(d.ctOk){ const P = ctPhoto(); P.framed = true; Object.assign(P, window.BinderCentering.settled(P, [d.ctOk])); ctLines(); ctSettle(); ctResults(); return ctLater(CT.side); }
+  if(d.ctEdgeok){ const P = ctPhoto(); Object.assign(P, window.BinderCentering.edgeSet(P, [d.ctEdgeok])); return ctLines(); }
   if(d.ctShow) return ctShow(d.ctShow);
   if(d.cth!=null) return ctChoose(+d.cth);
 });
