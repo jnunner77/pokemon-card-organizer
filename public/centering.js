@@ -204,6 +204,27 @@
     return { x: axis(axes.x !== false, ["left", "right"], x), y: axis(axes.y !== false, ["top", "bottom"], y) };
   }
 
+  /* ---------- what a photo's lines are good for ---------- */
+
+  /* A photo here is the page's record of one: {outer, inner, axes, missing, doubt, sure, moved}. */
+
+  /* Whether the card's edges are known: found for certain, or put there or confirmed by the person. */
+  const edgeKnown = photo => !!photo && !!(photo.sure || photo.moved);
+  const lineOk = (lines, side) => !lines.missing.includes(side) && !lines.doubt.includes(side);
+  /* The axes a ratio can be had on: switched on, with both lines neither missing nor in doubt. */
+  const usableAxes = lines => ({
+    x: lines.axes.x && lineOk(lines, "left") && lineOk(lines, "right"),
+    y: lines.axes.y && lineOk(lines, "top") && lineOk(lines, "bottom"),
+  });
+  /* Frame lines the person has put right, or said are right, are neither missing nor in doubt. */
+  const settled = (lines, sides) => ({
+    missing: lines.missing.filter(s => !sides.includes(s)),
+    doubt: lines.doubt.filter(s => !sides.includes(s)),
+  });
+  /* The sides a handle moves: a corner takes two. */
+  const sidesOf = handle => (handle.kind === "corner" ? [handle.i, (handle.i + 3) % 4] : [handle.i]).map(i => SIDES[i]);
+  const ratios = photo => edgeKnown(photo) ? measure(photo.outer, photo.inner, usableAxes(photo)) : { x: null, y: null };
+
   /* ---------- finding the card ---------- */
 
   function shrink(rgba, w, h, max) {
@@ -621,6 +642,6 @@
 
   root.BinderCentering = {
     CARD, FLAT, SIDES, OPTS, homography, project, toCard, toPhoto, sound, moveCorner, moveEdge, handleAt, localScale, nudge,
-    pxPerMm, warp, measure, robustLine, fitSide, findCard, findInner, findFrame, withChoices, openSides, detect,
+    pxPerMm, warp, measure, edgeKnown, lineOk, usableAxes, settled, sidesOf, ratios, robustLine, fitSide, findCard, findInner, findFrame, withChoices, openSides, detect,
   };
 })(window);

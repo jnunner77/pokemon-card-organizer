@@ -735,7 +735,8 @@ uploaded or saved**; closing the screen forgets them.
 - **Centering** is shown as left/right and top/bottom percentages for each side, with a measuring
   tolerance, taken at the most off-centre part of the card. For each grader you see the best grade
   the centering allows, what holds it back, and its figures for that grade (**not published** where
-  a grader gives none). CGC's figures marked * are for sports cards only.
+  a grader gives none). CGC's figures marked * are for sports cards only. A side or direction that
+  wasn't measured doesn't hold a grade back, and each grader's entry says what is missing.
 - **Wear:** whitening on the edges and corners and corners blunter than the others are listed and
   marked on the picture. Change a severity or set it to **Not wear**, and add anything you can see
   yourself. Possible surface marks, and possible whitening (on an edge partly too light to judge, a

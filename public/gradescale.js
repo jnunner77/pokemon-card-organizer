@@ -85,6 +85,24 @@
     return grader.strict ? share >= top : share > top;
   };
 
+  /* The directions this grader has a figure for that have no share, front first. */
+  function unmeasured(grader, shares) {
+    const out = [];
+    for (const side of SIDES) {
+      const key = side === "front" ? "f" : "b";
+      if (!grader.rows.some(r => r[key] != null)) continue;
+      for (const axis of AXES) if (shares[side]?.[axis] == null) out.push({ side, axis });
+    }
+    return out;
+  }
+  const AXIS_NAME = { x: "left/right", y: "top/bottom" };
+  function unmeasuredText(list) {
+    return SIDES.map(side => {
+      const axes = list.filter(u => u.side === side).map(u => u.axis);
+      return !axes.length ? "" : axes.length === AXES.length ? `the ${side}` : `the ${side}, ${AXIS_NAME[axes[0]]}`;
+    }).filter(Boolean).join("; ");
+  }
+
   /* What stops the measurement getting row i: it must meet its limits and every lower row's. */
   function fails(grader, table, checks, i) {
     const out = [];
@@ -107,15 +125,14 @@
     let i = table.findIndex((_, k) => !fails(grader, table, checks, k).length);
     if (i < 0) i = table.length;
     const row = i < table.length ? table[i] : grader.under;
-    const next = i > 0 ? table[i - 1] : null;
-    return {
-      row, next, heldBy: next ? fails(grader, table, checks, i - 1) : [],
-      frontOnly: !AXES.some(a => shares.back?.[a] != null),
-    };
+    const better = i > 0 ? i - 1 : null;
+    return { row, heldBy: better == null ? [] : fails(grader, table, checks, better), unmeasured: unmeasured(grader, shares) };
   }
 
   /* shares = {front: {x, y, bigger?} | null, back: {x, y, bigger?} | null} of the larger share per axis (or null);
-     bigger: {x, y} names the wider border. Returns {row, next, heldBy: what misses the next better row, frontOnly}, or null when nothing this grader has a figure for was measured. */
+     bigger: {x, y} names the wider border. Returns {row, heldBy: what misses the next better row, unmeasured}, or null
+     when nothing this grader has a figure for was measured. A direction with no share holds nothing back: BGS's 9.5 asks
+     for one exact direction only when both front ones were measured. */
   function centeringGrade(id, shares) {
     const grader = byId(id);
     return gradeOn(grader, grader.rows, shares);
@@ -187,6 +204,34 @@
     return { lo, hi, ...extra };
   }
 
+  /* Every grader's answer for what was measured. sides = {front: {x, y} | null, back} as BinderCentering.ratios gives
+     them; tallied: what tally returned. Returns [{id, centering, row, within, leeway, range}] in the graders' order:
+     range is null when there's neither a centering grade nor checked wear, leeway is PSA's alone. */
+  function grades(sides, tallied) {
+    const { levels, checked, unsure } = tallied, shares = {}, tols = {};
+    for (const side of SIDES) {
+      const m = sides[side];
+      shares[side] = m && { x: m.x?.share ?? null, y: m.y?.share ?? null, bigger: { x: m.x?.bigger, y: m.y?.bigger } };
+      tols[side] = m && { x: m.x?.tol ?? 0, y: m.y?.tol ?? 0 };
+    }
+    return GRADERS.map(({ id }) => {
+      const centering = centeringGrade(id, shares);
+      return {
+        id, centering, row: centering?.row || null,
+        within: centering && centeringRange(id, shares, tols),
+        leeway: id === "PSA" && centering ? leeway(shares) : null,
+        range: centering || checked ? estimate(id, { centering, levels, checked, unsure }) : null,
+      };
+    });
+  }
+
+  const NOTES_MAX = 10000;
+  /* A card's notes with a line added at the end, or null when that's more than notes can hold. */
+  function addToNotes(old, line) {
+    const before = old.replace(/\n+$/, ""), notes = before ? `${before}\n${line}` : line;
+    return notes.length > NOTES_MAX ? null : notes;
+  }
+
   /* A row as it's written: CGC's sports-card figures carry a star. */
   const rowLabel = row => row.label + (row.sports ? "*" : "");
   const rangeText = e => e.lo == null ? `up to ${e.hi}` : e.lo === e.hi ? String(e.hi) : `${e.lo}–${e.hi}`;
@@ -208,5 +253,5 @@
     return out.join(" ");
   }
 
-  root.BinderGradeScale = { AS_OF, EVEN, GRADERS, centeringGrade, centeringRange, leeway, wearBand, tally, estimate, rowLabel, rangeText, summary };
+  root.BinderGradeScale = { AS_OF, EVEN, GRADERS, centeringGrade, centeringRange, leeway, wearBand, tally, estimate, grades, AXIS_NAME, unmeasuredText, NOTES_MAX, addToNotes, rowLabel, rangeText, summary };
 })(window);

@@ -75,7 +75,6 @@ describe('the graders', () => {
   it('say what holds a card back from the next grade', () => {
     const g = G.centeringGrade('PSA', of([52, 50], [78, 50]));
     expect(g?.row.label).toBe('9');
-    expect(g?.next?.label).toBe('10');
     expect(g?.heldBy).toEqual([{ side: 'back', axis: 'x', share: 78, limit: 75 }]);
     expect(G.centeringGrade('PSA', of([50, 50], [50, 50]))?.heldBy).toEqual([]);
   });
@@ -89,7 +88,7 @@ describe('the graders', () => {
   });
 
   it('use what was measured: front only, one direction only, or nothing', () => {
-    expect(G.centeringGrade('PSA', of([52, 52]))?.frontOnly).toBe(true);
+    expect(G.centeringGrade('PSA', of([52, 52]))?.unmeasured).toEqual([{ side: 'back', axis: 'x' }, { side: 'back', axis: 'y' }]);
     expect(grade('PSA', of([58, null], [null, null]))).toBe('9');
     expect(G.centeringGrade('PSA', of(null, null))).toBeNull();
     expect(G.centeringGrade('PSA', of([null, null], [null, null]))).toBeNull();
@@ -106,6 +105,63 @@ describe('the graders', () => {
     expect([range?.best.label, range?.worst.label]).toEqual(['10', '9']);
     const even = G.centeringRange('PSA', of([50.2, 50]), of([1, 1]));
     expect([even?.best.label, even?.worst.label]).toEqual(['10', '10']);
+  });
+});
+
+describe('what wasn’t measured', () => {
+  it('is listed for each direction the grader has a figure for', () => {
+    expect(G.centeringGrade('SGC', of([52, 52]))?.unmeasured).toEqual([]);
+    expect(G.centeringGrade('PSA', of([52, null], [50, 50]))?.unmeasured).toEqual([{ side: 'front', axis: 'y' }]);
+  });
+
+  it('holds nothing back, BGS’s one exact front direction included', () => {
+    const one = G.centeringGrade('BGS', of([53, null], [50, 50]));
+    expect(one?.row.label).toBe('9.5');
+    expect(one?.unmeasured).toEqual([{ side: 'front', axis: 'y' }]);
+    expect(grade('BGS', of([53, 53], [50, 50]))).toBe('9');
+  });
+
+  it('reads as whole sides or single directions', () => {
+    expect(G.unmeasuredText([{ side: 'back', axis: 'x' }, { side: 'back', axis: 'y' }])).toBe('the back');
+    expect(G.unmeasuredText([{ side: 'front', axis: 'y' }])).toBe('the front, top/bottom');
+    expect(G.unmeasuredText([{ side: 'front', axis: 'x' }, { side: 'back', axis: 'x' }, { side: 'back', axis: 'y' }])).toBe('the front, left/right; the back');
+    expect(G.unmeasuredText([])).toBe('');
+  });
+});
+
+describe('every grader’s answer', () => {
+  const axis = (share: number, tol = 0.5) => ({ a: share, b: 100 - share, share, bigger: 'left' as const, tol });
+  const nothing = { levels: [], checked: false, unsure: true };
+
+  it('is one for each grader, in order, with the tolerance allowed for and PSA’s leeway', () => {
+    const all = G.grades({ front: { x: axis(55.5, 2), y: axis(50) }, back: null }, { levels: [], checked: true, unsure: true });
+    expect(all.map((x) => x.id)).toEqual(IDS);
+    expect([all[0]?.within?.best.label, all[0]?.within?.worst.label]).toEqual(['10', '9']);
+    expect(all.filter((x) => x.leeway).map((x) => x.id)).toEqual(['PSA']);
+    expect(all[0]?.leeway?.label).toBe('10');
+    expect(all[0]?.row?.label).toBe('9');
+  });
+
+  it('has no grade or range with nothing measured and no wear looked at, and a range from wear alone', () => {
+    const none = G.grades({ front: { x: null, y: null }, back: null }, nothing);
+    expect(none.map((x) => [x.row, x.range])).toEqual(IDS.map(() => [null, null]));
+    const worn = G.grades({ front: { x: null, y: null }, back: null }, { levels: [1], checked: true, unsure: false });
+    expect(worn[0]?.range).toEqual({ lo: 7, hi: 9, noCentering: true });
+  });
+});
+
+describe('adding the result to notes', () => {
+  it('puts it on a line of its own', () => {
+    expect(G.addToNotes('', 'line')).toBe('line');
+    expect(G.addToNotes('mint', 'line')).toBe('mint\nline');
+    expect(G.addToNotes('mint\n\n', 'line')).toBe('mint\nline');
+    expect(G.addToNotes('\n', 'line')).toBe('line');
+  });
+
+  it('refuses what notes can’t hold', () => {
+    expect(G.NOTES_MAX).toBe(10000);
+    expect(G.addToNotes('a'.repeat(9995), 'line')?.length).toBe(10000);
+    expect(G.addToNotes('a'.repeat(9996), 'line')).toBeNull();
   });
 });
 

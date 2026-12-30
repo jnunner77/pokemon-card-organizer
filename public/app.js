@@ -6321,17 +6321,12 @@ async function ctDetect(side, cv, stale, turn=true){
   if(CT.side===side){ CT.handle = null; CT.focus = null; CT.box = null; }
   ctWear(side, found.flat);
 }
-/* Whether the card's edges are known: found for certain, or put there or confirmed by the person. */
-const ctKnown = P => !!P && (P.sure || P.moved);
-/* Whether a side's frame line can be measured from: not missing, and not in doubt. */
-const ctLineOk = (P, side) => !P.missing.includes(side) && !P.doubt.includes(side);
-const ctAxes = P => ({x: P.axes.x && ctLineOk(P, "left") && ctLineOk(P, "right"), y: P.axes.y && ctLineOk(P, "top") && ctLineOk(P, "bottom")});
-const ctMeasure = P => ctKnown(P) ? window.BinderCentering.measure(P.outer, P.inner, ctAxes(P)) : {x:null, y:null};
 function ctWear(side, flat){
   const P = CT.sides[side]; if(!P) return;
-  if(!ctKnown(P)){ P.wear = null; return; }
-  const C = window.BinderCentering, H = C.toCard(P.outer);
-  P.wear = window.BinderCardWear.check({flat: flat || C.warp(P.rgba, P.w, P.h, P.outer), innerMm: P.inner.map(p => C.project(H, p)), axes: ctAxes(P), pxPerMm: C.pxPerMm(P.outer), rise: P.rise, outer: P.outer});
+  const C = window.BinderCentering;
+  if(!C.edgeKnown(P)){ P.wear = null; return; }
+  const H = C.toCard(P.outer);
+  P.wear = window.BinderCardWear.check({flat: flat || C.warp(P.rgba, P.w, P.h, P.outer), innerMm: P.inner.map(p => C.project(H, p)), axes: C.usableAxes(P), pxPerMm: C.pxPerMm(P.outer), rise: P.rise, outer: P.outer});
 }
 /* The wear check again, shortly after the last move. */
 function ctLater(side){
@@ -6392,10 +6387,11 @@ function ctLines(){
   const P = ctPhoto(), box = $("#ctLines"); if(!P || !box) return;
   const had = document.activeElement && box.contains(document.activeElement) ? document.activeElement.getAttribute("data-ct-key") : null;
   const notes = [], found = !P.sideways && P.how!=="none";
-  if(!ctKnown(P)) notes.push(found
+  const known = window.BinderCentering.edgeKnown(P);
+  if(!known) notes.push(found
     ? `<p class="ct-warn">${P.how==="cropped" ? "This picture looks cropped to the card. " : ""}Is this the card's edge? Check all four sides, and the frame lines too. <button type="button" class="btn sm" data-ct="edge" data-ct-key="edge">The edge is right</button></p>`
     : `<p class="ct-warn">${P.sideways ? "The card is lying on its side: tap Rotate until it stands upright." : "Couldn't find the card's edges. Drag the corners onto the card."}</p>`);
-  if(ctKnown(P) || found){
+  if(known || found){
     const right = s => `<button type="button" class="btn sm" data-ct-ok="${s}" data-ct-key="ok-${s}">It's right as it is</button>`;
     const open = sides => window.BinderCentering.openSides(P.axes, sides);
     for(const s of open(P.missing)) notes.push(`<p class="ct-warn">The ${s} frame line wasn't found: put it in place. ${right(s)}</p>`);
@@ -6441,9 +6437,10 @@ function ctDraw(){
   const path = (points, close) => { g.beginPath(); points.map(at).forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); if(close) g.closePath(); };
   const stroke = (color, dash=[]) => { g.setLineDash(dash); g.lineWidth = 3.5; g.strokeStyle = "rgba(0,0,0,.65)"; g.stroke(); g.lineWidth = 1.5; g.strokeStyle = color; g.stroke(); g.setLineDash([]); };
   const accent = getComputedStyle(stage).getPropertyValue("--accent").trim() || "#F2B705";
-  path(P.outer, true); stroke(accent, ctKnown(P) ? [] : [6,5]);
-  for(let i=0;i<4;i++) if(i%2 ? P.axes.x : P.axes.y){ path([P.inner[i], P.inner[(i+1)%4]]); stroke("#27D3F5", ctLineOk(P, C.SIDES[i]) ? [] : [6,5]); }
-  if(ctKnown(P)){
+  const known = C.edgeKnown(P);
+  path(P.outer, true); stroke(accent, known ? [] : [6,5]);
+  for(let i=0;i<4;i++) if(i%2 ? P.axes.x : P.axes.y){ path([P.inner[i], P.inner[(i+1)%4]]); stroke("#27D3F5", C.lineOk(P, C.SIDES[i]) ? [] : [6,5]); }
+  if(known){
     const to = C.toPhoto(P.outer);
     for(const f of ctFindings(CT.side)){
       if(!f.marks.length || (f.level===0 && f.kind!=="mark" && f.key!==CT.shown)) continue;
@@ -6477,18 +6474,11 @@ function ctLoupe(v, cw){
 }
 
 /* ---- moving the lines ---- */
-/* Frame lines the person has put right, or said are right, are neither missing nor in doubt. */
-function ctSettled(P, sides){
-  P.missing = P.missing.filter(s => !sides.includes(s));
-  P.doubt = P.doubt.filter(s => !sides.includes(s));
-}
-/* The sides a handle moves: a corner takes two. */
-const ctTouched = h => (h.kind==="corner" ? [h.i, (h.i+3)%4] : [h.i]).map(i => window.BinderCentering.SIDES[i]);
 function ctSetQuad(h, quad){
   const P = ctPhoto(); if(quad===ctQuad(P)) return false;
-  const sides = ctTouched(h);
+  const C = window.BinderCentering, sides = C.sidesOf(h);
   if(CT.adjust==="outer"){ P.outer = quad; P.moved = true; P.weak = P.weak.filter(s => !sides.includes(s)); }
-  else{ P.inner = quad; P.framed = true; ctSettled(P, sides); }
+  else{ P.inner = quad; P.framed = true; Object.assign(P, C.settled(P, sides)); }
   CT.focus = null;
   return true;
 }
@@ -6520,37 +6510,26 @@ function ctChoose(k){
 const ctTally = () => window.BinderGradeScale.tally(CT.sides, CT.choices, CT.added);
 const ctFindings = side => ctTally().findings[side];
 function ctResult(){
-  const G = window.BinderGradeScale, sides = {}, shares = {}, tols = {};
-  const {levels, checked, unsure} = ctTally();
-  for(const side of CT_SIDES){
-    const P = CT.sides[side], m = P ? ctMeasure(P) : null;
-    sides[side] = m;
-    shares[side] = m && {x: m.x?.share ?? null, y: m.y?.share ?? null, bigger: {x: m.x?.bigger, y: m.y?.bigger}};
-    tols[side] = m && {x: m.x?.tol ?? 0, y: m.y?.tol ?? 0};
-  }
-  const graders = G.GRADERS.map(g => {
-    const centering = G.centeringGrade(g.id, shares);
-    const range = centering || checked ? G.estimate(g.id, {centering, levels, checked, unsure}) : null;
-    return {id:g.id, centering, row:centering?.row || null, within:centering && G.centeringRange(g.id, shares, tols), range};
-  });
-  return {sides, shares, graders, levels, checked, unsure};
+  const C = window.BinderCentering;
+  const sides = Object.fromEntries(CT_SIDES.map(side => [side, CT.sides[side] ? C.ratios(CT.sides[side]) : null]));
+  return {sides, graders: window.BinderGradeScale.grades(sides, ctTally())};
 }
 function ctCentering(){
   const box = $("#ctCentering"); if(!box) return;
   const pair = (P, m, axis, names) => {
     const v = m[axis], label = ctCap(names.join("/"));
     if(v) return `<li><span class="hint">${label}</span> <b>${ctCap(names[0])} ${v.a.toFixed(1)} · ${ctCap(names[1])} ${v.b.toFixed(1)}</b> <span class="hint">(±${v.tol.toFixed(1)})</span></li>`;
-    const why = !ctKnown(P) ? `Card edges not ${P.how==="none" ? "set" : "confirmed"}: no ratio` : !P.axes[axis] ? "No printed frame: no ratio" : !ctAxes(P)[axis] ? "Frame line not set: no ratio" : "No border to measure: no ratio";
+    const C = window.BinderCentering;
+    const why = !C.edgeKnown(P) ? `Card edges not ${P.how==="none" ? "set" : "confirmed"}: no ratio` : !P.axes[axis] ? "No printed frame: no ratio" : !C.usableAxes(P)[axis] ? "Frame line not set: no ratio" : "No border to measure: no ratio";
     return `<li><span class="hint">${label}</span> ${why}</li>`;
   };
   box.innerHTML = `<h3>Centering</h3>` + CT_SIDES.map(side => {
     const P = CT.sides[side];
     if(!P) return `<h4>${CT_NAME[side]}</h4><p class="hint">No photo of the ${side} yet.</p>`;
-    const m = ctMeasure(P);
+    const m = window.BinderCentering.ratios(P);
     return `<h4>${CT_NAME[side]}</h4><ul class="ct-ratios" data-ct-ratios="${side}">${pair(P, m, "x", ["left","right"])}${pair(P, m, "y", ["top","bottom"])}</ul>`;
   }).join("");
 }
-const CT_AXIS = {x:"left/right", y:"top/bottom"};
 function ctGraders(){
   const box = $("#ctGraders"); if(!box) return;
   const G = window.BinderGradeScale;
@@ -6563,11 +6542,11 @@ function ctGraders(){
       const c = x.centering, lines = [];
       if(c){
         if(x.within && x.within.best.label!==x.within.worst.label) lines.push(`Within the measuring tolerance it could be ${esc(G.rowLabel(x.within.best))} or ${esc(G.rowLabel(x.within.worst))}.`);
-        if(c.heldBy.length) lines.push(`Held back by ${c.heldBy.map(h => `the ${h.side}, ${CT_AXIS[h.axis]}: ${h.share.toFixed(1)}, limit ${h.limit} (${h.bigger} border is wider)`).join("; ")}.`);
+        if(c.heldBy.length) lines.push(`Held back by ${c.heldBy.map(h => `the ${h.side}, ${G.AXIS_NAME[h.axis]}: ${h.share.toFixed(1)}, limit ${h.limit} (${h.bigger} border is wider)`).join("; ")}.`);
+        if(c.unmeasured.length) lines.push(`Not measured, so not judged: ${G.unmeasuredText(c.unmeasured)}.`);
         if(!c.row.none) lines.push(`Limits for ${esc(G.rowLabel(c.row))}: front ${figure(c.row.f, c.row)}, back ${figure(c.row.b, c.row)}.`);
         if(c.row.sports) lines.push("* CGC states this figure for sports cards only.");
-        const more = x.id==="PSA" && G.leeway(R.shares);
-        if(more) lines.push(`PSA may allow about 5% more on the front, at its discretion: ${esc(more.label)} is possible.`);
+        if(x.leeway) lines.push(`PSA may allow about 5% more on the front, at its discretion: ${esc(x.leeway.label)} is possible.`);
       }
       return `<li data-ct-grader="${x.id}"><div class="ct-grow"><b>${x.id}</b><span>Centering allows <b>${c ? esc(G.rowLabel(c.row)) : "—"}</b></span><span class="ct-est">${x.range ? `${x.range.noCentering ? "Wear only" : "Estimate"} <b>${esc(G.rangeText(x.range))}</b>` : "No estimate"}</span></div>${lines.map(l => `<span class="hint">${l}</span>`).join("")}</li>`;
     }).join("")}</ul>`;
@@ -6614,11 +6593,11 @@ async function ctCopy(){
 }
 async function ctAddNotes(){
   const c = ctCard(); if(!c || !canEdit() || !S.db) return toast("Saving isn't available in this view.");
-  const line = ctSummary(), join = old => old ? `${old.replace(/\n+$/, "")}\n${line}` : line;
+  const line = ctSummary();
   const field = S.sel===c.id ? $("#f_notes") : null;
   const typed = !!field && field.value !== field.defaultValue;
-  const notes = join(typed ? field.value : c.notes || "");
-  if(notes.length > 10000) return toast("This card's notes are full. Shorten them, then add the result.");
+  const notes = window.BinderGradeScale.addToNotes(typed ? field.value : c.notes || "", line);
+  if(notes === null) return toast("This card's notes are full. Shorten them, then add the result.");
   if(typed){ field.value = notes; S.dirty = true; syncSaveButton(); return toast("Added to the notes you're editing. Save changes to keep it."); }
   if(await guard(() => S.db.doc("cards/"+c.id).update({notes, updatedAt:nowISO()}))) toast("Added to this card's notes");
 }
@@ -6671,7 +6650,7 @@ $("#centerRoot").addEventListener("click", e => {
   if(d.ctAdjust){ CT.adjust = d.ctAdjust; CT.handle = null; CT.focus = null; ctControls(); return ctSettle(); }
   if(d.ctStep){ CT.step = d.ctStep; return ctControls(); }
   if(d.ctNudge && CT.handle!=null) return ctNudge(CT.handle, CT_ARROWS[d.ctNudge]);
-  if(d.ctOk){ const P = ctPhoto(); P.framed = true; ctSettled(P, [d.ctOk]); ctLines(); ctSettle(); ctResults(); return ctLater(CT.side); }
+  if(d.ctOk){ const P = ctPhoto(); P.framed = true; Object.assign(P, window.BinderCentering.settled(P, [d.ctOk])); ctLines(); ctSettle(); ctResults(); return ctLater(CT.side); }
   if(d.ctShow) return ctShow(d.ctShow);
   if(d.cth!=null) return ctChoose(+d.cth);
 });

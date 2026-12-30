@@ -23,7 +23,10 @@ export interface Detected {
   rise: number | null;
   flat: Flat | null;
 }
-export interface FrameFound { axes: { x: boolean; y: boolean }; missing: Side[]; doubt: Side[] }
+type Axes = { x: boolean; y: boolean };
+export interface Lines { axes: Axes; missing: Side[]; doubt: Side[] }
+export interface Photo extends Lines { outer: Quad; inner: Quad; sure: boolean; moved: boolean }
+export type FrameFound = Lines;
 type H = number[];
 interface Centering {
   homography: (from: ReadonlyArray<readonly number[]>, to: ReadonlyArray<readonly number[]>) => H | null;
@@ -37,6 +40,12 @@ interface Centering {
   pxPerMm: (outer: Quad) => number;
   warp: (rgba: Uint8ClampedArray, w: number, h: number, outer: Quad) => Flat;
   measure: (outer: Quad, inner: Quad, axes?: { x: boolean; y: boolean }) => Measured;
+  edgeKnown: (photo: { sure?: boolean; moved?: boolean } | null) => boolean;
+  lineOk: (lines: Lines, side: Side) => boolean;
+  usableAxes: (lines: Lines) => Axes;
+  settled: (lines: Lines, sides: Side[]) => Pick<Lines, 'missing' | 'doubt'>;
+  sidesOf: (handle: Handle) => Side[];
+  ratios: (photo: Photo) => Measured;
   withChoices: (found: FrameFound, chosen?: { x?: boolean; y?: boolean }) => FrameFound;
   openSides: (axes: { x: boolean; y: boolean }, sides: Side[]) => Side[];
   detect: (rgba: Uint8ClampedArray, w: number, h: number) => Detected;
@@ -45,7 +54,8 @@ interface Centering {
 interface SideShares { x: number | null; y: number | null; bigger?: { x?: Side; y?: Side } }
 export type Shares = { front: SideShares | null; back: SideShares | null };
 export interface Row { label: string; n: number; f: number | null; b: number | null; sports?: boolean; none?: boolean }
-export interface Grade { row: Row; next: Row | null; heldBy: { side: string; axis: string; share: number; limit: number; bigger?: Side }[]; frontOnly: boolean }
+export interface Unmeasured { side: 'front' | 'back'; axis: 'x' | 'y' }
+export interface Grade { row: Row; heldBy: { side: string; axis: string; share: number; limit: number; bigger?: Side }[]; unmeasured: Unmeasured[] }
 export interface Estimate { lo: number | null; hi: number; noCentering?: boolean }
 export interface Tally {
   findings: { front: (Finding & { key: string })[]; back: (Finding & { key: string })[] };
@@ -63,6 +73,11 @@ interface GradeScale {
   wearBand: (levels: number[]) => { lo: number; hi: number };
   tally: (sides: { front: { wear: Wear | null } | null; back: { wear: Wear | null } | null }, choices?: Record<string, number>, added?: (Finding & { side: 'front' | 'back' })[]) => Tally;
   estimate: (id: string, input: { centering: Grade | null; levels?: number[]; checked?: boolean; unsure?: boolean }) => Estimate;
+  grades: (sides: { front: Measured | null; back: Measured | null }, tallied: Pick<Tally, 'levels' | 'checked' | 'unsure'>) => { id: string; centering: Grade | null; row: Row | null; within: { best: Row; worst: Row } | null; leeway: Row | null; range: Estimate | null }[];
+  AXIS_NAME: { x: string; y: string };
+  unmeasuredText: (list: Unmeasured[]) => string;
+  NOTES_MAX: number;
+  addToNotes: (old: string, line: string) => string | null;
   summary: (result: unknown, date: string) => string;
   rowLabel: (row: Row) => string;
   rangeText: (estimate: Estimate) => string;

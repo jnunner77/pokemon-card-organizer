@@ -90,6 +90,46 @@ describe('the person’s “No printed border” answers', () => {
   });
 });
 
+describe('what a photo’s lines are good for', () => {
+  const lines = { axes: { x: true, y: true }, missing: ['left' as const], doubt: ['top' as const] };
+
+  it('knows the card’s edge when sure of it or the person has set it', () => {
+    expect(BC.edgeKnown(null)).toBe(false);
+    expect(BC.edgeKnown({ sure: false, moved: false })).toBe(false);
+    expect(BC.edgeKnown({ sure: true })).toBe(true);
+    expect(BC.edgeKnown({ moved: true })).toBe(true);
+  });
+
+  it('gives no ratio on an axis with a line missing, in doubt or switched off', () => {
+    expect([BC.lineOk(lines, 'left'), BC.lineOk(lines, 'top'), BC.lineOk(lines, 'right')]).toEqual([false, false, true]);
+    expect(BC.usableAxes(lines)).toEqual({ x: false, y: false });
+    expect(BC.usableAxes({ ...lines, doubt: [] })).toEqual({ x: false, y: true });
+    expect(BC.usableAxes({ axes: { x: false, y: true }, missing: [], doubt: [] })).toEqual({ x: false, y: true });
+  });
+
+  it('settles only the sides named, changing nothing it was given', () => {
+    const r = BC.settled(lines, ['left']);
+    expect([[...r.missing], [...r.doubt]]).toEqual([[], ['top']]);
+    expect(lines.missing).toEqual(['left']);
+    expect([...BC.settled(lines, ['top', 'right']).doubt]).toEqual([]);
+  });
+
+  it('takes two sides with a corner and one with an edge', () => {
+    expect([...BC.sidesOf({ kind: 'corner', i: 0 })]).toEqual(['top', 'left']);
+    expect([...BC.sidesOf({ kind: 'corner', i: 2 })]).toEqual(['bottom', 'right']);
+    expect([...BC.sidesOf({ kind: 'edge', i: 1 })]).toEqual(['right']);
+  });
+
+  it('measures once the edge is known, and only the axes it can', () => {
+    const photo = { outer: box(0, 0, 630, 880), inner: box(36, 20, 570, 830), axes: { x: true, y: true }, missing: [], doubt: [], sure: false, moved: false };
+    expect(BC.ratios(photo)).toEqual({ x: null, y: null });
+    expect(BC.ratios({ ...photo, moved: true })).toEqual(BC.measure(photo.outer, photo.inner));
+    const half = BC.ratios({ ...photo, sure: true, doubt: ['left' as const] });
+    expect(half.x).toBeNull();
+    expect(half.y).toEqual(BC.measure(photo.outer, photo.inner).y);
+  });
+});
+
 describe('measure', () => {
   const outer = box(0, 0, 630, 880);
   const inner = (l: number, r: number, t: number, b: number): Quad => box(l * 10, t * 10, (63 - l - r) * 10, (88 - t - b) * 10);
