@@ -139,6 +139,11 @@ billed traffic, each address that asks gets its own allowance, and a large attac
 to it. Other requests have their own allowance of 20 a minute per address, after which they get a
 shorter refusal that still costs a little. Boards' guide says how to stop the whole server by hand.
 
+With `AUTH=off` there are no administrators, so past the limit nobody gets in and the sign-in
+page's form can't succeed (the server warns about this when it starts with both `AUTH=off` and
+`TRAFFIC_DIR`). The way out is to lift the limit in Boards, or on the VM:
+`sudo ~/agile-development-operations/deploy/ops/traffic.sh --lift`.
+
 Until the counter is installed (or if its file is removed) the binder stays open. If counting
 stops, the last decision stands, also past the 1st: an open binder stays open, and a closed one
 stays closed to everyone but administrators until counting works again or the limit is lifted. If

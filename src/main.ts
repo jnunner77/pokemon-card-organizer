@@ -64,7 +64,11 @@ if (accounts) {
   if (!boot.ok) throw new Error(`BINDER_PASSWORD must be at least ${boot.error.min} characters`);
   // Also print the code plainly: the log entry hides values that look secret.
   if (boot.value.setupCode) process.stdout.write(`\n  First-run setup code: ${boot.value.setupCode}\n\n`);
-} else log.warn('security', 'AUTH=off: sign-in is turned off and anyone who can reach this server can use the ledger.');
+} else {
+  log.warn('security', 'AUTH=off: sign-in is turned off and anyone who can reach this server can use the ledger.');
+  // With nobody signed in there is no administrator to let in past the limit.
+  if (env['TRAFFIC_DIR']) log.warn('security', 'AUTH=off with TRAFFIC_DIR set: past the monthly traffic limit nobody can use the ledger until the limit is lifted.');
+}
 
 // SECURITY_ALLOWLIST: comma-separated IPs or IPv4 ranges never rate limited or blocked.
 const security = new Security({ allowlist: (env['SECURITY_ALLOWLIST'] ?? '').split(',').map((s) => s.trim()).filter(Boolean) }, log);

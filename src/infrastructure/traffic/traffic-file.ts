@@ -1,14 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Scheduler } from '#application/catalog/ports.ts';
-import type { TrafficMonitor, TrafficUsage } from '#application/traffic/ports.ts';
+import type { TrafficMonitor } from '#application/traffic/ports.ts';
 
 const EVERY_MS = 5_000;
 
 const isBytes = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
-/** The usage the text holds, or null when it isn't one. */
-function usageFrom(text: string): TrafficUsage | null {
+/**
+ * `over` from the counter's file, or null when the text isn't one. The whole shared format is
+ * checked (month, usedBytes, limitBytes, over, checkedAt), so a damaged file decides nothing.
+ */
+function overFrom(text: string): boolean | null {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -18,21 +21,21 @@ function usageFrom(text: string): TrafficUsage | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const { month, usedBytes, limitBytes, over, checkedAt } = raw as Record<string, unknown>;
   if (typeof month !== 'string' || !isBytes(usedBytes) || !isBytes(limitBytes) || typeof over !== 'boolean' || typeof checkedAt !== 'string') return null;
-  return { month, usedBytes, limitBytes, over, checkedAt };
+  return over;
 }
 
 /**
  * `usage.json` in `dir`, read when made and then every few seconds. No file means open: nothing is
  * counting. A file that can't be read or understood leaves the last answer standing.
  *
- * `month` and `checkedAt` don't change the answer: until the counter writes again, its last
+ * The file's `month` and `checkedAt` don't change the answer: until the counter writes again, its last
  * decision stands, also in a new month, as it does for the other sites.
  */
 export class FileTrafficMonitor implements TrafficMonitor {
   readonly #file: string;
   readonly #scheduler: Pick<Scheduler, 'every'>;
   readonly #listeners = new Set<() => void>();
-  #usage: TrafficUsage | null = null;
+  #over = false;
   #stop: (() => void) | undefined;
 
   constructor(dir: string, scheduler: Pick<Scheduler, 'every'>) {
@@ -41,12 +44,8 @@ export class FileTrafficMonitor implements TrafficMonitor {
     this.refresh();
   }
 
-  usage(): TrafficUsage | null {
-    return this.#usage;
-  }
-
   closed(): boolean {
-    return this.#usage?.over === true;
+    return this.#over;
   }
 
   onClosed(listener: () => void): () => void {
@@ -65,12 +64,12 @@ export class FileTrafficMonitor implements TrafficMonitor {
 
   /** Read the file again. */
   refresh(): void {
-    const wasClosed = this.closed();
+    const wasClosed = this.#over;
     try {
-      this.#usage = usageFrom(fs.readFileSync(this.#file, 'utf8')) ?? this.#usage;
+      this.#over = overFrom(fs.readFileSync(this.#file, 'utf8')) ?? this.#over;
     } catch (error) {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') this.#usage = null;
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') this.#over = false;
     }
-    if (!wasClosed && this.closed()) for (const listener of this.#listeners) listener();
+    if (!wasClosed && this.#over) for (const listener of this.#listeners) listener();
   }
 }

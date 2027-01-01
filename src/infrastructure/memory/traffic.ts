@@ -1,16 +1,12 @@
-import type { TrafficMonitor, TrafficUsage } from '#application/traffic/ports.ts';
+import type { TrafficMonitor } from '#application/traffic/ports.ts';
 
 /** A traffic limit tests set by hand. */
 export class MemoryTrafficMonitor implements TrafficMonitor {
   readonly #listeners = new Set<() => void>();
-  #usage: TrafficUsage | null = null;
-
-  usage(): TrafficUsage | null {
-    return this.#usage;
-  }
+  #over = false;
 
   closed(): boolean {
-    return this.#usage?.over === true;
+    return this.#over;
   }
 
   onClosed(listener: () => void): () => void {
@@ -20,8 +16,8 @@ export class MemoryTrafficMonitor implements TrafficMonitor {
 
   /** Reach the limit, or go back under it. */
   setOver(over: boolean): void {
-    const wasClosed = this.closed();
-    this.#usage = { month: '2027-01', usedBytes: over ? 2 : 0, limitBytes: 1, over, checkedAt: '2027-01-01T00:00:00.000Z' };
+    const wasClosed = this.#over;
+    this.#over = over;
     if (!wasClosed && over) for (const listener of this.#listeners) listener();
   }
 }
