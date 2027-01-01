@@ -8,20 +8,33 @@
   sessionStorage.removeItem(FLAG);
   if (Date.now() - at < 60000) msg.textContent = "You're signed in, but only administrators can use this for now.";
 
+  const fields = form.elements, change = document.getElementById("change");
+
   form.addEventListener("submit", async e => {
     e.preventDefault();
+    // A temporary password has to be changed to get in: the new one's fields are showing.
+    const changing = !change.disabled;
+    const username = fields.username.value, password = fields.password.value, newPassword = fields.new.value;
+    if (changing && newPassword !== fields.again.value) {
+      msg.textContent = "The two passwords don't match.";
+      return;
+    }
     button.disabled = true;
     msg.textContent = "";
     try {
-      const r = await fetch("api/auth/login", {
+      const r = await fetch(changing ? "api/auth/password" : "api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: form.username.value, password: form.password.value }),
+        body: JSON.stringify(changing ? { username, currentPassword: password, newPassword } : { username, password }),
       });
       const data = await r.json();
       if (!r.ok) msg.textContent = data.error;
-      else if (data.status === "change") msg.textContent = "Your password has to be changed first. Do that after the binder reopens.";
-      else {
+      else if (data.status === "change") {
+        change.hidden = change.disabled = false;
+        fields.username.readOnly = fields.password.readOnly = true;
+        fields.new.focus();
+        msg.textContent = "Choose a new password to continue.";
+      } else {
         sessionStorage.setItem(FLAG, Date.now());
         location.reload();
         return;

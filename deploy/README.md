@@ -130,9 +130,9 @@ Past the limit:
 - Signed-out visitors get one small page with a sign-in form instead of the app. Each address can
   load it about 20 times a minute; going over that never blocks the address from signing in.
 - Live updates and downloads open for anyone but an administrator are ended.
+- Signing in and out and changing your own password (with the current one) still work, so an
+  administrator with a temporary password can choose their own on the sign-in page and get in.
 - `/api/health` keeps answering, so updates aren't rolled back.
-- An administrator still on a temporary password can't get in, as the password can't be changed
-  until the binder reopens: choose your own password beforehand.
 
 This slows the cost down; it **isn't a maximum bill**. Refusals and the sign-in page still use
 billed traffic, each address that asks gets its own allowance, and a large attack can keep adding

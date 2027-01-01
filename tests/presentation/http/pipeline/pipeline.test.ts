@@ -32,6 +32,9 @@ async function start(over: Setup = {}) {
     .add('GET', '/stream', async (_req, res) => void res.writeHead(200).write('hello'))
     .add('GET', '/guest/events', async (_req, res) => void res.writeHead(200).write('hello'))
     .add('POST', '/auth/login', async (_req, res) => sendJson(res, 401, {}))
+    .add('POST', '/auth/password', async (_req, res) => sendJson(res, 401, {}))
+    .add('POST', '/auth/logout', async (_req, res) => sendJson(res, 204, {}))
+    .add('POST', '/auth/setup', async (_req, res) => sendJson(res, 200, {}))
     .add('GET', '/heavy', async (_req, res) => sendJson(res, 200, {}), { heavy: { role: 'admin' } })
     .add('GET', '/boom', async () => {
       throw new Error('kaboom');
@@ -231,7 +234,7 @@ describe('past the monthly traffic limit', () => {
       assert.deepEqual(code(await ask('/api/data', o)), [503, 'traffic_limit']);
     }
     assert.deepEqual(code(await ask('/api/guest/login', { method: 'POST', headers: asGuest.headers })), [503, 'traffic_limit']);
-    assert.deepEqual(code(await ask('/api/auth/password', { method: 'POST' })), [503, 'traffic_limit']);
+    assert.deepEqual(code(await ask('/api/auth/setup', { method: 'POST' })), [503, 'traffic_limit']);
     assert.deepEqual(code(await ask('/api/auth/login', { method: 'GET' })), [503, 'traffic_limit']);
     assert.deepEqual(code(await ask('/blob/x', { method: 'DELETE', as: 'viewer' })), [503, 'traffic_limit']);
     assert.deepEqual(seen, ['/data', '/blob/x']);
@@ -263,11 +266,13 @@ describe('past the monthly traffic limit', () => {
     assert.match(r.text, /traffic limit/);
   });
 
-  it('still lets people sign in and answers the health check', async () => {
+  it('still lets people sign in and out and change their password, and answers the health check', async () => {
     const { ask } = await closed();
     for (const as of [undefined, 'viewer'] as const) {
       // The route's own answer: it was reached.
       assert.equal((await ask('/api/auth/login', { method: 'POST', ...(as ? { as } : {}) })).status, 401);
+      assert.equal((await ask('/api/auth/password', { method: 'POST', ...(as ? { as } : {}) })).status, 401);
+      assert.equal((await ask('/api/auth/logout', { method: 'POST', ...(as ? { as } : {}) })).status, 204);
       const health = await ask('/api/health', as ? { as } : {});
       assert.deepEqual([health.status, body(health.text)], [200, { status: 'ok' }]);
     }

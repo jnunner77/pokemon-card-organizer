@@ -72,8 +72,12 @@ const QUIET_GUEST_PATHS = new Set(['/api/guest/me', '/api/guest/events']);
 const HEALTH = /^\/health\/?$/i;
 const SIGN_IN_ROUTE = /^\/auth\/(login|password|setup)(\/|$)/i;
 const ADMIN_ROUTE = /^\/admin(\/|$)/i;
-/** What still goes through the usual steps past the traffic limit: signing in, and the health check updates wait for. */
-const LOGIN_REQUEST = /^\/api\/auth\/login\/?$/i;
+/**
+ * What still goes through the usual steps past the traffic limit: signing in and out, changing your
+ * own password (an administrator with a temporary one has to, to get in), and the health check
+ * updates wait for.
+ */
+const SIGN_IN_REQUEST = /^\/api\/auth\/(login|password|logout)\/?$/i;
 const HEALTH_REQUEST = /^\/api\/health\/?$/i;
 
 const pathOf = (url: string): string => url.split(/[?#]/)[0] || '/';
@@ -152,7 +156,7 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
     if (!traffic || exemptFromRateLimits(state.identity)) return false;
     const method = req.method ?? 'GET';
     const health = (method === 'GET' || method === 'HEAD') && HEALTH_REQUEST.test(path);
-    if (traffic.closed() && !(method === 'POST' && LOGIN_REQUEST.test(path))) {
+    if (traffic.closed() && !(method === 'POST' && SIGN_IN_REQUEST.test(path))) {
       // The script has its own count, so each load of the page takes one from each.
       const limited = security?.closedLimit(state.ip, path === CLOSED_SCRIPT ? 'script' : 'page');
       if (limited || !health) {

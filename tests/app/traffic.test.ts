@@ -90,4 +90,50 @@ describe('the monthly traffic limit', () => {
     await admin.get('/').expect(200);
     await admin.get('/api/data').expect(200);
   });
+
+  /** Someone an administrator added who still has to choose their own password. */
+  async function temporary(username: string, role: 'viewer' | 'admin') {
+    const admin = await signIn('admin', PASSWORD);
+    await admin.post('/api/admin/users').send({ username, name: username, role, password: 'temporary password 1', mustChange: true }).expect(201);
+  }
+  const change = (agent: request.Agent, username: string, currentPassword: string) =>
+    agent.post('/api/auth/password').send({ username, currentPassword, newPassword: 'chosen password 9' });
+
+  it('lets an administrator with a temporary password choose their own and get in', async () => {
+    await temporary('ann', 'admin');
+    count(true);
+    const agent = request.agent(app);
+    const login = await agent.post('/api/auth/login').send({ username: 'ann', password: 'temporary password 1' }).expect(200);
+    expect(login.body.status).toBe('change');
+    await agent.get('/api/data').expect(503);
+    await change(agent, 'ann', 'temporary password 1').expect(200);
+    await agent.get('/api/data').expect(200);
+    await agent.get('/').expect(200);
+  });
+
+  it('lets anyone else change their password, and still refuses them', async () => {
+    await temporary('vic', 'viewer');
+    count(true);
+    const agent = request.agent(app);
+    await change(agent, 'vic', 'temporary password 1').expect(200);
+    expect((await agent.get('/api/data').expect(503)).body.code).toBe('traffic_limit');
+  });
+
+  it('refuses a wrong current password, and limits the attempts', async () => {
+    count(true);
+    const agent = request.agent(app);
+    for (let i = 0; i < 5; i++) await change(agent, 'admin', 'not the password').expect(401);
+    await change(agent, 'admin', 'not the password').expect(429);
+  });
+
+  it('signs out past the limit, so the old session is gone once it is lifted', async () => {
+    const { viewer } = await people();
+    count(true);
+    const login = await request(app).post('/api/auth/login').send({ username: 'vic', password: 'viewer password 1' }).expect(200);
+    const cookie = String(login.headers['set-cookie']?.[0]).split(';')[0] ?? '';
+    await request(app).post('/api/auth/logout').set('Cookie', cookie).expect(204);
+    await viewer.post('/api/auth/logout').expect(204);
+    count(false);
+    await request(app).get('/api/data').set('Cookie', cookie).expect(401);
+  });
 });
