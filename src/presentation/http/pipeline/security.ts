@@ -34,6 +34,8 @@ export interface SecurityOptions {
    * show many guests share the venue's Wi-Fi or a phone network's address.
    */
   guestSignIn: Limit;
+  /** The sign-in page and refusals past the monthly traffic limit, per address. Never counts towards a block. */
+  closed: Limit;
   streamsPerUser: number;
   streamsPerIp: number;
   streamsTotal: number;
@@ -57,6 +59,7 @@ export const DEFAULT_SECURITY: SecurityOptions = {
   heavy: { burst: 10, perMinute: 6 },
   guest: { burst: 300, perMinute: 600 },
   guestSignIn: { burst: 40, perMinute: 60 },
+  closed: { burst: 20, perMinute: 20 },
   streamsPerUser: 10,
   streamsPerIp: 20,
   streamsTotal: 200,
@@ -207,7 +210,7 @@ const TOO_MANY_STREAMS: Refusal = { status: 429, code: 'rate_limited', message: 
 
 export class Security {
   readonly options: SecurityOptions;
-  private readonly buckets: Record<'ip' | 'anonymous' | 'user' | 'mutations' | 'signIn' | 'heavy' | 'guest' | 'guestSignIn', TokenBucket>;
+  private readonly buckets: Record<'ip' | 'anonymous' | 'user' | 'mutations' | 'signIn' | 'heavy' | 'guest' | 'guestSignIn' | 'closed', TokenBucket>;
   private readonly violations: EventCounter;
   private readonly authFailures: EventCounter;
   private readonly notFounds: EventCounter;
@@ -230,7 +233,7 @@ export class Security {
     this.options = { ...DEFAULT_SECURITY, ...options, ban: { ...DEFAULT_SECURITY.ban, ...options.ban } };
     const o = this.options;
     const b = (l: Limit) => new TokenBucket(l, o.maxTrackedKeys, now);
-    this.buckets = { ip: b(o.ip), anonymous: b(o.anonymous), user: b(o.user), mutations: b(o.mutations), signIn: b(o.signIn), heavy: b(o.heavy), guest: b(o.guest), guestSignIn: b(o.guestSignIn) };
+    this.buckets = { ip: b(o.ip), anonymous: b(o.anonymous), user: b(o.user), mutations: b(o.mutations), signIn: b(o.signIn), heavy: b(o.heavy), guest: b(o.guest), guestSignIn: b(o.guestSignIn), closed: b(o.closed) };
     this.violations = new EventCounter(o.ban.windowMs, o.maxTrackedKeys, now);
     this.authFailures = new EventCounter(o.ban.windowMs, o.maxTrackedKeys, now);
     this.notFounds = new EventCounter(o.ban.windowMs, o.maxTrackedKeys, now);
@@ -319,6 +322,22 @@ export class Security {
     this.count(this.violations, ip, this.options.ban.violations, 'repeatedly went over the rate limits');
     const secs = Math.max(1, Math.ceil(r.retryAfterMs / 1000));
     return { status: 429, code: 'rate_limited', message: `Too many ${what}. Try again in ${secs} second${secs === 1 ? '' : 's'}.`, retryAfter: secs };
+  }
+
+  /**
+   * One answer to someone turned away by the traffic limit. The sign-in page, its script and
+   * everything else each have their own count (`what`), so a tab that keeps retrying can't use up
+   * the page's. Taken from
+   * the bucket directly rather than through check(), so it never adds up to a block: that would
+   * also turn away an administrator at the same address, say behind an old tab that keeps trying.
+   */
+  closedLimit(ip: string, what: 'page' | 'script' | 'other'): Refusal | null {
+    if (this.trusted(ip)) return null;
+    const r = this.buckets.closed.take(`${what}:${ip}`);
+    if (r.ok) return null;
+    this.stats.limited++;
+    const secs = Math.max(1, Math.ceil(r.retryAfterMs / 1000));
+    return { status: 429, code: 'rate_limited', message: `Too many requests. Try again in ${secs} second${secs === 1 ? '' : 's'}.`, retryAfter: secs };
   }
 
   /** The firewall: refuse blocked addresses and apply the per-address (or per-guest) limit. */

@@ -5,6 +5,7 @@ import type { Identity } from '#application/accounts/identity.ts';
 import type { IdentifyGuest } from '#application/guests/identify-guest.ts';
 import type { SignedInGuest } from '#application/guests/state.ts';
 import type { ServerLog } from '#application/logging.ts';
+import type { TrafficMonitor } from '#application/traffic/ports.ts';
 import { credentialsOf } from '../../accounts/credentials.ts';
 import { GUEST_COOKIE, type GuestResolver } from '../../guests/routes.ts';
 import type { CallerResolver, IdentityResolver } from '../caller.ts';
@@ -15,6 +16,7 @@ import { type Failure, sendFailure, sendJson } from '../respond.ts';
 import type { Routes } from '../router.ts';
 import type { StreamGate } from '../streams.ts';
 import { clientAddress, type TrustProxy } from './client-address.ts';
+import { closedAnswers, closedCount } from './closed.ts';
 import { gate } from './gate.ts';
 import { logRequest } from './request-log.ts';
 import { setSecurityHeaders } from './security-headers.ts';
@@ -44,6 +46,8 @@ export interface PipelineOptions {
   readonly identifyGuest: Pick<IdentifyGuest, 'execute'> | null;
   /** Rate limits and blocks; off when not given. */
   readonly security?: Security | undefined;
+  /** The server's monthly traffic limit; never reached when not given. */
+  readonly traffic?: TrafficMonitor | undefined;
   /** Set behind a reverse proxy, so the app sees clients' addresses and the HTTPS scheme. */
   readonly trustProxy?: TrustProxy;
   /** The pages, styles and scripts. */
@@ -59,6 +63,8 @@ interface Known {
   readonly secure: boolean;
   identity: Identity | null;
   guest: SignedInGuest | null;
+  /** Turned away because the traffic limit is reached: not logged. */
+  turnedAway: boolean;
 }
 
 /** A guest's twice-a-minute check and live updates don't count as using the page, so idle guests still time out. */
@@ -66,6 +72,13 @@ const QUIET_GUEST_PATHS = new Set(['/api/guest/me', '/api/guest/events']);
 const HEALTH = /^\/health\/?$/i;
 const SIGN_IN_ROUTE = /^\/auth\/(login|password|setup)(\/|$)/i;
 const ADMIN_ROUTE = /^\/admin(\/|$)/i;
+/**
+ * What still goes through the usual steps past the traffic limit: signing in and out, changing your
+ * own password (an administrator with a temporary one has to, to get in), and the health check
+ * updates wait for.
+ */
+const SIGN_IN_REQUEST = /^\/api\/auth\/(login|password|logout)\/?$/i;
+const HEALTH_REQUEST = /^\/api\/health\/?$/i;
 
 const pathOf = (url: string): string => url.split(/[?#]/)[0] || '/';
 
@@ -109,7 +122,8 @@ function sendPlain(res: ServerResponse, status: number, text: string): void {
 
 /**
  * Every request, in order: its log entry and security headers; the guest and the caller; the
- * firewall (blocks and the per-address or per-guest limit); a bad API token; the sign-in gate and
+ * firewall (blocks and the per-address or per-guest limit); past the monthly traffic limit, the
+ * closed page or a refusal for all but signed-in administrators; a bad API token; the sign-in gate and
  * page redirects; then for the API no-store, the health check, the cross-site check, the per-person
  * and sign-in limits, the heavy limit and the routes; then /blob, the pages and a 404.
  */
@@ -129,6 +143,37 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
     },
   });
   const files = staticFiles(options.publicDir);
+  const { traffic } = options;
+  const answerClosed = closedAnswers(options.publicDir);
+  /** Answers still open to anyone but a signed-in administrator: live updates and downloads end when the limit is reached. */
+  const open = new Set<ServerResponse>();
+  traffic?.onClosed(() => {
+    log.info('app', "The server's monthly traffic limit is reached: only administrators are let in");
+    for (const res of open) res.destroy();
+  });
+
+  /** Past the traffic limit: answer anyone but a signed-in administrator, and say whether that was done. */
+  function turnAway(req: IncomingMessage, res: ServerResponse, state: Known, path: string): boolean {
+    if (!traffic || exemptFromRateLimits(state.identity)) return false;
+    const method = req.method ?? 'GET';
+    const health = (method === 'GET' || method === 'HEAD') && HEALTH_REQUEST.test(path);
+    const passes = health || (method === 'POST' && SIGN_IN_REQUEST.test(path));
+    if (traffic.closed() && !passes) {
+      state.turnedAway = true;
+      // For the page's live updates (public/runtime.js): this refusal isn't over in seconds.
+      res.setHeader('X-Traffic-Limit', 'reached');
+      const limited = security?.closedLimit(state.ip, closedCount(method, path));
+      if (limited) sendFailure(res, limited);
+      else answerClosed(res, method, path);
+      return true;
+    }
+    // A caller who has already left would never send 'close' again.
+    if (!health && !res.destroyed) {
+      open.add(res);
+      res.on('close', () => open.delete(res));
+    }
+    return false;
+  }
 
   /** Hand the request to the route that owns it; false if none does. `url` is what the routes see. */
   async function serve(routes: Routes, req: IncomingMessage, res: ServerResponse, state: Known, url: string): Promise<boolean> {
@@ -174,9 +219,9 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
     const url = requestTarget(req.url);
     req.url = url;
     const path = pathOf(url);
-    const state: Known = { ...clientAddress(req, options.trustProxy), identity: null, guest: null };
+    const state: Known = { ...clientAddress(req, options.trustProxy), identity: null, guest: null, turnedAway: false };
     known.set(req, state);
-    logRequest(log, req, res, { path, ip: state.ip, user: () => state.identity?.name });
+    logRequest(log, req, res, { path, ip: state.ip, user: () => state.identity?.name, turnedAway: () => state.turnedAway });
     setSecurityHeaders(res, state.secure);
 
     // A guest from the QR code, if any, before the firewall so they get a guest's limits.
@@ -195,6 +240,7 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
       }
       res.on('finish', () => security.noteOutcome(asker, path, res.statusCode));
     }
+    if (turnAway(req, res, state, path)) return;
     // A bad API token is refused after the firewall, so it still counts against its address.
     if (badToken) return sendFailure(res, BAD_TOKEN);
 

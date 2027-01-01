@@ -13,6 +13,7 @@ import { Logger } from '#infrastructure/logging/logger.ts';
 import { Store } from '#infrastructure/json-store/store.ts';
 import { NodeScheduler } from '#infrastructure/node-scheduler.ts';
 import { PhotoFiles } from '#infrastructure/photos/photo-files.ts';
+import { FileTrafficMonitor } from '#infrastructure/traffic/traffic-file.ts';
 import { TcgplayerProducts } from '#application/pricing/tcgplayer-products.ts';
 import { TcgCsvClient, TCGCSV_JAPANESE } from '#infrastructure/catalog/tcgcsv.ts';
 import { PriceCharting } from '#infrastructure/pricing/pricecharting.ts';
@@ -63,11 +64,20 @@ if (accounts) {
   if (!boot.ok) throw new Error(`BINDER_PASSWORD must be at least ${boot.error.min} characters`);
   // Also print the code plainly: the log entry hides values that look secret.
   if (boot.value.setupCode) process.stdout.write(`\n  First-run setup code: ${boot.value.setupCode}\n\n`);
-} else log.warn('security', 'AUTH=off: sign-in is turned off and anyone who can reach this server can use the ledger.');
+} else {
+  log.warn('security', 'AUTH=off: sign-in is turned off and anyone who can reach this server can use the ledger.');
+  // With nobody signed in there is no administrator to let in past the limit.
+  if (env['TRAFFIC_DIR']) log.warn('security', 'AUTH=off with TRAFFIC_DIR set: past the monthly traffic limit nobody can use the ledger until the limit is lifted.');
+}
 
 // SECURITY_ALLOWLIST: comma-separated IPs or IPv4 ranges never rate limited or blocked.
 const security = new Security({ allowlist: (env['SECURITY_ALLOWLIST'] ?? '').split(',').map((s) => s.trim()).filter(Boolean) }, log);
 security.start();
+
+// TRAFFIC_DIR: where the server's traffic counter (Boards' deploy/ops) writes usage.json. Past the
+// monthly limit only signed-in administrators are let in; without it there is no cutoff.
+const traffic = env['TRAFFIC_DIR'] ? new FileTrafficMonitor(path.resolve(env['TRAFFIC_DIR']), scheduler) : undefined;
+traffic?.start();
 
 // Guests from the QR code (off until an administrator turns guest viewing on).
 const guests = createGuests({ store, assets, log });
@@ -146,6 +156,7 @@ const app = createApp({
   assets,
   accounts,
   security,
+  traffic,
   updater,
   log,
   config,
@@ -191,6 +202,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     updater.runs.interrupt.execute({ cause: 'shutdown', why: `The server was stopped (${sig}: a restart or an update)` });
     cardLookups?.stop();
     security.stop();
+    traffic?.stop();
     guestSweep();
     void accounts?.flushSessions.execute();
     server.close(() => process.exit(0));

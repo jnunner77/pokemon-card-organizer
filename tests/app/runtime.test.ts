@@ -93,18 +93,22 @@ function startPage() {
   const events: string[] = [];
   const notices = new Set<object>();
   const timers = new Map<number, { fn(): void; ms: number }>();
+  // What the check after a closed stream (HEAD api/data) gets: a status, or nothing at all.
+  const head: { answer: number | 'none'; headers: Record<string, string> } = { answer: 200, headers: {} };
+  const went: string[] = [];
   let tid = 0;
   const window: Record<string, unknown> = { dispatchEvent: (e: { type: string }) => { events.push(e.type); }, reportError: (e: unknown) => { throw e; } };
   const sandbox = {
     window, console: { error() {}, log() {} },
     CustomEvent: class { type: string; init: unknown; constructor(type: string, init?: unknown) { this.type = type; this.init = init; } },
     EventSource: FakeEventSource,
-    location: { assign() {} },
+    location: { assign: (url: string) => { went.push(url); } },
     document: { createElement: () => { const el = { setAttribute() {}, remove() { notices.delete(el); } }; return el; }, body: { appendChild: (el: object) => { notices.add(el); } } },
     setTimeout: (fn: () => void, ms: number) => { timers.set(++tid, { fn, ms }); return tid; },
     clearTimeout: (id: number) => { timers.delete(id); },
-    fetch: (url: string) => {
+    fetch: (url: string, init?: { method?: string }) => {
       if (url !== 'api/data') return Promise.reject(new Error('unexpected ' + url));
+      if (init?.method === 'HEAD') return head.answer === 'none' ? Promise.reject(new Error('down')) : Promise.resolve({ status: head.answer, headers: { get: (name: string) => head.headers[name] ?? null } });
       return new Promise(resolve => loads.push({
         resolve: cards => resolve({ ok: true, status: 200, json: async () => ({ cards }) }),
         reject: e => resolve(Promise.reject(e)),
@@ -118,7 +122,7 @@ function startPage() {
   const fire = (ms: number) => { for (const [id, t] of [...timers]) if (t.ms === ms) { timers.delete(id); t.fn(); } };
   const pending = (ms: number) => [...timers.values()].filter(t => t.ms === ms).length;
   const settle = () => new Promise(r => setTimeout(r, 0));
-  return { claude, loads, events, notices, fire, pending, es: () => FakeEventSource.instances, change, names, settle };
+  return { claude, loads, events, notices, fire, pending, es: () => FakeEventSource.instances, change, names, settle, head, went };
 }
 
 describe('the page\'s live updates while it loads', () => {
@@ -351,5 +355,47 @@ describe('the page\'s live updates while it loads', () => {
     p.loads[0].reject(new Error('down'));
     expect(await ready).toBeNull();
     expect(p.pending(5000)).toBe(0);
+  });
+});
+
+describe('a live stream that has closed for good', () => {
+  /** A loaded page whose stream has just closed, the check after it answering `answer`. */
+  async function closedStream(answer: number | 'none', headers: Record<string, string> = {}) {
+    const p = startPage();
+    const ready = p.claude.use('db');
+    p.es()[0].emit('hello');
+    await p.settle();
+    p.loads[0].resolve([]);
+    await ready;
+    p.head.answer = answer;
+    p.head.headers = headers;
+    p.es()[0].close();
+    p.es()[0].fail();
+    await p.settle();
+    return p;
+  }
+
+  const LIMIT = { 'X-Traffic-Limit': 'reached' };
+  for (const [what, answer, headers, wait] of [
+    ['a 503 past the traffic limit', 503, LIMIT, 60000],
+    ['a 429 past the traffic limit', 429, LIMIT, 60000],
+    ['another 503', 503, {}, 3000],
+    ['an ordinary 429', 429, {}, 3000],
+    ['502', 502, {}, 3000],
+    ['200', 200, {}, 3000],
+    ['no answer', 'none', {}, 3000],
+  ] as const) {
+    it(`opens a new one after ${wait / 1000}s when the check gets ${what}`, async () => {
+      const p = await closedStream(answer, headers);
+      expect([p.pending(60000), p.pending(3000)]).toEqual(wait === 60000 ? [1, 0] : [0, 1]);
+      p.fire(wait);
+      expect(p.es()).toHaveLength(2);
+    });
+  }
+
+  it('goes to the sign-in page, without trying again, when signed out', async () => {
+    const p = await closedStream(401);
+    expect([p.pending(60000), p.pending(3000)]).toEqual([0, 0]);
+    expect(p.went).toEqual(['login.html']);
   });
 });

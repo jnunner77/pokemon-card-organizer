@@ -142,8 +142,10 @@
         if (closed) return;
         first();
         setOnline(false);
-        // A signed-out stream fails for good; check once whether that's why.
-        if (es.readyState === EventSource.CLOSED) { fetch("api/data", { method: "HEAD" }).then(r => { if (r.status === 401) signIn(); else setTimeout(open, 3000); }, () => setTimeout(open, 3000)); }
+        // A signed-out stream fails for good; check once whether that's why. Only the monthly traffic limit
+        // (which says so in X-Traffic-Limit) waits a minute: it isn't over in seconds, and every refusal uses a
+        // little billed traffic. Anything else, an ordinary limit or a restarting server too, is soon over.
+        if (es.readyState === EventSource.CLOSED) { fetch("api/data", { method: "HEAD" }).then(r => { if (r.status === 401) signIn(); else setTimeout(open, r.headers.get("X-Traffic-Limit") ? 60000 : 3000); }, () => setTimeout(open, 3000)); }
       };
     };
     open();
