@@ -1,9 +1,15 @@
 # Run next to Boards (github.com/jnunner77/agile-development-operations) on the same server:
-# joins Boards' Docker network so its Caddy can reach this app as binder:4100.
+# joins Boards' Docker network so its Caddy can reach this app as binder:4100, and reads the
+# server's monthly traffic limit, which Boards' deploy/ops counts (see deploy/README.md).
 #   docker compose -f docker-compose.yml -f deploy/with-boards.yml up -d --build
 services:
   binder:
     networks: [default, boards]
+    environment:
+      TRAFFIC_DIR: /traffic
+    volumes:
+      # The folder, not usage.json itself: the counter replaces the file each time it writes.
+      - /var/lib/nunner-traffic/state:/traffic:ro
 
 networks:
   boards:

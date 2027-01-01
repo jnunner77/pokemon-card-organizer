@@ -113,6 +113,34 @@ On the VM (`gcloud compute ssh boards --zone=us-central1-a --tunnel-through-iap`
 
 **Upgrading** (Boards' `deploy/ops` does this every night): `cd ~/pokemon-card-organizer && git pull && docker compose -f docker-compose.yml -f deploy/with-boards.yml up -d --build`.
 
+### Monthly traffic limit
+
+Google bills the traffic the VM sends past its free allowance, so Boards'
+[`deploy/ops`](https://github.com/jnunner77/agile-development-operations/blob/main/deploy/ops/README.md)
+counts what the whole server sends each month (Boards, the binder and BC roads together, 20 GiB by
+default, starting again on the 1st, US Pacific time). `deploy/with-boards.yml` lets the binder read
+that count. It's managed in Boards, under **Project settings → Traffic**, by a Boards
+administrator: usage, the limit, and lifting the cutoff (which allows another limit's worth this
+month). The binder has no setting of its own.
+
+Past the limit:
+
+- Only the binder's **administrators**, signed in with their password, can use it. Editors,
+  viewers, guests from a QR code and **API tokens** (an administrator's too) get a 503.
+- Signed-out visitors get one small page with a sign-in form instead of the app. Each address can
+  load it about 20 times a minute; going over that never blocks the address from signing in.
+- Live updates and downloads open for anyone but an administrator are ended.
+- `/api/health` keeps answering, so updates aren't rolled back.
+- An administrator still on a temporary password can't get in, as the password can't be changed
+  until the binder reopens: choose your own password beforehand.
+
+This slows the cost down; it **isn't a maximum bill**. Refusals and the sign-in page still use
+billed traffic, each address that asks gets its own allowance, and a large attack can keep adding
+to it. Boards' guide says how to stop the whole server by hand.
+
+Until the counter is installed (or if its file is removed) the binder stays open. If counting
+stops, the last decision stands.
+
 **Logs:** *Administration → Logs* (filter by level and category, download a day's file), or
 `docker compose logs -f binder`. Files are kept in the data volume under `logs/` for two weeks.
 
@@ -131,6 +159,7 @@ docker compose --profile caddy up -d --build
 | --- | --- | --- |
 | `BINDER_PASSWORD` | | Creates the first administrator, `admin`, on the very first start only |
 | `SECURITY_ALLOWLIST` | | Comma-separated IPs or IPv4 ranges never rate limited or blocked |
+| `TRAFFIC_DIR` | `/traffic` with `deploy/with-boards.yml`, else unset | Folder with the server's traffic count, `usage.json` (see *Monthly traffic limit*). Unset: no cutoff, as on a server of its own |
 | `AUTH` | | `off` turns sign-in off entirely: only for running on your own computer |
 | `TZ` | `America/Vancouver` | Time zone for "today" in the price log and for the daily run |
 | `PRICE_UPDATE_HOUR` | `5` | Starting hour for the daily update (then set under Administration → Prices) |

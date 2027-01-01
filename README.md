@@ -1381,6 +1381,15 @@ the problems banner:
 - **Container:** read-only file system apart from the data volume, no Linux capabilities,
   unprivileged user, memory and process limits.
 
+## Monthly traffic limit
+
+On the server it shares with Boards, the binder lets in only its administrators once the server has
+sent its monthly limit of traffic (20 GiB by default). Everyone else, guests and API tokens
+included, is turned away, and signed-out visitors get a small sign-in page, until the next month or
+until the limit is lifted in Boards (**Project settings → Traffic**). It isn't a maximum bill:
+refusals and the sign-in page still use billed traffic. A server without the counter has no cutoff.
+Details in [`deploy/README.md`](deploy/README.md#monthly-traffic-limit).
+
 ## Running it
 
 ```bash
@@ -1406,6 +1415,7 @@ the existing free Google Cloud VM, at `binder.nunner.duckdns.org`).
 | `BINDER_PASSWORD` | | Creates the first administrator, `admin`, on the very first start (otherwise a setup code is printed in the log) |
 | `AUTH` | | `off`: no sign-in at all, only for your own computer |
 | `SECURITY_ALLOWLIST` | | IPs or IPv4 ranges never rate limited or blocked |
+| `TRAFFIC_DIR` | _(unset)_ | Folder with the server's traffic count (`usage.json`); past its limit only administrators are let in (see [Monthly traffic limit](#monthly-traffic-limit)) |
 | `TZ` | `America/Vancouver` | Calendar for the price log and the daily run |
 | `PRICE_UPDATE_HOUR` | `5` | Daily update starts after this hour |
 | `PRICECHARTING_DAILY_LIMIT` | `2000` | Most PriceCharting API calls a day (UTC), counted across restarts |
@@ -1522,6 +1532,7 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   disk and the daily update, the card database (TCGdex), TCGplayer's catalog, the cards' changes and
   a scheduler for work done in the background, and who may do what (`access.ts`). An outside source
   that doesn't answer rejects with `SourceUnavailable`, which the use cases turn into a `Result` error.
+  `traffic/` holds the port for the server's monthly traffic limit.
   Replacing the whole ledger (a restore) goes only through the `WholeLedger` port, which keeps a
   before-restore copy first.
 - `src/infrastructure/`: `json-store/store.ts` (the ledger file, daily copies and the change feed
@@ -1536,7 +1547,8 @@ in `src/` is its own TypeScript project that may only import the layers inside i
   (`http/get.ts`), the cards' changes from the store
   (`json-store/card-changes.ts`), Node's timers (`node-scheduler.ts`), the price sources (`pricing/`:
   PriceCharting's API, its guard and price guide download, TCGdex's prices, the Bank of Canada's
-  rate, cards' official pictures, and `public/blend.js` run as the server's price method), and in-memory versions for
+  rate, cards' official pictures, and `public/blend.js` run as the server's price method), the traffic
+  counter's `usage.json` (`traffic/`), and in-memory versions for
   tests (`memory/`; wrong-password counts and the setup code are only ever kept in memory).
 - `src/presentation/`: the ledger's, photos', backups', sign-in and people's, guests',
   Administration's and the card lookups' routes (`ledger/`, `photos/`, `backups/`, `accounts/`,
@@ -1561,12 +1573,14 @@ in `src/` is its own TypeScript project that may only import the layers inside i
 
 Every request goes through the pipeline in `src/presentation/http/pipeline/`: the request log and
 security headers, who is calling (`IdentifyCaller` and `IdentifyGuest`), the rate limits and
-temporary blocks (`security.ts`, not applied to signed-in administrators), which pages need signing
+temporary blocks (`security.ts`, not applied to signed-in administrators), the closed page and
+refusals past the monthly traffic limit (`closed.ts`), which pages need signing
 in (`gate.ts`), the cross-site check, the routes, and the pages and fonts from `public/`
 (`static-files.ts`). `TRUST_PROXY` says how many reverse proxies to believe (`client-address.ts`).
 
 - `public/`: `admin.html`/`admin.js` (Administration), `login.html`/`login.js` (sign-in),
-  `guest.html`/`guest.js` (the guest page).
+  `guest.html`/`guest.js` (the guest page), `closed.html`/`closed.js` (the sign-in page past the
+  monthly traffic limit).
 - `public/`: the page. `app.js` is the ledger UI; `search.js` matches cards for Find (tested in
   `tests/app/search.test.ts`); `watch.js` is the price watches and the Watchlist; `portfolio.js` and `selling.js` work out the Pricing and Selling views'
   numbers; `binderlist.js` summarises, searches, groups and orders the binders for the binder bar and list (tested in `tests/app/binderlist.test.ts`); `back.js` makes Back close a card's details, the binder list and the Pricing and Selling views (tested in `tests/app/back.test.ts`); `centering.js`, `gradescale.js` and `cardwear.js` are Check centering's measuring, graders' tables and wear checks (tested in `tests/app/centering.test.ts`, `gradescale.test.ts` and `cardwear.test.ts`); `sealed.js` holds the sealed product types, new sealed items and the CSV's *TCGplayer product* cell (tested in `tests/app/sealed.test.ts`); `stack.js` is the page's copy of the same-card rule and groups a pocket's copies (tested in `tests/app/stack.test.ts`), and `importpockets.js` works out which pocket each CSV row goes in; `importerrors.js` words why a row didn't save or the import stopped (tested in `tests/app/importerrors.test.ts`); `runtime.js` connects it to the server.
