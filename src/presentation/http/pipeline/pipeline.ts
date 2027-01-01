@@ -16,7 +16,7 @@ import { type Failure, sendFailure, sendJson } from '../respond.ts';
 import type { Routes } from '../router.ts';
 import type { StreamGate } from '../streams.ts';
 import { clientAddress, type TrustProxy } from './client-address.ts';
-import { CLOSED_SCRIPT, closedAnswers } from './closed.ts';
+import { closedAnswers, closedCount } from './closed.ts';
 import { gate } from './gate.ts';
 import { logRequest } from './request-log.ts';
 import { setSecurityHeaders } from './security-headers.ts';
@@ -63,7 +63,7 @@ interface Known {
   readonly secure: boolean;
   identity: Identity | null;
   guest: SignedInGuest | null;
-  /** Turned away because the traffic limit is reached. */
+  /** Turned away because the traffic limit is reached: not logged. */
   turnedAway: boolean;
 }
 
@@ -148,6 +148,7 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
   /** Answers still open to anyone but a signed-in administrator: live updates and downloads end when the limit is reached. */
   const open = new Set<ServerResponse>();
   traffic?.onClosed(() => {
+    log.info('app', "The server's monthly traffic limit is reached: only administrators are let in");
     for (const res of open) res.destroy();
   });
 
@@ -157,8 +158,7 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
     const method = req.method ?? 'GET';
     const health = (method === 'GET' || method === 'HEAD') && HEALTH_REQUEST.test(path);
     if (traffic.closed() && !(method === 'POST' && SIGN_IN_REQUEST.test(path))) {
-      // The script has its own count, so each load of the page takes one from each.
-      const limited = security?.closedLimit(state.ip, path === CLOSED_SCRIPT ? 'script' : 'page');
+      const limited = security?.closedLimit(state.ip, closedCount(method, path));
       if (limited || !health) {
         state.turnedAway = true;
         if (limited) sendFailure(res, limited);

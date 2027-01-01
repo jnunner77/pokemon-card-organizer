@@ -8,7 +8,7 @@ export interface RequestFacts {
   readonly ip: string;
   /** Who made it, if they're signed in; known by the time the answer is sent. */
   readonly user: () => string | undefined;
-  /** Refused because the monthly traffic limit is reached: expected, so not an error or a warning. */
+  /** Refused because the monthly traffic limit is reached: not logged, as a flood or a retrying tab would fill the log. */
   readonly turnedAway?: () => boolean;
 }
 
@@ -19,10 +19,11 @@ export function logRequest(log: ServerLog, req: IncomingMessage, res: ServerResp
   const id = crypto.randomBytes(6).toString('hex');
   res.setHeader('X-Request-Id', id);
   res.on('finish', () => {
+    if (turnedAway?.()) return;
     const ms = Number(process.hrtime.bigint() - start) / 1e6;
     const isApi = path.startsWith('/api/') && path !== '/api/health' && path !== '/api/events';
     if (!isApi && res.statusCode < 400 && ms < 3000) return;
-    const level = turnedAway?.() ? 'info' : res.statusCode >= 500 ? 'error' : res.statusCode >= 400 && res.statusCode !== 401 && res.statusCode !== 404 ? 'warn' : 'info';
+    const level = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 && res.statusCode !== 401 && res.statusCode !== 404 ? 'warn' : 'info';
     const by = user();
     log.log(level, 'http', `${method} ${path} ${res.statusCode} ${Math.round(ms)} ms`, { id, ip, ...(by ? { user: by } : {}) });
   });

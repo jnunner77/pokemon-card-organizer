@@ -325,11 +325,13 @@ export class Security {
   }
 
   /**
-   * One answer to someone turned away by the traffic limit (`what` has its own count). Taken from
+   * One answer to someone turned away by the traffic limit. The sign-in page, its script and
+   * everything else each have their own count (`what`), so a tab that keeps retrying can't use up
+   * the page's. Taken from
    * the bucket directly rather than through check(), so it never adds up to a block: that would
    * also turn away an administrator at the same address, say behind an old tab that keeps trying.
    */
-  closedLimit(ip: string, what: 'page' | 'script'): Refusal | null {
+  closedLimit(ip: string, what: 'page' | 'script' | 'other'): Refusal | null {
     if (this.trusted(ip)) return null;
     const r = this.buckets.closed.take(`${what}:${ip}`);
     if (r.ok) return null;

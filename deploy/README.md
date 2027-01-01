@@ -136,7 +136,8 @@ Past the limit:
 
 This slows the cost down; it **isn't a maximum bill**. Refusals and the sign-in page still use
 billed traffic, each address that asks gets its own allowance, and a large attack can keep adding
-to it. Boards' guide says how to stop the whole server by hand.
+to it. Other requests have their own allowance of 20 a minute per address, after which they get a
+shorter refusal that still costs a little. Boards' guide says how to stop the whole server by hand.
 
 Until the counter is installed (or if its file is removed) the binder stays open. If counting
 stops, the last decision stands.

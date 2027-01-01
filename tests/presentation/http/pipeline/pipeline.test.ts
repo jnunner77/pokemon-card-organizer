@@ -285,7 +285,12 @@ describe('past the monthly traffic limit', () => {
     for (let i = 0; i < 20; i++) assert.equal((await ask('/')).status, 503);
     // The script has its own count, so the page loads 20 times with it.
     for (let i = 0; i < 20; i++) assert.equal((await ask('/closed.js')).status, 200);
-    for (const url of ['/', '/closed.js', '/api/data', '/api/health']) {
+    for (const url of ['/', '/closed.js']) assert.deepEqual([url, ...code(await ask(url))], [url, 429, 'rate_limited']);
+    // Neither has used up anything else's.
+    assert.deepEqual(code(await ask('/api/data')), [503, 'traffic_limit']);
+    assert.equal((await ask('/api/health')).status, 200);
+    for (let i = 0; i < 18; i++) await ask('/api/data');
+    for (const url of ['/api/data', '/api/health']) {
       const r = await ask(url);
       assert.deepEqual([url, ...code(r), r.headers['retry-after']], [url, 429, 'rate_limited', '3']);
     }
@@ -293,6 +298,24 @@ describe('past the monthly traffic limit', () => {
     assert.equal((await ask('/api/auth/login', { method: 'POST' })).status, 401);
     assert.equal((await ask('/api/data', { as: 'admin' })).status, 200);
     assert.equal((await ask('/api/health', { as: 'admin' })).status, 200);
+  });
+
+  it("keeps the sign-in page's allowance from tabs that retry or load files", async () => {
+    const tabs: (readonly (readonly [string, string])[])[] = [
+      [['/api/events', 'GET'], ['/api/data', 'HEAD']],
+      [['/blob/x', 'GET'], ['/app.js', 'GET']],
+    ];
+    for (const requests of tabs) {
+      const { ask } = await closed();
+      let last = 0;
+      for (let i = 0; i < 45; i++) {
+        const [url, method] = requests[i % 2] ?? ['/', 'GET'];
+        last = (await ask(url, { method })).status;
+      }
+      assert.equal(last, 429);
+      for (let i = 0; i < 20; i++) assert.equal((await ask('/')).status, 503);
+      for (let i = 0; i < 20; i++) assert.equal((await ask('/closed.js')).status, 200);
+    }
   });
 
   it('never limits a trusted address', async () => {
@@ -308,12 +331,21 @@ describe('past the monthly traffic limit', () => {
     assert.equal((await ask('/api/data', { as: 'admin' })).status, 200);
   });
 
-  it('logs the refusals as ordinary requests, not as errors', async () => {
+  it('leaves the refusals out of the log, but not a real 503', async () => {
     const { ask, log } = await closed({ security: new Security({ closed: { burst: 1, perMinute: 1 } }) });
-    await ask('/api/data');
-    await ask('/api/data');
+    assert.equal((await ask('/api/data')).status, 503);
+    assert.equal((await ask('/api/data')).status, 429);
+    assert.equal((await ask('/api/full', { as: 'admin' })).status, 503);
     await new Promise((r) => setTimeout(r, 20));
-    assert.deepEqual(log.query({ cat: 'http' }).map((e) => `${e.level} ${e.msg.replace(/ \d+ ms$/, '')}`).sort(), ['info GET /api/data 429', 'info GET /api/data 503']);
+    assert.deepEqual(log.query({ cat: 'http' }).map((e) => `${e.level} ${e.msg.replace(/ \d+ ms$/, '')}`), ['error GET /api/full 503']);
+  });
+
+  it('writes one line when the limit is reached', async () => {
+    const traffic = new MemoryTrafficMonitor();
+    const { log } = await start({ traffic });
+    traffic.setOver(true);
+    traffic.setOver(true);
+    assert.deepEqual(log.query({ cat: 'app' }).map((e) => `${e.level} ${e.msg}`), ["info The server's monthly traffic limit is reached: only administrators are let in"]);
   });
 
   it('ends what is open for everyone but an administrator when the limit is reached', async () => {

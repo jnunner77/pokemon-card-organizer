@@ -15,6 +15,15 @@ const TRAFFIC_LIMIT: Failure = {
   message: "This month's traffic limit has been reached, so only administrators signed in to the binder can use it, and API tokens are refused. An administrator can lift it in Boards, under Project settings → Traffic.",
 };
 
+/** Which allowance a turned-away request uses, so a tab that keeps retrying can't use up the sign-in page's. */
+export function closedCount(method: string, path: string): 'page' | 'script' | 'other' {
+  if (method !== 'GET' && method !== 'HEAD') return 'other';
+  if (path === CLOSED_SCRIPT) return 'script';
+  const at = path.toLowerCase();
+  if (at === '/api' || at.startsWith('/api/') || at.startsWith('/blob/')) return 'other';
+  return /\.(?!html$)[a-z0-9]+$/.test(at) ? 'other' : 'page';
+}
+
 const PLAIN = 'text/plain; charset=utf-8';
 
 function send(res: ServerResponse, status: number, type: string, body: Buffer): void {
