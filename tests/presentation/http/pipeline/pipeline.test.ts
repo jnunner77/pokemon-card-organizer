@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import type { Identity } from '#application/accounts/identity.ts';
+import { MemoryTrafficMonitor } from '#infrastructure/memory/traffic.ts';
 import { Logger } from '#infrastructure/logging/logger.ts';
 import { type PipelineOptions, requestPipeline } from '#presentation/http/pipeline/pipeline.ts';
 import { Security, type SecurityOptions } from '#presentation/http/pipeline/security.ts';
@@ -27,6 +28,9 @@ async function start(over: Setup = {}) {
   const seen: string[] = [];
   const api = new Router()
     .add('GET', '/data', async (req, res) => (seen.push(req.url ?? ''), sendJson(res, 200, {})))
+    // Answers that stay open, as live updates and long downloads do.
+    .add('GET', '/stream', async (_req, res) => void res.writeHead(200).write('hello'))
+    .add('GET', '/guest/events', async (_req, res) => void res.writeHead(200).write('hello'))
     .add('POST', '/auth/login', async (_req, res) => sendJson(res, 401, {}))
     .add('GET', '/heavy', async (_req, res) => sendJson(res, 200, {}), { heavy: { role: 'admin' } })
     .add('GET', '/boom', async () => {
@@ -67,7 +71,7 @@ async function start(over: Setup = {}) {
         .on('error', reject)
         .end();
     });
-  return { ask, log, seen };
+  return { ask, log, seen, port: address.port };
 }
 const body = (text: string): unknown => JSON.parse(text);
 
@@ -194,5 +198,147 @@ describe('the request pipeline', () => {
       },
     });
     assert.equal((await ask('/login.html')).status, 500);
+  });
+});
+
+describe('past the monthly traffic limit', () => {
+  const pages = path.join(import.meta.dirname, '../../../../public');
+  const token: Identity = who('admin', 'token');
+  const signedIn: PipelineOptions['identifyCaller'] = {
+    execute: async ({ sessionToken, bearer }) => ({
+      identity: bearer === 'admins-token' ? token : sessionToken === 'viewer' || sessionToken === 'admin' ? who(sessionToken) : null,
+      badToken: bearer === 'bad',
+    }),
+  };
+  const closed = async (over: Setup = {}) => {
+    const traffic = new MemoryTrafficMonitor();
+    traffic.setOver(true);
+    const app = await start({ traffic, publicDir: pages, identifyCaller: signedIn, ...over });
+    return { ...app, traffic };
+  };
+  const code = (r: { status: number; text: string }) => [r.status, (body(r.text) as { code: string }).code];
+  const asGuest = {
+    identifyGuest: { execute: async () => ({ id: 'g1', name: 'Gale' }) } as unknown as NonNullable<PipelineOptions['identifyGuest']>,
+    headers: { Cookie: 'binder_guest=x' },
+  };
+
+  it('lets only an administrator signed in with a session use the server', async () => {
+    const { ask, seen } = await closed({ identifyGuest: asGuest.identifyGuest });
+    assert.equal((await ask('/api/data', { as: 'admin' })).status, 200);
+    assert.equal((await ask('/blob/x', { as: 'admin' })).status, 200);
+    assert.equal((await ask('/index.html', { as: 'admin' })).status, 200);
+    for (const o of [{ as: 'viewer' as const }, {}, { headers: { Authorization: 'Bearer admins-token' } }, { headers: { Authorization: 'Bearer bad' } }, { headers: asGuest.headers }]) {
+      assert.deepEqual(code(await ask('/api/data', o)), [503, 'traffic_limit']);
+    }
+    assert.deepEqual(code(await ask('/api/guest/login', { method: 'POST', headers: asGuest.headers })), [503, 'traffic_limit']);
+    assert.deepEqual(code(await ask('/api/auth/password', { method: 'POST' })), [503, 'traffic_limit']);
+    assert.deepEqual(code(await ask('/api/auth/login', { method: 'GET' })), [503, 'traffic_limit']);
+    assert.deepEqual(code(await ask('/blob/x', { method: 'DELETE', as: 'viewer' })), [503, 'traffic_limit']);
+    assert.deepEqual(seen, ['/data', '/blob/x']);
+  });
+
+  it('answers pages with the one small sign-in page and its script', async () => {
+    const { ask } = await closed();
+    for (const url of ['/', '/index.html', '/login.html', '/guest.html?k=abc', '/app.js', '/styles.css', '/blob/x']) {
+      const r = await ask(url);
+      assert.deepEqual([url, r.status, r.headers['content-type'], r.headers['cache-control']], [url, 503, 'text/html; charset=utf-8', 'no-store']);
+      assert.equal(r.text, fs.readFileSync(path.join(pages, 'closed.html'), 'utf8'));
+    }
+    const script = await ask('/closed.js', { as: 'viewer' });
+    assert.deepEqual([script.status, script.headers['content-type']], [200, 'text/javascript; charset=utf-8']);
+    const head = await ask('/', { method: 'HEAD' });
+    assert.deepEqual([head.status, head.text], [503, '']);
+    const html = (await ask('/')).text;
+    assert.ok(Buffer.byteLength(html) + Buffer.byteLength(script.text) < 4096);
+    // Nothing else to fetch: no stylesheet, font or picture, and one script.
+    assert.deepEqual(html.match(/(src|href)="[^"]*"/g), ['href="data:,"', 'src="closed.js"']);
+    assert.doesNotMatch(html, /url\(|@import/);
+    assert.match(html, /<form method="post">/);
+  });
+
+  it('says a few words in plain text when the page files are missing', async () => {
+    const { ask } = await closed({ publicDir: dir });
+    const r = await ask('/');
+    assert.deepEqual([r.status, r.headers['content-type']], [503, 'text/plain; charset=utf-8']);
+    assert.match(r.text, /traffic limit/);
+  });
+
+  it('still lets people sign in and answers the health check', async () => {
+    const { ask } = await closed();
+    for (const as of [undefined, 'viewer'] as const) {
+      // The route's own answer: it was reached.
+      assert.equal((await ask('/api/auth/login', { method: 'POST', ...(as ? { as } : {}) })).status, 401);
+      const health = await ask('/api/health', as ? { as } : {});
+      assert.deepEqual([health.status, body(health.text)], [200, { status: 'ok' }]);
+    }
+    assert.equal((await ask('/api/health', { method: 'HEAD' })).status, 200);
+  });
+
+  it('limits each address without ever blocking it, so an administrator there can still sign in', async () => {
+    const security = new Security({ ban: { violations: 2 } as SecurityOptions['ban'] });
+    const { ask } = await closed({ security });
+    for (let i = 0; i < 20; i++) assert.equal((await ask('/')).status, 503);
+    // The script has its own count, so the page loads 20 times with it.
+    for (let i = 0; i < 20; i++) assert.equal((await ask('/closed.js')).status, 200);
+    for (const url of ['/', '/closed.js', '/api/data', '/api/health']) {
+      const r = await ask(url);
+      assert.deepEqual([url, ...code(r), r.headers['retry-after']], [url, 429, 'rate_limited', '3']);
+    }
+    assert.deepEqual(security.listBans(), []);
+    assert.equal((await ask('/api/auth/login', { method: 'POST' })).status, 401);
+    assert.equal((await ask('/api/data', { as: 'admin' })).status, 200);
+    assert.equal((await ask('/api/health', { as: 'admin' })).status, 200);
+  });
+
+  it('never limits a trusted address', async () => {
+    const { ask } = await closed({ security: new Security({ allowlist: ['127.0.0.1'] }) });
+    for (let i = 0; i < 25; i++) assert.equal((await ask('/')).status, 503);
+  });
+
+  it('still turns away a blocked address first', async () => {
+    const security = new Security();
+    const { ask } = await closed({ security });
+    security.ban('127.0.0.1', 'test');
+    assert.deepEqual(code(await ask('/')), [403, 'blocked']);
+    assert.equal((await ask('/api/data', { as: 'admin' })).status, 200);
+  });
+
+  it('logs the refusals as ordinary requests, not as errors', async () => {
+    const { ask, log } = await closed({ security: new Security({ closed: { burst: 1, perMinute: 1 } }) });
+    await ask('/api/data');
+    await ask('/api/data');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(log.query({ cat: 'http' }).map((e) => `${e.level} ${e.msg.replace(/ \d+ ms$/, '')}`).sort(), ['info GET /api/data 429', 'info GET /api/data 503']);
+  });
+
+  it('ends what is open for everyone but an administrator when the limit is reached', async () => {
+    const traffic = new MemoryTrafficMonitor();
+    const { port } = await start({ traffic, identifyCaller: signedIn, identifyGuest: asGuest.identifyGuest });
+    const open = (url: string, headers: Record<string, string>) =>
+      new Promise<{ ended: () => boolean; close: () => void }>((resolve, reject) => {
+        let ended = false;
+        const req = http.get({ host: '127.0.0.1', port, path: url, headers, agent: false }, (res) => {
+          res.on('error', () => {});
+          res.on('close', () => (ended = true));
+          res.once('data', () => resolve({ ended: () => ended, close: () => req.destroy() }));
+        });
+        req.on('error', reject);
+      });
+    const viewer = await open('/api/stream', { Cookie: 'binder_session=viewer' });
+    const admin = await open('/api/stream', { Cookie: 'binder_session=admin' });
+    const byToken = await open('/api/stream', { Authorization: 'Bearer admins-token' });
+    const guest = await open('/api/guest/events', asGuest.headers);
+    traffic.setOver(true);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual([viewer.ended(), admin.ended(), byToken.ended(), guest.ended()], [true, false, true, true]);
+    admin.close();
+  });
+
+  it('works as before below the limit', async () => {
+    const traffic = new MemoryTrafficMonitor();
+    const { ask } = await start({ traffic, identifyCaller: signedIn });
+    traffic.setOver(false);
+    assert.equal((await ask('/api/data', { as: 'viewer' })).status, 200);
+    assert.equal((await ask('/')).status, 302);
   });
 });

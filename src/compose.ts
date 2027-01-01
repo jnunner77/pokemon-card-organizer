@@ -162,6 +162,7 @@ import { DeletePhoto } from '#application/photos/delete-photo.ts';
 import { OpenPhoto } from '#application/photos/open-photo.ts';
 import { UploadPhoto } from '#application/photos/upload-photo.ts';
 import type { ServerLog } from '#application/logging.ts';
+import type { TrafficMonitor } from '#application/traffic/ports.ts';
 import type { ActivityLog, EventPublisher } from '#application/ports.ts';
 import type { CardReaderModelId } from '#domain/catalog/card-reader-models.ts';
 import type { Category } from '#domain/admin/log.ts';
@@ -855,6 +856,8 @@ export interface CreateAppOptions {
   readonly trustProxy?: TrustProxy;
   /** Rate limits and blocks; off when not given. */
   readonly security?: Security | undefined;
+  /** The server's monthly traffic limit (TRAFFIC_DIR); no cutoff without it. */
+  readonly traffic?: TrafficMonitor | undefined;
   readonly log?: ServerLog | undefined;
   /** Daily price and image updates; the update's routes answer that pricing is off without one. */
   readonly updater?: PriceUpdater | undefined;
@@ -934,7 +937,7 @@ function describeError(error: unknown): Failure | null {
 
 /** The whole app, as a `node:http` request listener (main.ts serves it; tests call it). */
 export function createApp(options: CreateAppOptions) {
-  const { events = new LocalEventBus(), accounts, guests, config: given, envPassword, cardLookups: givenLookups, cardDatabase, tcgcsv, tcgcsvJapanese, alerts: givenAlerts, openTrades: givenOpenTrades, cardReader, updater, pricecharting, now: givenNow, backups: givenBackups, publicDir, trustProxy, security } = options;
+  const { events = new LocalEventBus(), accounts, guests, config: given, envPassword, cardLookups: givenLookups, cardDatabase, tcgcsv, tcgcsvJapanese, alerts: givenAlerts, openTrades: givenOpenTrades, cardReader, updater, pricecharting, now: givenNow, backups: givenBackups, publicDir, trustProxy, security, traffic } = options;
   const log = options.log ?? quietLogger();
   const config = given ?? new AdminFile(options.store.dataDir);
   const now = givenNow ?? (() => new Date());
@@ -975,6 +978,7 @@ export function createApp(options: CreateAppOptions) {
     identifyCaller,
     identifyGuest: guests?.identify ?? null,
     security,
+    traffic,
     trustProxy,
     publicDir: publicDir ?? fileURLToPath(new URL('../public', import.meta.url)),
     log,
