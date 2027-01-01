@@ -140,7 +140,9 @@ to it. Other requests have their own allowance of 20 a minute per address, after
 shorter refusal that still costs a little. Boards' guide says how to stop the whole server by hand.
 
 Until the counter is installed (or if its file is removed) the binder stays open. If counting
-stops, the last decision stands.
+stops, the last decision stands, also past the 1st: an open binder stays open, and a closed one
+stays closed to everyone but administrators until counting works again or the limit is lifted. If
+lifting in Boards has no effect, the counter isn't running: see Boards' guide.
 
 **Logs:** *Administration → Logs* (filter by level and category, download a day's file), or
 `docker compose logs -f binder`. Files are kept in the data volume under `logs/` for two weeks.

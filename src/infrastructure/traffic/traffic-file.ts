@@ -24,6 +24,9 @@ function usageFrom(text: string): TrafficUsage | null {
 /**
  * `usage.json` in `dir`, read when made and then every few seconds. No file means open: nothing is
  * counting. A file that can't be read or understood leaves the last answer standing.
+ *
+ * `month` and `checkedAt` don't change the answer: until the counter writes again, its last
+ * decision stands, also in a new month, as it does for the other sites.
  */
 export class FileTrafficMonitor implements TrafficMonitor {
   readonly #file: string;

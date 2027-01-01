@@ -157,14 +157,15 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
     if (!traffic || exemptFromRateLimits(state.identity)) return false;
     const method = req.method ?? 'GET';
     const health = (method === 'GET' || method === 'HEAD') && HEALTH_REQUEST.test(path);
-    if (traffic.closed() && !(method === 'POST' && SIGN_IN_REQUEST.test(path))) {
+    const passes = health || (method === 'POST' && SIGN_IN_REQUEST.test(path));
+    if (traffic.closed() && !passes) {
+      state.turnedAway = true;
+      // For the page's live updates (public/runtime.js): this refusal isn't over in seconds.
+      res.setHeader('X-Traffic-Limit', 'reached');
       const limited = security?.closedLimit(state.ip, closedCount(method, path));
-      if (limited || !health) {
-        state.turnedAway = true;
-        if (limited) sendFailure(res, limited);
-        else answerClosed(res, method, path);
-        return true;
-      }
+      if (limited) sendFailure(res, limited);
+      else answerClosed(res, method, path);
+      return true;
     }
     // A caller who has already left would never send 'close' again.
     if (!health && !res.destroyed) {

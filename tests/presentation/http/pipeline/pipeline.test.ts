@@ -245,7 +245,8 @@ describe('past the monthly traffic limit', () => {
     for (const url of ['/', '/index.html', '/login.html', '/guest.html?k=abc', '/app.js', '/styles.css', '/blob/x']) {
       const r = await ask(url);
       assert.deepEqual([url, r.status, r.headers['content-type'], r.headers['cache-control']], [url, 503, 'text/html; charset=utf-8', 'no-store']);
-      assert.equal(r.text, fs.readFileSync(path.join(pages, 'closed.html'), 'utf8'));
+      // The one nested address has a <base> back to the app as well.
+      assert.equal(r.text.replace('\n<base href="../">', ''), fs.readFileSync(path.join(pages, 'closed.html'), 'utf8'));
     }
     const script = await ask('/closed.js', { as: 'viewer' });
     assert.deepEqual([script.status, script.headers['content-type']], [200, 'text/javascript; charset=utf-8']);
@@ -288,12 +289,14 @@ describe('past the monthly traffic limit', () => {
     for (const url of ['/', '/closed.js']) assert.deepEqual([url, ...code(await ask(url))], [url, 429, 'rate_limited']);
     // Neither has used up anything else's.
     assert.deepEqual(code(await ask('/api/data')), [503, 'traffic_limit']);
-    assert.equal((await ask('/api/health')).status, 200);
-    for (let i = 0; i < 18; i++) await ask('/api/data');
-    for (const url of ['/api/data', '/api/health']) {
-      const r = await ask(url);
-      assert.deepEqual([url, ...code(r), r.headers['retry-after']], [url, 429, 'rate_limited', '3']);
+    for (let i = 0; i < 19; i++) await ask('/api/data');
+    const r = await ask('/api/data');
+    assert.deepEqual([...code(r), r.headers['retry-after']], [429, 'rate_limited', '3']);
+    // With all three used up, the health check still answers, however often.
+    for (let i = 0; i < 30; i++) {
+      for (const method of ['GET', 'HEAD']) assert.equal((await ask('/api/health', { method })).status, 200);
     }
+    assert.equal((await ask('/api/data')).status, 429);
     assert.deepEqual(security.listBans(), []);
     assert.equal((await ask('/api/auth/login', { method: 'POST' })).status, 401);
     assert.equal((await ask('/api/data', { as: 'admin' })).status, 200);
@@ -316,6 +319,43 @@ describe('past the monthly traffic limit', () => {
       for (let i = 0; i < 20; i++) assert.equal((await ask('/')).status, 503);
       for (let i = 0; i < 20; i++) assert.equal((await ask('/closed.js')).status, 200);
     }
+  });
+
+  it('marks its refusals, and nothing else, with X-Traffic-Limit', async () => {
+    const marked = async (ask: Awaited<ReturnType<typeof closed>>['ask'], url: string, o: Parameters<typeof ask>[1] = {}) => {
+      const r = await ask(url, o);
+      return [r.status, r.headers['x-traffic-limit']];
+    };
+    const { ask } = await closed({ security: new Security({ closed: { burst: 2, perMinute: 1 } }) });
+    assert.deepEqual(await marked(ask, '/api/data'), [503, 'reached']);
+    assert.deepEqual(await marked(ask, '/api/data', { method: 'HEAD' }), [503, 'reached']);
+    assert.deepEqual(await marked(ask, '/api/data', { method: 'HEAD' }), [429, 'reached']);
+    assert.deepEqual(await marked(ask, '/api/data', { as: 'admin' }), [200, undefined]);
+    assert.deepEqual(await marked(ask, '/api/auth/login', { method: 'POST' }), [401, undefined]);
+    assert.deepEqual(await marked(ask, '/api/health'), [200, undefined]);
+    // An ordinary limit below the monthly one isn't marked.
+    const below = await start({ traffic: new MemoryTrafficMonitor(), security: new Security({ ip: { burst: 1, perMinute: 1 } }) });
+    await below.ask('/api/data', { as: 'viewer' });
+    assert.deepEqual(await marked(below.ask, '/api/data', { method: 'HEAD', as: 'viewer' }), [429, undefined]);
+  });
+
+  it('points the page back up to the app at a nested address, under a sub-path too', async () => {
+    const { ask } = await closed();
+    const file = fs.readFileSync(path.join(pages, 'closed.html'), 'utf8');
+    for (const url of ['/', '/index.html']) assert.equal((await ask(url)).text, file);
+    for (const url of ['/admin/', '/admin/x', '/a/b/c?d=/e']) {
+      const { text } = await ask(url);
+      const base = /<base href="((?:\.\.\/)+)">/.exec(text)?.[1];
+      assert.ok(base, url);
+      // What the browser makes of the page's relative addresses, at the root and under /binder/.
+      for (const root of ['http://binder.example/', 'http://example.org/binder/']) {
+        const from = new URL(base, new URL(url.slice(1), root));
+        assert.equal(new URL('closed.js', from).href, `${root}closed.js`, url);
+      }
+      assert.equal(text.replace(`\n<base href="${base}">`, ''), file);
+    }
+    const deep = (await ask('/a'.repeat(4000))).text;
+    assert.ok(Buffer.byteLength(deep) < Buffer.byteLength(file) + 60);
   });
 
   it('never limits a trusted address', async () => {

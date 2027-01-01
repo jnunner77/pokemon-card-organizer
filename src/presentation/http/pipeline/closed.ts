@@ -33,6 +33,19 @@ function send(res: ServerResponse, status: number, type: string, body: Buffer): 
   res.end(body);
 }
 
+/** Deeper addresses than this are nobody's; without a cap a long one would make a long answer. */
+const MAX_DEPTH = 10;
+
+/**
+ * The page asks for its script and signs in by relative addresses, so it also works under a
+ * sub-path. At a nested address (`/admin/`) a `<base>` points them back up to the app.
+ */
+function pageAt(page: Buffer, urlPath: string): Buffer {
+  const depth = Math.min(urlPath.split('/').length - 2, MAX_DEPTH);
+  if (depth <= 0) return page;
+  return Buffer.from(page.toString().replace('<meta charset="utf-8">', `$&\n<base href="${'../'.repeat(depth)}">`));
+}
+
 /** Both files are kept in memory; without them, a few words of plain text. */
 export function closedAnswers(publicDir: string): (res: ServerResponse, method: string, path: string) => void {
   const load = (name: string, type: string): { readonly type: string; readonly body: Buffer } => {
@@ -50,6 +63,6 @@ export function closedAnswers(publicDir: string): (res: ServerResponse, method: 
     const reads = method === 'GET' || method === 'HEAD';
     if (!reads || lower === '/api' || lower.startsWith('/api/')) return sendFailure(res, TRAFFIC_LIMIT);
     if (urlPath === CLOSED_SCRIPT) return send(res, 200, script.type, script.body);
-    send(res, 503, page.type, page.body);
+    send(res, 503, page.type, pageAt(page.body, urlPath));
   };
 }

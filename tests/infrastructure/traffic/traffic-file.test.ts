@@ -49,6 +49,16 @@ describe('the traffic file', () => {
     assert.equal(timers[0]?.stopped, true);
   });
 
+  it('lets the last decision stand, however old it is, until the counter writes again', () => {
+    const old = { ...usage(true), month: '2020-01', checkedAt: '2020-01-31T00:00:00Z' };
+    const { monitor, write } = setUp(JSON.stringify(old));
+    monitor.refresh();
+    assert.equal(monitor.closed(), true);
+    write(JSON.stringify(usage(false)));
+    monitor.refresh();
+    assert.equal(monitor.closed(), false);
+  });
+
   it('starts closed after a restart past the limit', () => {
     assert.equal(setUp(JSON.stringify(usage(true))).monitor.closed(), true);
   });

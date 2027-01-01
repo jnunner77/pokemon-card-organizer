@@ -36,7 +36,10 @@
         msg.textContent = "Choose a new password to continue.";
       } else {
         sessionStorage.setItem(FLAG, Date.now());
-        location.reload();
+        // A <base> means this is a nested address with no page of its own: go to the app instead.
+        const base = document.querySelector("base");
+        if (base) location.replace(base.href);
+        else location.reload();
         return;
       }
     } catch {
